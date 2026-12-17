@@ -11,6 +11,7 @@
 
 import { makePeopleAtlas, POSES, OUTFITS, HAIR } from '../art/people/generator.js';
 import { P as parallax } from '../world/layout.js';
+import { scanMarket } from './scan.js';
 
 const SKIN = [[1.0, 0.86, 0.75], [0.93, 0.74, 0.6], [0.8, 0.6, 0.45], [0.62, 0.43, 0.31], [0.45, 0.31, 0.22], [0.98, 0.8, 0.7]];
 const HAIRC = [[0.22, 0.16, 0.13], [0.12, 0.1, 0.1], [0.45, 0.3, 0.18], [0.75, 0.62, 0.42], [0.8, 0.8, 0.82], [0.9, 0.25, 0.55], [0.3, 0.75, 0.8], [0.55, 0.12, 0.1]];
@@ -216,22 +217,28 @@ export function installPeople(engine, info, opts = {}) {
     addPerson({ layer: back, X, mode, dir: i % 2 ? -1 : 1, dz0: -2 - (i % 4) * 1.6 }));
   // stall keepers behind the counters (front view) and their customers
   const staff = band('ppl_stalls', -4);
-  // (the market's stalls: X and width, see src/world/market.js; each already has a vendor painted in its middle third,
-  //  so the keepers stand at the sides)
-  [[110, 112, 'cook'], [430, 112, 'cook'], [690, 116, 'serve'], [1050, 102, 'cook'], [1290, 122, 'cook'], [1560, 112, 'serve']].forEach(([X, w, mode], i) => {
-    const side = i % 2 ? 1 : -1;
-    addPerson({ layer: staff, X: X + side * w * 0.36, mode, dz0: -i * 1.7, outfit: [0, 1, 6, 7, 2, 3][i], cut: true });
-    if (i % 3 === 0) addPerson({ layer: staff, X: X - side * w * 0.38, mode: 'idleF', dz0: -i * 1.7 - 0.8, outfit: [8, 10][i / 3], cut: true });
+  // the stalls are read back from the scene (scan.js); each already has a vendor painted in its middle third, so
+  // the keepers stand at the sides, cut at the counter
+  const M = scanMarket(scene);
+  M.stalls.forEach(({ X, w, kind }, i) => {
+    const side = i % 2 ? 1 : -1, mode = kind === 'fruit' ? 'serve' : 'cook';
+    addPerson({ layer: staff, X: X + side * w * 0.36, mode, dz0: -i * 1.7, outfit: [0, 1, 6, 7, 2, 3][i % 6], cut: true });
+    if (i % 2 === 0) addPerson({ layer: staff, X: X - side * w * 0.38, mode: 'idleF', dz0: -i * 1.7 - 0.8, outfit: [8, 10][(i / 2) % 2], cut: true });
   });
   // the sidewalk in front of the stalls (z -9): the main crowd, customers, groups
   const front = band('ppl_front', -9);
   for (let i = 0; i < N(22); i++) addPerson({ layer: front, X: -300 + rnd() * 2200, dz0: -(i % 9) * 1.7, umbrella: rnd() < (scene.rain.intensity > 0 ? 0.45 : 0.05) });
-  [[95, 'eat', 1], [150, 'eat', -1], [440, 'talk', 1], [462, 'talk', -1], [700, 'phone', 1], [1065, 'eat', -1], [1030, 'eat', 1],
-    [1180, 'smoke', -1], [1300, 'talk', -1], [1278, 'talk', 1], [880, 'umbIdle', 1], [1460, 'phone', -1]]
-    .forEach(([X, mode, dir], i) => addPerson({ layer: front, X, mode, dir, dz0: -1 - (i % 6) * 1.7, umbrella: mode === 'umbIdle' }));
+  const groups = [];
+  M.stalls.forEach(({ X, kind }, i) => {
+    if (kind !== 'fruit') groups.push([X - 22, 'eat', 1], [X + 26, 'eat', -1]);
+    else groups.push([X + 10, 'phone', 1]);
+    groups.push([X + 120 + i * 7, i % 2 ? 'smoke' : 'talk', -1], [X + 142 + i * 7, 'talk', 1]);
+  });
+  groups.push([880, 'umbIdle', 1], [1460, 'phone', -1], [300, 'talk', 1], [322, 'talk', -1]);
+  groups.forEach(([X, mode, dir], i) => addPerson({ layer: front, X, mode, dir, dz0: -1 - (i % 6) * 1.7, umbrella: mode === 'umbIdle' }));
   // sitting at the stools
   const seats = band('ppl_seats', -2);
-  [[540, 1], [560, -1], [1140, 1], [1162, -1]].forEach(([X, dir], i) => addPerson({ layer: seats, X, mode: 'sit', dir, dz0: -i * 1.7 }));
+  M.stools.forEach((X, k) => [[-12, 1], [12, -1]].forEach(([dx, dir], j) => addPerson({ layer: seats, X: X + dx, mode: 'sit', dir, dz0: -(k * 2 + j) * 1.7 })));
   // the road edge (z -56): a few crossing under umbrellas
   const road = band('ppl_road', -56);
   for (let i = 0; i < N(5); i++) addPerson({ layer: road, X: -300 + rnd() * 2200, dz0: -i * 1.7, umbrella: scene.rain.intensity > 0, speed: 55 });

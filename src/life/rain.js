@@ -7,20 +7,21 @@
 //
 //   installRain(engine, info, opts) -> { set(on), stats() }
 
-const STALLS = [[110, 112], [430, 112], [690, 116], [1050, 102], [1290, 122], [1560, 112]];
+import { scanMarket } from './scan.js';
 
 export function installRain(engine, info, opts = {}) {
   const scene = engine.scene, post = engine.post;
   const before = { intensity: scene.rain.intensity, splashes: post.splashes, curtains: post.rainCurtains, ripples: scene.rain.ripples || 0 };
   const LOOK = { intensity: Math.max(scene.rain.intensity || 0, opts.rainIntensity || 0.42), splashes: 2600, curtains: 0.85, ripples: 0.55 };
   const emitters = [];
+  const STALLS = scanMarket(scene).stalls.map((q) => [q.X, q.w, q.h]);
   const drip = (x, y, z, rate) => emitters.push(scene.addEmitter({
     x, y, z, rate, life: [0.5, 0.8], vel: [0, -30], spread: 0.05, gravity: 520, drag: 0, size: [1.2, 1.2], color: [0.55, 0.62, 0.7],
     alpha: [0.9, 0.7], blend: 'add', shape: 'pixel', lit: true, area: [2, 0],
   }));
   // canopy edges of the stalls: the two front corners and a few points along the front
-  for (const [X, w] of STALLS) {
-    for (const k of [-0.5, -0.2, 0.15, 0.5]) drip(X + k * (w - 4), 82, -9, k === -0.5 || k === 0.5 ? 3.2 : 1.4);
+  for (const [X, w, h] of STALLS) {
+    for (const k of [-0.5, -0.2, 0.15, 0.5]) drip(X + k * (w - 4), h - 30, -9, k === -0.5 || k === 0.5 ? 3.2 : 1.4);
   }
   // bus shelter roof, festoon cables over the street
   drip(1560, 96, 10, 2.5); drip(1640, 96, 10, 2.5);

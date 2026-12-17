@@ -15,6 +15,7 @@
 import { createSpriteData } from '../art/spritedata.js';
 import { FONT_TINY, layoutText } from '../art/font.js';
 import { P as parallax, LAYER_Z } from '../world/layout.js';
+import { scanMarket } from './scan.js';
 
 // --------------------------------------------------------------------------------------- a tiny sheet builder
 function makeSheet() {
@@ -183,15 +184,15 @@ export function installAmbient(engine, info, opts = {}) {
   // ----------------------------------------------------------------------------------------- stalls: LEDs
   const stallsL = band('amb_stalls', -1.5);
   const pS = parallax(stallsL.z);
-  const STALLS = [[110, 112], [430, 112], [690, 116], [1050, 102], [1290, 122], [1560, 112]];
+  const STALLS = scanMarket(scene).stalls.map((q) => [q.X, q.w, q.h]);
   const chCols = ['amber', 'cyan', 'magenta', 'green', 'amber', 'cyan'];
-  STALLS.forEach(([X, w], i) => {
-    const frames = CH[chCols[i]];
+  STALLS.forEach(([X, w, h], i) => {
+    const frames = CH[chCols[i % chCols.length]];
     const len = sd.frames[frames[0]].w;
     const sc = (w - 16) / len;
-    const sp = stallsL.add(tex, { x: (X - (w - 16) / 2) * pS, y: 83 * pS, frame: frames[0], scale: sc * pS, emissive: 1.0, dz: -i * 0.3 });
-    const tk = TK[i];
-    const tsp = stallsL.add(tex, { x: X * pS, y: 101 * pS, frame: tk[0], scale: pS, emissive: 0.9, dz: -i * 0.3 - 0.1 });
+    const sp = stallsL.add(tex, { x: (X - (w - 16) / 2) * pS, y: (h - 29) * pS, frame: frames[0], scale: sc * pS, emissive: 1.0, dz: -i * 0.3 });
+    const tk = TK[i % TK.length];
+    const tsp = stallsL.add(tex, { x: X * pS, y: (h - 11) * pS, frame: tk[0], scale: pS, emissive: 0.9, dz: -i * 0.3 - 0.1 });
     const speed = 7 + (i % 3) * 2, sp2 = 14 + i * 1.5;
     updates.push((t) => { sp.frame = frames[Math.floor(t * speed + i) % 8]; tsp.frame = tk[Math.floor(t * sp2) % tk.length]; });
   });
