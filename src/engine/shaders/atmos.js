@@ -86,6 +86,7 @@ uniform vec4 u_lcolor;
 uniform vec4 u_ldir;
 uniform vec4 u_lcone;
 uniform vec4 u_vol;
+uniform vec4 u_rainCur;   // rain curtains inside the beam: (amount, wind slant, fall speed, 0)
 in vec2 v_uv;
 out vec4 o_color;
 ${FRAME_GLSL}
@@ -128,6 +129,12 @@ void main() {
     if (u_vol.z > 0.0) {
       vec2 q = vec2(S.x + S.z * 0.37, S.y * 1.5 - S.z * 0.21) * 0.016 + vec2(u_time * 0.045, -u_time * 0.02);
       dens *= 1.0 + u_vol.z * (vnoise(q, 7) + 0.5 * vnoise(q * 2.3 + 9.1, 11) - 0.75) * 1.6;
+    }
+    if (u_rainCur.x > 0.0) {
+      // sheets of rain: thin vertical streaks falling through the beam (stretched noise, slanted by the wind)
+      vec2 qr = vec2((S.x - u_rainCur.y * S.y) * 0.42 + S.z * 0.17, (S.y + u_time * u_rainCur.z) * 0.0125);
+      float st = vnoise(qr, 23) * 0.65 + vnoise(qr * vec2(2.7, 1.9) + 3.3, 29) * 0.35;
+      dens *= 1.0 + u_rainCur.x * (smoothstep(0.52, 0.92, st) * 3.0 - 0.35);
     }
     if (u_lcone.z > 0.5) att *= castShadow(S, Lp, u_lcolor.w);
     acc += att * max(dens, 0.0);
@@ -668,6 +675,84 @@ void main() {
   if (zs < v_z) discard;
   float a = (1.0 - abs(v_q.x)) * smoothstep(1.0, 0.2, abs(v_q.y));
   o_color = vec4(v_color * a, 0.0);
+}`;
+
+/**
+ * Rain SPLASHES: every instance is a splash slot generated from gl_InstanceID (no buffers): at each cycle of its
+ * period it lands at a new hashed spot of the ground band in front of the camera, throws a little crown (a ring
+ * that opens and three droplets on parabolas) and fades. Drawn only where the scene there IS a surface at that
+ * depth (the G-buffer depth matches): puddles, the road, the sidewalk, roofs of stalls in reach.
+ *   u_splash = (period s, crown size world px, brightness, z far)   u_splashBox = (z near, x span factor, 0, 0)
+ */
+export const SPLASH_VS = `
+uniform sampler2D u_g3;
+uniform vec4 u_splash;
+uniform vec4 u_splashBox;
+uniform vec3 u_ambient;
+out vec2 v_q;
+flat out vec4 v_s;     // age 0..1, seed, z, size
+flat out vec3 v_color;
+${FRAME_GLSL}
+${FOG_GLSL}
+${PLIGHTS_GLSL}
+float h1(uint n, uint s) {
+  uint h = (n * 0x9E3779B1u) ^ (s * 0x85EBCA77u + 0x7F4A7C15u);
+  h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+  return float(h >> 8) * (1.0 / 16777216.0);
+}
+void main() {
+  uint id = uint(gl_InstanceID);
+  float T = u_splash.x * (0.7 + 0.6 * h1(id, 9u));
+  float c = u_time / T + h1(id, 3u);
+  uint k = uint(floor(c));
+  float age = fract(c);
+  float rz = h1(id * 7u + k, 5u);
+  float z = mix(u_splashBox.x, u_splash.w, rz * rz);
+  float w = (u_cam.w + z) / u_cam.w;
+  float x = u_cam.x + (h1(id * 13u + k, 6u) - 0.5) * 2.0 * u_view.x * w * u_splashBox.y;
+  // land ON the surface seen there: the depth of the G-buffer under the guessed spot (grounds only)
+  vec2 f0 = frameFromWorld(vec3(x, 0.0, z));
+  ivec2 ip = ivec2((f0 * u_view.zw * 0.5 + 0.5) * u_res.xy);
+  vec4 g = texelFetch(u_g3, clamp(ip, ivec2(0), ivec2(u_res.xy) - 1), 0);
+  float sz = u_splash.y * (0.7 + 0.6 * h1(id, 11u));
+  if (g.b < 0.4 || abs(g.r - z) > 80.0 || any(lessThan(f0, -u_view.xy)) || any(greaterThan(f0, u_view.xy))) { gl_Position = vec4(-9.0, -9.0, 0.0, 1.0); return; }
+  z = g.r;
+  w = (u_cam.w + z) / u_cam.w;
+  vec3 P = worldFromFrame(f0, z);
+  vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
+  vec2 fr = frameFromWorld(P) + vec2(corner.x * sz, (corner.y * 0.5 + 0.5) * sz * 1.2 - sz * 0.25) / w;
+  gl_Position = vec4(fr * u_view.zw, 0.0, 1.0);
+  v_q = vec2(corner.x * sz, ((corner.y * 0.5 + 0.5) * 1.2 - 0.25) * sz);
+  v_s = vec4(age, h1(id * 5u + k, 8u), z, sz);
+  v_color = (u_ambient + lightsAt(P + vec3(0.0, 4.0, 0.0))) * u_splash.z * fogTransmittance(P);
+}`;
+
+export const SPLASH_FS = `
+uniform sampler2D u_g3;
+in vec2 v_q;
+flat in vec4 v_s;
+flat in vec3 v_color;
+out vec4 o_color;
+void main() {
+  float zs = texelFetch(u_g3, ivec2(gl_FragCoord.xy), 0).r;
+  if (zs < v_s.z - 2.0 - abs(v_s.z) * 0.01) discard;               // something stands in front of it
+  float age = v_s.x, sz = v_s.w;
+  if (age > 0.6) discard;
+  float a = age / 0.6;
+  vec2 q = v_q;
+  // the crown: a flattened ring opening on the ground
+  float r = mix(0.3, 1.0, sqrt(a)) * sz * 0.75;
+  float ring = smoothstep(0.75, 0.0, abs(length(vec2(q.x, q.y * 3.2)) - r)) * step(q.y, 0.6);
+  // droplets thrown up and out
+  float drops = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i) - 1.0 + (v_s.y - 0.5) * 0.6;
+    vec2 d = vec2(fi * sz * 0.55 * a, sz * (1.5 * a - 1.6 * a * a) * (0.8 + 0.3 * abs(fi)));
+    drops += smoothstep(0.7, 0.15, length(q - d));
+  }
+  float v = (ring * 0.7 + drops) * (1.0 - a) * (1.0 - a);
+  if (v < 0.01) discard;
+  o_color = vec4(v_color * v, 0.0);
 }`;
 
 // ------------------------------------------------------------------------------------------------------ lens

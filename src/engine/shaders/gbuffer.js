@@ -370,6 +370,7 @@ uniform vec3 u_N;
 uniform vec4 u_surf;
 uniform vec4 u_kind;
 uniform vec3 u_tint;
+uniform vec2 u_ripple;   // rain ripples on puddles: (strength, cell size world px)
 in vec3 v_world;
 layout(location = 0) out vec4 o_albedo;
 layout(location = 1) out vec4 o_emissive;
@@ -414,7 +415,28 @@ void main() {
     gloss = mix(mix(gloss, min(gloss + 0.22, 1.0), pd.y), 1.0, pd.x);
     col *= mix(1.0, 0.85, pd.y) * mix(1.0, 0.62, pd.x);
     nt *= 1.0 - pd.x;
-    // STAGE E2 (step 7): when u_kind.z (rain intensity) > 0 add animated concentric ripples to nt inside puddles.
+    // rain ripples: rings that open on the water of the puddles (and, faintly, on the wet ground around them);
+    // the reflection pass bends the mirrored image with this normal, so the reflections shiver with the rain
+    if (u_kind.z > 0.0 && u_ripple.x > 0.0) {
+      vec2 wp = v_world.xz / u_ripple.y;
+      vec2 cell = floor(wp);
+      vec2 rip = vec2(0.0);
+      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+        vec2 cc = cell + vec2(float(i), float(j));
+        ivec2 ic = ivec2(cc);
+        float h0 = hash2i(ic, 71), h1 = hash2i(ic, 73), h2 = hash2i(ic, 79);
+        float per = 0.9 + 0.8 * h2;
+        float age = fract(u_time / per + h0);
+        vec2 ctr = cc + vec2(h1, fract(h0 * 7.13));
+        vec2 dv = (wp - ctr) * u_ripple.y;
+        dv.y *= 0.5;                                   // the grid is 1 x 2 world px: rings stay round on screen
+        float d = length(dv);
+        float rad = age * u_ripple.y * 0.9;
+        float ring = exp(-(d - rad) * (d - rad) * 1.4) * (1.0 - age) * (1.0 - age);
+        rip += (d > 1e-3 ? dv / d : vec2(0.0)) * ring;
+      }
+      nt += rip * u_ripple.x * u_kind.z * mix(0.15, 1.0, pd.x);
+    }
   }
 
   vec3 N = normalize(u_T * nt.x + u_B * nt.y + u_N * sqrt(max(1.0 - dot(nt, nt), 0.0)));

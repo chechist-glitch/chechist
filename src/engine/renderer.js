@@ -387,6 +387,7 @@ export function createRenderer(engine) {
           p.f3('u_T', 1, 0, 0); p.f3('u_B', 0, 0, 1); p.f3('u_N', 0, 1, 0);
           p.f4('u_surf', g.gloss, g.reflective ? g.puddles : 0, g.seed, 0.5);
           p.f4('u_kind', g.lit ? 1 : 0, g.reflective ? 1 : 0.5, scene.rain.intensity, 0);
+          p.f2('u_ripple', g.reflective ? (scene.rain.ripples || 0) : 0, scene.rain.rippleCell || 7);   // 0 = off (default)
         } else {
           p.f3('u_origin', g.x, g.y0, g.z0);
           p.f3('u_axisS', 0, 0, g.z1 - g.z0);
@@ -396,6 +397,7 @@ export function createRenderer(engine) {
           p.f3('u_T', 0, 0, 1); p.f3('u_B', 0, 1, 0); p.f3('u_N', g.facing, 0, 0);
           p.f4('u_surf', g.gloss, 0, 0, 1);
           p.f4('u_kind', g.lit ? 1 : 0, 0.5, 0, 0);
+          p.f2('u_ripple', 0, 7);
         }
         p.v3('u_tint', g.tint);
         glx.bindTex(0, tex.albedo, r.tileSampler);

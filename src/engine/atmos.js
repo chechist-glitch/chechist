@@ -23,7 +23,7 @@ import { FULLSCREEN_VS } from './glx.js';
 import { SpriteList, DEBUG_VIEWS } from './renderer.js';
 import { SPRITE_VS } from './shaders/gbuffer.js';
 import {
-  VOL_FS, VOL_BLUR_FS, PYR_DOWN_FS, PYR_UP_FS, FOG_FS, REFLECT_FS, FORWARD_FS, PARTICLE_VS, PARTICLE_FS, RAIN_VS, RAIN_FS, PLUME_VS, PLUME_FS,
+  VOL_FS, VOL_BLUR_FS, PYR_DOWN_FS, PYR_UP_FS, FOG_FS, REFLECT_FS, FORWARD_FS, PARTICLE_VS, PARTICLE_FS, RAIN_VS, RAIN_FS, PLUME_VS, PLUME_FS, SPLASH_VS, SPLASH_FS,
   DOF_DOWN_FS, DOF_GATHER_FS, FG_PACK_FS, FG_BLUR_FS, DOF_COMPOSITE_FS, FINAL_FS, LENS_FS, SHOW_FS,
 } from './shaders/atmos.js';
 
@@ -51,6 +51,9 @@ export const POST_DEFAULTS = {
   /** smoke / steam plumes (scene.addPlume): opacity, how much the light of the scene around them colours them,
    *  how much the volumetric shafts light them, gain of the key lights on them */
   plumes: 1, plumeGlow: 0.9, plumeShafts: 1.2, plumeLight: 1.0,
+  /** rain extras, all 0 = off (as before): splashes on the ground at intensity 1, their period (s), crown size
+   *  (world px) and brightness; rain curtains inside the light shafts (0..1) */
+  splashes: 0, splashPeriod: 0.5, splashSize: 3.2, splashBrightness: 3.0, rainCurtains: 0,
 };
 
 /** Defaults of scene.addPlume(). Every field of the returned plume is live. */
@@ -278,6 +281,8 @@ export function installAtmosphere(engine) {
     p.particle.use().samplers({ u_g3: 3 });
     p.rain = glx.program('atmRain', RAIN_VS, RAIN_FS);
     p.rain.use().samplers({ u_g3: 3 });
+    p.splash = glx.program('atmSplash', SPLASH_VS, SPLASH_FS);
+    p.splash.use().samplers({ u_g3: 3 });   // read in the vertex shader too
     p.plume = glx.program('atmPlume', PLUME_VS, PLUME_FS);
     p.plume.use().samplers({ u_g3: 3, u_glow: 5, u_vol: 4 });
     P = p;
@@ -438,6 +443,7 @@ export function installAtmosphere(engine) {
       if (!(L.volumetric > 0)) continue;
       setLight(p, L, shadows);
       p.f4('u_vol', steps, L.volumetric * post.shafts * SHAFT_GAIN, post.shaftNoise, 0);
+      p.f4('u_rainCur', (post.rainCurtains || 0) * Math.min(1, (scene.rain.intensity || 0) * 2), scene.rain.wind || 0, post.rainSpeed, 0);
       gl.scissor(Math.floor(rects[i * 4] * sx), Math.floor(rects[i * 4 + 1] * sy),
         Math.ceil(rects[i * 4 + 2] * sx) + 1, Math.ceil(rects[i * 4 + 3] * sy) + 1);
       glx.drawFullscreen();
@@ -563,6 +569,20 @@ export function installAtmosphere(engine) {
       gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE);
       gl.bindVertexArray(emptyVao);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, drops);
+      glx.drawCalls++;
+    }
+    // splashes on the ground
+    const nSplash = Math.min(8000, Math.round((rain.intensity || 0) * (post.splashes || 0)));
+    if (nSplash > 0) {
+      const p = P.splash.use();
+      r.setFrameUniforms(p);
+      setFog(p);
+      setPLights(p);
+      p.f4('u_splash', post.splashPeriod, post.splashSize, post.splashBrightness, 420);
+      p.f4('u_splashBox', -330, 1.08, 0, 0);
+      gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE);
+      gl.bindVertexArray(emptyVao);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nSplash);
       glx.drawCalls++;
     }
     gl.bindVertexArray(null);
