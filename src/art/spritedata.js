@@ -25,7 +25,8 @@
  * @property {Uint8ClampedArray} normal
  *   R,G = tangent-space normal x,y mapped from [-1,1] to [0,255] (x = right, y = UP on screen; flat = 128,128).
  *   The z component (towards the camera) is reconstructed as sqrt(1 - x^2 - y^2).
- *   B = gloss / wetness 0..255 (0 = matte plaster, 255 = mirror / glass / puddle). A = 255.
+ *   B = gloss / wetness 0..255 (0 = matte plaster, 255 = mirror / glass / puddle).
+ *   A = 255 for flat sprites. For RELIEF sprites (sd.relief set) A is the HEIGHT of the texel: see "Relief" below.
  * @property {Uint8ClampedArray} emissive
  *   RGB = emitted colour, sRGB encoded. The engine converts to linear and multiplies by EMISSIVE_SCALE and by
  *   the sprite instance's own gain, so (255,255,255) is ~6x white: strong bloom. A = 255.
@@ -78,5 +79,37 @@ export function validateSpriteData(sd, name = 'sprite') {
       }
     });
   }
+  return sd;
+}
+
+/**
+ * RELIEF SPRITES ('pixel volumes'). A sprite whose data has  sd.relief = { scale }  is not flat: every opaque texel is a
+ * little COLUMN that rises from the sprite's reference plane towards the camera by  h = normal.A * scale  texels
+ * (scale defaults to RELIEF_SCALE: quarter-texel steps, up to 63.75 texels). Quantised heights are the 'mini layers'
+ * that give a layer its volume: a dome is a stack of shrinking discs. The engine ray-casts these columns per pixel, so the
+ * camera sees their side faces, real parallax and occlusion inside the sprite, and lights catch their sides.
+ * One texel of height is as deep as one texel is wide (on any layer), so volumes look the same on every plane.
+ * Sprites without sd.relief are flat cards and normal.A is ignored.
+ */
+export const RELIEF_SCALE = 0.25;
+
+/**
+ * Turns a SpriteData into a relief sprite by writing per-texel heights into normal.A.
+ * @param {SpriteData} sd
+ * @param {Float32Array|function(number, number): number} heights  height in texels per texel (row 0 = top), or fn(x, y)
+ * @param {number} [scale]  texels per unit of A (default RELIEF_SCALE)
+ * @returns {SpriteData} the same object, with sd.relief = { scale, max } (max = tallest column in texels)
+ */
+export function setRelief(sd, heights, scale = RELIEF_SCALE) {
+  const n = sd.w * sd.h;
+  let max = 0;
+  for (let i = 0; i < n; i++) {
+    let h = typeof heights === 'function' ? heights(i % sd.w, (i / sd.w) | 0) : heights[i];
+    if (!(h > 0) || sd.albedo[i * 4 + 3] === 0) h = 0;
+    const a = Math.min(255, Math.round(h / scale));
+    sd.normal[i * 4 + 3] = a;
+    if (a * scale > max) max = a * scale;
+  }
+  sd.relief = { scale, max };
   return sd;
 }

@@ -1,0 +1,724 @@
+// AZAHAR engine - shaders of the atmosphere / optics stage. Pass order and targets: see ../atmos.js.
+//
+// Everything here is "optical": it runs at screen resolution on continuous values (never snapped to the art grid),
+// on top of the crisp pixel art that the G-buffer + lighting passes produced.
+
+import { EMISSIVE_SCALE } from '../../constants.js';
+import { FRAME_GLSL, NOISE_GLSL, SKY_GLSL, SHADOW_GLSL } from './common.js';
+
+/** Interleaved gradient noise: a cheap, well distributed per-pixel random number (0..1). */
+export const IGN_GLSL = `
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+`;
+
+/**
+ * Height fog. Needs FRAME_GLSL.
+ *   u_fog      = (density per world px, height falloff per world px, depth z where the fog starts, max opacity)
+ *   u_fogColor = linear RGB of the unlit haze
+ * fogTransmittance(P): fraction of the light of the world point P that reaches the camera.
+ */
+export const FOG_GLSL = `
+uniform vec4 u_fog;
+uniform vec3 u_fogColor;
+float fogTransmittance(vec3 P) {
+  vec3 C = cameraPos();
+  vec3 d = P - C;
+  float k = clamp((P.z - u_fog.z) / max(d.z, 1.0), 0.0, 1.0);    // part of the ray that lies beyond the start plane
+  float ya = C.y + d.y * (1.0 - k);
+  float dy = (P.y - ya) * u_fog.y;
+  float e0 = exp(-max(ya, 0.0) * u_fog.y);
+  float avg = abs(dy) > 1e-3 ? e0 * (1.0 - exp(-dy)) / dy : e0;  // mean density along the ray (exponential in height)
+  return max(exp(-u_fog.x * length(d) * k * avg), 1.0 - u_fog.w);
+}
+`;
+
+/**
+ * Circle of confusion of the lens. Needs FRAME_GLSL.
+ *   u_dof    = (focus zone near z, focus zone far z, near scale, far scale)   scales in reference px
+ *   u_dofMax = (largest near blur, largest far blur) in reference px
+ * cocRef(z): signed blur radius in reference px, negative = nearer than the focus zone, 0 inside it.
+ */
+export const COC_GLSL = `
+uniform vec4 u_dof;
+uniform vec2 u_dofMax;
+float cocRef(float z) {
+  float w = max(u_cam.w + z, 1.0);
+  float n = max(u_dof.x - z, 0.0) / w * u_dof.z;
+  float f = max(z - u_dof.y, 0.0) / w * u_dof.w;
+  return min(f, u_dofMax.y) - min(n, u_dofMax.x);
+}
+`;
+
+/** Lights reaching particles and rain (evaluated per vertex). u_plN lights, at most 8. */
+const PLIGHTS_GLSL = `
+uniform vec4 u_plPos[8];    // xyz, radius
+uniform vec4 u_plCol[8];    // rgb x intensity, falloff length
+uniform vec4 u_plDir[8];    // spot direction, type (0 point, 1 spot)
+uniform vec4 u_plCone[8];   // cos outer, cos inner, 0, 0
+uniform int u_plN;
+vec3 lightsAt(vec3 P) {
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < u_plN; i++) {
+    vec3 d = u_plPos[i].xyz - P;
+    float d2 = dot(d, d);
+    float r2 = u_plPos[i].w * u_plPos[i].w;
+    if (d2 >= r2) continue;
+    float win = 1.0 - d2 / r2;
+    float att = win * win / (1.0 + d2 / (u_plCol[i].w * u_plCol[i].w));
+    if (u_plDir[i].w > 0.5) att *= smoothstep(u_plCone[i].x, u_plCone[i].y, dot(-d * inversesqrt(max(d2, 1e-4)), u_plDir[i].xyz));
+    sum += u_plCol[i].rgb * att;
+  }
+  return sum;
+}
+`;
+
+// ------------------------------------------------------------------------------------------ volumetric shafts
+
+/**
+ * In-scattered light of ONE light along the view ray of each pixel (additive, scissored, half resolution).
+ * Light uniforms as in LIGHT_FS. u_vol = (steps, strength, noise amount, 0).
+ */
+export const VOL_FS = `
+uniform sampler2D u_g3;
+uniform vec4 u_lpos;
+uniform vec4 u_lpos2;
+uniform vec4 u_lcolor;
+uniform vec4 u_ldir;
+uniform vec4 u_lcone;
+uniform vec4 u_vol;
+in vec2 v_uv;
+out vec4 o_color;
+${FRAME_GLSL}
+${NOISE_GLSL}
+${SHADOW_GLSL}
+${IGN_GLSL}
+${FOG_GLSL}
+void main() {
+  float zs = min(textureLod(u_g3, v_uv, 0.0).r, 8000.0);
+  vec3 C = cameraPos();
+  vec3 rd = worldFromFrame(fragToFrame(gl_FragCoord.xy), zs) - C;
+  vec3 Lc = u_lpos.xyz;
+  float R = u_lpos.w;
+  bool tube = u_lpos2.w > 1.5;
+  if (tube) { vec3 ab = u_lpos2.xyz - Lc; Lc += ab * 0.5; R += 0.5 * length(ab); }
+  vec3 oc = C - Lc;
+  float a = dot(rd, rd), b = dot(rd, oc), c = dot(oc, oc) - R * R;
+  float disc = b * b - a * c;
+  if (disc <= 0.0) discard;
+  float sq = sqrt(disc);
+  float t0 = max((-b - sq) / a, 0.0), t1 = min((-b + sq) / a, 1.0);
+  if (t1 <= t0) discard;
+  int n = int(u_vol.x);
+  float dt = (t1 - t0) / float(n);
+  float j = ign(gl_FragCoord.xy);
+  float r2 = u_lpos.w * u_lpos.w;
+  float acc = 0.0;
+  for (int i = 0; i < n; i++) {
+    vec3 S = C + rd * (t0 + (float(i) + j) * dt);
+    vec3 Lp = u_lpos.xyz;
+    if (tube) { vec3 ab = u_lpos2.xyz - Lp; Lp += ab * clamp(dot(S - Lp, ab) / max(dot(ab, ab), 1e-4), 0.0, 1.0); }
+    vec3 d = Lp - S;
+    float d2 = dot(d, d);
+    if (d2 >= r2) continue;
+    float win = 1.0 - d2 / r2;
+    float att = win * win / (1.0 + d2 / (u_ldir.w * u_ldir.w));
+    if (u_lpos2.w > 0.5 && u_lpos2.w < 1.5) att *= smoothstep(u_lcone.x, u_lcone.y, dot(-d * inversesqrt(max(d2, 1e-4)), u_ldir.xyz));
+    if (att < 0.0005) continue;
+    float dens = exp(-max(S.y, 0.0) * u_fog.y);
+    if (u_vol.z > 0.0) {
+      vec2 q = vec2(S.x + S.z * 0.37, S.y * 1.5 - S.z * 0.21) * 0.016 + vec2(u_time * 0.045, -u_time * 0.02);
+      dens *= 1.0 + u_vol.z * (vnoise(q, 7) + 0.5 * vnoise(q * 2.3 + 9.1, 11) - 0.75) * 1.6;
+    }
+    if (u_lcone.z > 0.5) att *= castShadow(S, Lp, u_lcolor.w);
+    acc += att * max(dens, 0.0);
+  }
+  o_color = vec4(u_lcolor.rgb * (acc * dt * sqrt(a) * u_fog.x * u_vol.y), 0.0);
+}`;
+
+// ---------------------------------------------------------------------------------------------- blur pyramid
+
+/**
+ * 13-tap downsample to half size (Jimenez). u_texel = 1 / source size.
+ * u_pre = (threshold, knee, max value, 1 = apply the soft threshold): used for the first level of the bloom.
+ */
+export const PYR_DOWN_FS = `
+uniform sampler2D u_src;
+uniform vec2 u_texel;
+uniform vec4 u_pre;
+in vec2 v_uv;
+out vec4 o_color;
+vec3 s(float x, float y) { return textureLod(u_src, v_uv + vec2(x, y) * u_texel, 0.0).rgb; }
+void main() {
+  vec3 a = s(-2.0, 2.0), b = s(0.0, 2.0), c = s(2.0, 2.0);
+  vec3 d = s(-2.0, 0.0), e = s(0.0, 0.0), f = s(2.0, 0.0);
+  vec3 g = s(-2.0, -2.0), h = s(0.0, -2.0), i = s(2.0, -2.0);
+  vec3 j = s(-1.0, 1.0), k = s(1.0, 1.0), l = s(-1.0, -1.0), m = s(1.0, -1.0);
+  vec3 col = e * 0.125 + (a + c + g + i) * 0.03125 + (b + d + f + h) * 0.0625 + (j + k + l + m) * 0.125;
+  col = max(col, vec3(0.0));
+  if (u_pre.w > 0.5) {
+    float lum = max(col.r, max(col.g, col.b));
+    float soft = clamp(lum - u_pre.x + u_pre.y, 0.0, 2.0 * u_pre.y);
+    soft = soft * soft / (4.0 * u_pre.y + 1e-4);
+    col *= max(soft, lum - u_pre.x) / max(lum, 1e-4);
+    col *= min(1.0, u_pre.z / max(max(col.r, max(col.g, col.b)), 1e-4));
+  }
+  o_color = vec4(col, 1.0);
+}`;
+
+/** 3 x 3 tent upsample of the next smaller level, added to the bound level. u_texel = 1 / source size. */
+export const PYR_UP_FS = `
+uniform sampler2D u_src;
+uniform vec2 u_texel;
+uniform float u_gain;
+in vec2 v_uv;
+out vec4 o_color;
+vec4 s(float x, float y) { return textureLod(u_src, v_uv + vec2(x, y) * u_texel, 0.0); }
+void main() {
+  vec4 col = (s(-1.0, -1.0) + s(1.0, -1.0) + s(-1.0, 1.0) + s(1.0, 1.0)) * 0.0625
+           + (s(0.0, -1.0) + s(-1.0, 0.0) + s(1.0, 0.0) + s(0.0, 1.0)) * 0.125 + s(0.0, 0.0) * 0.25;
+  o_color = col * u_gain;
+}`;
+
+// ------------------------------------------------------------------------------------------------------- fog
+
+/**
+ * Scene + haze. The haze takes the colour of the light around it: u_glow is a very wide blur of the lit scene
+ * (every lamp and sign bleeds into the fog in front of it), u_vol the ray-marched shafts of the key lights.
+ *   u_mix = (glow strength, shaft strength, 0, 0)
+ * Writes rgb = colour, a = world depth z (read by the reflection pass and the lens).
+ */
+/**
+ * Depth-aware 3 x 3 blur of the half-resolution shafts (hides the jitter pattern of the march without smearing
+ * light across silhouettes). Writes rgb = light, a = the depth the texel was marched to.
+ */
+export const VOL_BLUR_FS = `
+uniform sampler2D u_src;
+uniform sampler2D u_g3;
+uniform vec2 u_texel;
+in vec2 v_uv;
+out vec4 o_color;
+void main() {
+  float zc = textureLod(u_g3, v_uv, 0.0).r;
+  vec3 acc = vec3(0.0);
+  float ws = 0.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 uv = v_uv + vec2(float(x), float(y)) * u_texel;
+      float w = exp(-abs(textureLod(u_g3, uv, 0.0).r - zc) * 0.2);
+      acc += textureLod(u_src, uv, 0.0).rgb * w;
+      ws += w;
+    }
+  }
+  o_color = vec4(acc / ws, zc);
+}`;
+
+export const FOG_FS = `
+uniform sampler2D u_scene;
+uniform sampler2D u_g3;
+uniform sampler2D u_vol;
+uniform sampler2D u_glow;
+uniform vec4 u_mix;
+in vec2 v_uv;
+out vec4 o_color;
+${FRAME_GLSL}
+${FOG_GLSL}
+// half-resolution shafts -> full resolution, each texel weighted by how close its depth is to this pixel's
+vec3 shafts(float z) {
+  ivec2 sz = textureSize(u_vol, 0);
+  vec2 q = v_uv * vec2(sz) - 0.5;
+  ivec2 b = ivec2(floor(q));
+  vec2 f = q - vec2(b);
+  vec3 acc = vec3(0.0);
+  float ws = 0.0;
+  for (int i = 0; i < 4; i++) {
+    ivec2 o = ivec2(i & 1, i >> 1);
+    vec4 t = texelFetch(u_vol, clamp(b + o, ivec2(0), sz - 1), 0);
+    float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y) * (exp(-abs(t.a - z) * 0.2) + 1e-4);
+    acc += t.rgb * w;
+    ws += w;
+  }
+  return acc / max(ws, 1e-6);
+}
+void main() {
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  vec3 col = texelFetch(u_scene, ip, 0).rgb;
+  float z = texelFetch(u_g3, ip, 0).r;
+  vec3 P = worldFromFrame(fragToFrame(gl_FragCoord.xy), z);
+  float T = fogTransmittance(P);
+  vec3 glow = textureLod(u_glow, v_uv, 0.0).rgb;
+  col = col * T + (u_fogColor + glow * u_mix.x) * (1.0 - T);
+  col += shafts(z) * u_mix.y;
+  o_color = vec4(col, z);
+}`;
+
+// ------------------------------------------------------------------------------------------------ reflections
+
+/**
+ * Wet-ground reflections. The camera never rotates and reflective grounds are horizontal, so the mirror image of
+ * anything appears in the SAME screen column, and the reflected ray of a ground pixel crosses the depth z of each
+ * art layer at exactly one screen row:   row(z) = y0 * (2 * (D + zg) / (D + z) - 1)
+ * (y0 = row of the ground pixel relative to the horizon, zg = its depth). One depth lookup per layer finds the
+ * hit exactly, however thin the reflected thing is. Rough ground smears the image vertically (the long streaks of
+ * wet asphalt); the result carries the OPTICAL depth of what is reflected, so the lens blurs far lights seen in a
+ * puddle into bokeh discs.
+ *   u_layerZ[u_layerN] = depths to test, ascending          u_refl = (strength, roughness blur, ripple warp, max lod)
+ */
+export const REFLECT_FS = `
+uniform sampler2D u_scene;
+uniform sampler2D u_g2;
+uniform sampler2D u_g3;
+uniform float u_layerZ[32];
+uniform int u_layerN;
+uniform vec4 u_refl;
+in vec2 v_uv;
+out vec4 o_color;
+${FRAME_GLSL}
+${NOISE_GLSL}
+${SKY_GLSL}
+${IGN_GLSL}
+${FOG_GLSL}
+vec2 frameToUv(vec2 fr) { return fr * u_view.zw * 0.5 + 0.5; }
+void main() {
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  vec4 sc = texelFetch(u_scene, ip, 0);
+  vec4 g3 = texelFetch(u_g3, ip, 0);
+  vec2 f = fragToFrame(gl_FragCoord.xy);
+  float y0 = f.y + u_cam.z;
+  if (g3.b < 0.75 || u_refl.x <= 0.0 || y0 > -0.25) { o_color = sc; return; }
+  vec4 g2 = texelFetch(u_g2, ip, 0);
+  vec3 N = decodeNormal(g2.xy);
+  float gloss = g2.b;
+  float zg = g3.r;
+  float wg = u_cam.w + zg;
+  vec2 warp = vec2(N.x, -N.z) * u_refl.z * mix(0.12, 1.0, smoothstep(0.6, 0.95, gloss));   // only smooth water bends the image
+
+  float zHit = -1.0;
+  vec2 fHit = vec2(0.0);
+  float zPrev = zg;
+  for (int i = 0; i < u_layerN; i++) {
+    float zl = u_layerZ[i];
+    if (zl <= zg + 0.75) continue;
+    float pl = u_cam.w / (u_cam.w + zl);
+    vec2 fr = vec2(f.x, y0 * (2.0 * wg / (u_cam.w + zl) - 1.0) - u_cam.z) + warp * (zl - zg) * pl;
+    vec2 uv = frameToUv(fr);
+    if (uv.y >= 1.0) break;
+    float eps = 1.0 + zl * 0.004;
+    vec4 h3 = textureLod(u_g3, uv, 0.0);
+    if (h3.r <= zl + eps && h3.r > zPrev + eps) {
+      bool flat_ = h3.b > 0.25 && decodeNormal(textureLod(u_g2, uv, 0.0).xy).y > 0.7;   // another piece of ground
+      if (!flat_) { zHit = zl; fHit = fr; break; }
+    }
+    zPrev = zl;
+  }
+
+  vec3 P = worldFromFrame(f, zg);
+  float cosT = clamp(normalize(cameraPos() - P).y, 0.0, 1.0);
+  float f0 = mix(0.05, 0.42, smoothstep(0.55, 0.98, gloss));
+  float fres = f0 + (1.0 - f0) * pow(1.0 - cosT, 5.0);
+  float R = clamp(fres * mix(0.3, 1.0, gloss) * u_refl.x, 0.0, 0.92);
+
+  // what a ray that leaves the picture sees: hazy sky
+  vec3 miss = mix(u_fogColor, skyGradient(-y0 / u_cam.w), 0.4);
+  vec3 refl = miss;
+  float zo = 6000.0;
+  if (zHit >= 0.0) {
+    float rough = 1.0 - gloss;
+    float pxr = u_res.y * 0.5 * u_view.w;                               // target px per reference px
+    float tanT = u_refl.y * rough * rough * 0.35 + 0.003;
+    float rad = min((zHit - zg) * tanT * u_cam.w / (u_cam.w + zHit), 9.0);   // reference px
+    float lod = clamp(log2(max(rad * pxr, 1.0)) + rough * 1.5, 0.0, u_refl.w);
+    float vr = rad * 4.0;
+    float jit = ign(gl_FragCoord.xy + 17.0);
+    vec3 acc = vec3(0.0);
+    float ws = 0.0;
+    for (int k = 0; k < 8; k++) {
+      float o = (float(k) + jit) / 8.0 * 2.0 - 1.0;
+      vec2 uv2 = frameToUv(fHit + vec2(0.0, o * vr));
+      uv2.y = min(uv2.y, 0.999);
+      float w = (1.0 - 0.7 * o * o) * step(zHit - 14.0 - zHit * 0.004, textureLod(u_g3, uv2, 0.0).r);
+      acc += textureLod(u_scene, uv2, lod).rgb * w;
+      ws += w;
+    }
+    vec2 uvh = frameToUv(fHit);
+    refl = ws > 0.0 ? acc / ws : textureLod(u_scene, uvh, lod).rgb;
+    float ef = smoothstep(1.0, 0.88, uvh.y) * smoothstep(0.0, 0.03, uvh.x) * smoothstep(1.0, 0.97, uvh.x);
+    refl = mix(miss, refl, ef);
+    zo = zHit;
+  }
+  vec3 col = sc.rgb * (1.0 - 0.55 * R) + refl * R;
+  o_color = vec4(col, mix(zg, zo, smoothstep(0.22, 0.5, R)));    // only real mirrors take the depth of what they show
+}`;
+
+// ------------------------------------------------------------------------------------- forward sprites, particles
+
+/**
+ * Sprites with blend 'add' / 'alpha' (holograms, glass, light cards). Uses SPRITE_VS. Unlit: albedo is shown as
+ * radiance, emissive on top. v_misc = (emissive gain, caster, holo, 1 = additive).
+ */
+export const FORWARD_FS = `
+uniform sampler2D u_albedo;
+uniform sampler2D u_emissive;
+uniform sampler2D u_g3;
+uniform vec4 u_layer;
+in vec2 v_t;
+flat in vec4 v_frame;
+flat in vec4 v_tint;
+flat in vec4 v_misc;
+flat in vec3 v_rot;
+out vec4 o_color;
+${FRAME_GLSL}
+${FOG_GLSL}
+void main() {
+  vec2 size = v_frame.zw;
+  vec2 fw = max(fwidth(v_t), vec2(1e-5));
+  vec2 e = clamp(v_t / fw + 0.5, 0.0, 1.0) * clamp((size - v_t) / fw + 0.5, 0.0, 1.0);
+  vec2 ts = vec2(v_frame.x + v_t.x, v_frame.y + size.y - v_t.y);
+  vec2 c = floor(ts + 0.5);
+  ts = c + clamp((ts - c) / min(fw, vec2(1.0)), -0.5, 0.5);
+  ts = clamp(ts, v_frame.xy + 0.5, v_frame.xy + size - 0.5);
+  vec2 uv = ts / vec2(textureSize(u_albedo, 0));
+  vec4 alb = texture(u_albedo, uv);
+  float cov = alb.a * e.x * e.y * v_tint.a;
+  float zs = texelFetch(u_g3, ivec2(gl_FragCoord.xy), 0).r;
+  cov *= clamp((zs - u_layer.z) * 0.5 + 1.0, 0.0, 1.0);          // hidden behind nearer opaque art
+  if (cov < 0.003) discard;
+  float ia = 1.0 / max(alb.a, 1e-4);
+  vec3 em = min(texture(u_emissive, uv).rgb * ia, vec3(1.0));
+  vec3 col = pow(alb.rgb * ia * v_tint.rgb, vec3(2.2)) + pow(em, vec3(2.2)) * (${EMISSIVE_SCALE.toFixed(3)} * v_misc.x);
+  if (v_misc.z > 0.0) {
+    float line = 0.5 + 0.5 * sin(v_t.y * 3.14159265 + u_time * 5.0);
+    float roll = smoothstep(0.92, 1.0, sin(v_t.y * 0.07 - u_time * 1.7));
+    float fl = 0.92 + 0.08 * sin(u_time * 43.0 + v_t.y * 0.5);
+    col *= mix(1.0, (0.55 + 0.45 * line + 0.6 * roll) * fl, v_misc.z);
+    cov *= mix(1.0, 0.78 + 0.22 * line, v_misc.z);
+  }
+  float T = fogTransmittance(worldFromFrame(fragToFrame(gl_FragCoord.xy), u_layer.z));
+  col *= T;
+  o_color = vec4(col * cov, cov * (1.0 - v_misc.w));
+}`;
+
+/**
+ * Particles: instanced camera-facing quads. Per instance:
+ *   a_pos   = (x, y, z world, size in world px)
+ *   a_color = (r, g, b linear, alpha)
+ *   a_misc  = (shape: 0 pixel / 1 soft puff, lit 0/1, additive 0/1, seed 0..1)
+ * u_ambient = ambient light for lit particles.
+ */
+export const PARTICLE_VS = `
+layout(location = 0) in vec4 a_pos;
+layout(location = 1) in vec4 a_color;
+layout(location = 2) in vec4 a_misc;
+uniform vec3 u_ambient;
+out vec2 v_q;
+flat out vec4 v_color;
+flat out vec4 v_misc;
+flat out float v_z;
+${FRAME_GLSL}
+${FOG_GLSL}
+${PLIGHTS_GLSL}
+void main() {
+  vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
+  vec3 P = a_pos.xyz;
+  float p = u_cam.w / max(u_cam.w + P.z, 1.0);
+  vec2 fr = frameFromWorld(P) + corner * a_pos.w * 0.5 * p;
+  gl_Position = vec4(fr * u_view.zw, 0.0, 1.0);
+  v_q = corner;
+  vec3 light = vec3(1.0);
+  if (a_misc.y > 0.5) light = u_ambient + lightsAt(P);
+  float T = fogTransmittance(P);
+  v_color = vec4(a_color.rgb * light * T + u_fogColor * (1.0 - T) * (1.0 - a_misc.z) * a_misc.y, a_color.a);
+  v_misc = a_misc;
+  v_z = P.z;
+}`;
+
+export const PARTICLE_FS = `
+uniform sampler2D u_g3;
+in vec2 v_q;
+flat in vec4 v_color;
+flat in vec4 v_misc;
+flat in float v_z;
+out vec4 o_color;
+${NOISE_GLSL}
+void main() {
+  float a = 1.0;
+  if (v_misc.x > 0.5) {
+    float r = length(v_q);
+    if (r >= 1.0) discard;
+    float n = vnoise(v_q * 1.6 + v_misc.w * 61.0, 3) + 0.5 * vnoise(v_q * 3.7 - v_misc.w * 23.0, 5);
+    a = smoothstep(1.0, 0.1, r + (n - 0.75) * 0.5);
+    a *= a;
+  }
+  float zs = texelFetch(u_g3, ivec2(gl_FragCoord.xy), 0).r;
+  a *= clamp((zs - v_z) / 8.0 + 0.5, 0.0, 1.0) * v_color.a;       // fades where it meets the scene
+  if (a < 0.002) discard;
+  o_color = vec4(v_color.rgb * a, a * (1.0 - v_misc.z));
+}`;
+
+/**
+ * Rain: every instance is a falling streak generated from gl_InstanceID (no buffers). The drops live in a box that
+ * follows the camera and wraps, are lit by the lights they fall through, and defocus like everything else.
+ *   u_rain    = (speed px/s, wind slant, streak seconds, brightness)
+ *   u_rainBox = (z near, z far, ground y, 0)
+ */
+export const RAIN_VS = `
+uniform vec4 u_rain;
+uniform vec4 u_rainBox;
+uniform vec3 u_ambient;
+out vec2 v_q;
+flat out vec3 v_color;
+flat out float v_z;
+${FRAME_GLSL}
+${FOG_GLSL}
+${COC_GLSL}
+${PLIGHTS_GLSL}
+float h1(uint n, uint s) {
+  uint h = (n * 0x9E3779B1u) ^ (s * 0x85EBCA77u + 0x7F4A7C15u);
+  h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+  return float(h >> 8) * (1.0 / 16777216.0);
+}
+void main() {
+  uint id = uint(gl_InstanceID);
+  float r0 = h1(id, 1u), r1 = h1(id, 2u), r2 = h1(id, 3u), r3 = h1(id, 4u);
+  float z = mix(u_rainBox.x, u_rainBox.y, r1 * r1);
+  float w = (u_cam.w + z) / u_cam.w;
+  float top = u_cam.y + (u_view.y + u_cam.z) * w + 12.0;
+  float fall = top - u_rainBox.z + 30.0;
+  float speed = u_rain.x * (0.8 + 0.4 * r3);
+  float d = mod(speed * u_time + r2 * 4096.0, fall);
+  float y = top - d;
+  float span = 2.0 * (u_view.x * w + abs(u_rain.y) * fall + 30.0);
+  float left = u_cam.x - 0.5 * span;
+  float x = left + mod(r0 * 8192.0 + u_rain.y * d - left, span);
+  vec3 P = vec3(x, y, z);
+  float p = 1.0 / w;
+  float coc = abs(cocRef(z));
+  float base = max(0.38, 0.75 * p);
+  float halfW = base + coc;
+  float len = speed * u_rain.z * p + coc;
+  vec2 dir = normalize(vec2(u_rain.y, -1.0));
+  vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
+  vec2 fr = frameFromWorld(P) + vec2(-dir.y, dir.x) * corner.x * halfW + dir * corner.y * len * 0.5;
+  gl_Position = vec4(fr * u_view.zw, 0.0, 1.0);
+  v_q = corner;
+  vec3 light = u_ambient + lightsAt(P);
+  v_color = light * (u_rain.w * fogTransmittance(P) * base / halfW * (0.6 + 0.8 * r3));
+  v_z = z;
+}`;
+
+export const RAIN_FS = `
+uniform sampler2D u_g3;
+in vec2 v_q;
+flat in vec3 v_color;
+flat in float v_z;
+out vec4 o_color;
+void main() {
+  float zs = texelFetch(u_g3, ivec2(gl_FragCoord.xy), 0).r;
+  if (zs < v_z) discard;
+  float a = (1.0 - abs(v_q.x)) * smoothstep(1.0, 0.2, abs(v_q.y));
+  o_color = vec4(v_color * a, 0.0);
+}`;
+
+// ------------------------------------------------------------------------------------------------------ lens
+
+/**
+ * Half-resolution input of the lens blur: colour + signed blur radius (half-res px) in alpha. Texels that are in
+ * focus weigh little when their neighbours are not, so sharp art does not smear into the blur around it.
+ *   u_src = full-resolution scene with the optical depth in alpha, u_pxh = half-res px per reference px
+ */
+export const DOF_DOWN_FS = `
+uniform sampler2D u_src;
+uniform float u_pxh;
+out vec4 o_color;
+${FRAME_GLSL}
+${COC_GLSL}
+void main() {
+  ivec2 ip = ivec2(gl_FragCoord.xy) * 2;
+  ivec2 mx = textureSize(u_src, 0) - 1;
+  vec4 a = texelFetch(u_src, min(ip, mx), 0);
+  vec4 b = texelFetch(u_src, min(ip + ivec2(1, 0), mx), 0);
+  vec4 c = texelFetch(u_src, min(ip + ivec2(0, 1), mx), 0);
+  vec4 d = texelFetch(u_src, min(ip + ivec2(1, 1), mx), 0);
+  vec4 coc = vec4(cocRef(a.a), cocRef(b.a), cocRef(c.a), cocRef(d.a)) * u_pxh;
+  vec4 w = max(abs(coc), vec4(0.12));
+  float ws = w.x + w.y + w.z + w.w;
+  o_color = vec4((a.rgb * w.x + b.rgb * w.y + c.rgb * w.z + d.rgb * w.w) / ws, dot(coc, w) / ws);
+}`;
+
+/**
+ * Lens blur: gather over a golden-angle spiral. A sample counts when its own blur disc reaches this pixel
+ * (scatter-as-gather); samples behind the centre are limited by the centre's blur so the background never bleeds
+ * over sharper art in front of it. Bright samples weigh more: small lights open into discs (bokeh).
+ *   u_g = (largest radius in px of this target, spiral step, highlight boost, 0)
+ * Output a = how much blurred NEAR art covers this pixel (it must be blended over art that is in focus).
+ */
+export const DOF_GATHER_FS = `
+uniform sampler2D u_src;
+uniform vec2 u_texel;
+uniform vec4 u_g;
+in vec2 v_uv;
+out vec4 o_color;
+${IGN_GLSL}
+void main() {
+  vec4 c0 = texelFetch(u_src, ivec2(gl_FragCoord.xy), 0);
+  float size0 = abs(c0.a);
+  vec3 acc = c0.rgb;
+  float tot = 1.0, near = 0.0, cnt = 1.0;
+  float ang = ign(gl_FragCoord.xy) * 6.2831853;
+  float radius = u_g.y;
+  for (int i = 0; i < 160; i++) {
+    if (radius >= u_g.x) break;
+    vec4 s = textureLod(u_src, v_uv + vec2(cos(ang), sin(ang)) * radius * u_texel, 0.0);
+    float ss = abs(s.a);
+    if (s.a > c0.a) ss = min(ss, size0 * 2.0);
+    float m = smoothstep(radius - 0.5, radius + 0.5, ss);
+    float w = 1.0 + u_g.z * m * min(max(s.r, max(s.g, s.b)), 12.0);
+    acc += mix(acc / tot, s.rgb, m) * w;
+    tot += w;
+    near += m * step(s.a, -0.5);
+    cnt += 1.0;
+    radius += u_g.y / radius;
+    ang += 2.39996323;
+  }
+  o_color = vec4(acc / tot, clamp(near / cnt * 2.5, 0.0, 1.0));
+}`;
+
+/** Foreground layers (premultiplied, half resolution) -> colour + coverage, and blur radius in quarter-res px. */
+export const FG_PACK_FS = `
+uniform sampler2D u_color;
+uniform sampler2D u_g0;
+uniform sampler2D u_g3;
+uniform float u_pxq;
+layout(location = 0) out vec4 o_color;
+layout(location = 1) out vec4 o_coc;
+${FRAME_GLSL}
+${COC_GLSL}
+void main() {
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  float a = texelFetch(u_g0, ip, 0).a;
+  o_color = vec4(texelFetch(u_color, ip, 0).rgb, a);
+  o_coc = vec4(a > 0.0 ? max(-cocRef(texelFetch(u_g3, ip, 0).r) * u_pxq, 0.5) : 0.0);
+}`;
+
+/**
+ * Disc blur of the foreground layers at quarter resolution, each texel spread over its own disc
+ * (energy-conserving scatter-as-gather on premultiplied colour, so silhouettes melt correctly over the scene).
+ *   u_g = (largest radius in quarter-res px, taps, 0, 0)
+ */
+export const FG_BLUR_FS = `
+uniform sampler2D u_color;
+uniform sampler2D u_coc;
+uniform vec4 u_g;
+in vec2 v_uv;
+out vec4 o_color;
+${IGN_GLSL}
+void main() {
+  ivec2 sz = textureSize(u_color, 0);
+  vec2 base = v_uv * vec2(sz);
+  float R = u_g.x;
+  int n = int(u_g.y);
+  float rot = ign(gl_FragCoord.xy) * 6.2831853;
+  vec4 acc = vec4(0.0);
+  for (int i = 0; i < n; i++) {
+    float r = sqrt((float(i) + 0.5) / float(n)) * R;
+    float ang = rot + float(i) * 2.39996323;
+    ivec2 q = clamp(ivec2(base + vec2(cos(ang), sin(ang)) * r * 2.0), ivec2(0), sz - 1);
+    float size = texelFetch(u_coc, q, 0).r;
+    if (size <= 0.0) continue;
+    size = min(size, R);
+    acc += texelFetch(u_color, q, 0) * (smoothstep(r - 1.0, r + 1.0, size) * R * R / (size * size));
+  }
+  o_color = acc / float(n);
+}`;
+
+/**
+ * Full-resolution lens composite: sharp art where the lens is in focus, the gathered blur elsewhere, then the
+ * blurred foreground layers over everything.   u_k = (full-res px per reference px, foreground on, blur on, 0)
+ */
+export const DOF_COMPOSITE_FS = `
+uniform sampler2D u_sharp;
+uniform sampler2D u_blur;
+uniform sampler2D u_fg;
+uniform vec4 u_k;
+in vec2 v_uv;
+out vec4 o_color;
+${FRAME_GLSL}
+${COC_GLSL}
+void main() {
+  vec4 s = texelFetch(u_sharp, ivec2(gl_FragCoord.xy), 0);
+  vec3 col = s.rgb;
+  if (u_k.z > 0.5) {
+    vec4 b = textureLod(u_blur, v_uv, 0.0);
+    float k = max(smoothstep(0.6, 2.4, abs(cocRef(s.a)) * u_k.x), b.a);
+    col = mix(col, b.rgb, k);
+  }
+  if (u_k.y > 0.5) {
+    vec4 fg = textureLod(u_fg, v_uv, 0.0);
+    col = col * (1.0 - min(fg.a, 1.0)) + fg.rgb;
+  }
+  o_color = vec4(col, 1.0);
+}`;
+
+// ------------------------------------------------------------------------------------------------------ final
+
+/**
+ * Bloom, exposure, vignette, filmic curve, grade, grain -> canvas.
+ *   u_tone = (exposure, bloom strength, vignette, grain)     u_lens = (chromatic aberration px at the corners,
+ *   saturation, contrast, grain seed)   u_shadowTint / u_highTint = split toning (added in display space)
+ *   u_lift = colour of the lifted blacks
+ */
+export const FINAL_FS = `
+uniform sampler2D u_scene;
+uniform sampler2D u_bloom;
+uniform vec4 u_tone;
+uniform vec4 u_lens;
+uniform vec3 u_shadowTint;
+uniform vec3 u_highTint;
+uniform vec3 u_lift;
+uniform vec4 u_res;
+in vec2 v_uv;
+out vec4 o_color;
+vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+float hash(vec2 p, float s) {
+  vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973) + s);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+void main() {
+  vec2 d = v_uv - 0.5;
+  float rr = dot(d, d) * 2.0;                                  // 0 at the centre, 1 in the corners
+  vec2 off = d * rr * u_lens.x * u_res.zw * 1.414;
+  vec3 col = vec3(textureLod(u_scene, v_uv + off, 0.0).r, textureLod(u_scene, v_uv, 0.0).g, textureLod(u_scene, v_uv - off, 0.0).b);
+  col += textureLod(u_bloom, v_uv, 0.0).rgb * u_tone.y;
+  col *= u_tone.x * (1.0 - u_tone.z * smoothstep(0.2, 1.05, rr));
+  col = aces(col);
+  float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = max(mix(vec3(l), col, u_lens.y), 0.0);
+  col = pow(col, vec3(1.0 / 2.2));
+  col = (col - 0.5) * u_lens.z + 0.5;
+  float lg = clamp(dot(col, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+  col += u_shadowTint * (1.0 - lg) * (1.0 - lg) + u_highTint * lg * lg;
+  col = max(col, 0.0);
+  col += u_lift * (1.0 - col);
+  float n = hash(gl_FragCoord.xy, u_lens.w) + hash(gl_FragCoord.xy + 31.7, u_lens.w + 0.37) - 1.0;   // triangular
+  col += n * (u_tone.w * (1.0 - 0.55 * lg) + 1.0 / 255.0);
+  o_color = vec4(col, 1.0);
+}`;
+
+/** Debug: show an HDR texture with the plain curve. u_show = (gain, 1 = show alpha as blur radius, 0, 0). */
+export const SHOW_FS = `
+uniform sampler2D u_src;
+uniform vec4 u_show;
+in vec2 v_uv;
+out vec4 o_color;
+${FRAME_GLSL}
+${COC_GLSL}
+vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+void main() {
+  vec4 s = textureLod(u_src, v_uv, 0.0);
+  vec3 c = pow(aces(s.rgb * u_show.x), vec3(1.0 / 2.2));
+  if (u_show.y > 0.5) {
+    float k = cocRef(s.a);
+    c = vec3(max(-k, 0.0) * 0.12, 0.0, max(k, 0.0) * 0.3) + 0.25 * c;
+  }
+  o_color = vec4(c, 1.0);
+}`;

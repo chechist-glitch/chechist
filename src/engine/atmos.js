@@ -1,0 +1,675 @@
+// AZAHAR engine - atmosphere and optics: everything between the lit scene and the canvas.
+//
+//   installAtmosphere(engine)      called once by createEngine, after the renderer exists
+//
+// One pass ('atmosphere', inserted in place of the plain resolve) runs this chain on HDR targets:
+//
+//   glow      very wide blur of the lit scene (pyramid)            -> the haze glows with the light around it
+//   shafts    ray-marched in-scattering of lights with volumetric > 0, shadowed by the caster planes (half res)
+//   fog       scene x transmittance + haze colour + glow + shafts  -> hdrA  (alpha = world depth)
+//   reflect   wet-ground reflections, exact per art layer           -> hdrB  (alpha = OPTICAL depth)
+//   forward   'add' / 'alpha' sprites, particles, rain              -> into hdrB
+//   lens      depth of field with bokeh (half-res gather)           \
+//   fg        foreground layers (z < FG_Z): lit apart, disc-blurred  > -> hdrA
+//   bloom     soft-threshold pyramid                                /
+//   final     chromatic aberration, bloom, exposure, vignette, filmic curve, grade, grain -> canvas
+//
+// Look parameters live in engine.post (see POST_DEFAULTS), fog in scene.fog, rain in scene.rain; all are plain
+// numbers that can be changed at any time. Extra debug views: nopost, haze, shafts, glow, reflect, coc, bloom, fg.
+
+import { CAM_D, FG_Z } from '../constants.js';
+import { FULLSCREEN_VS } from './glx.js';
+import { SpriteList, DEBUG_VIEWS } from './renderer.js';
+import { SPRITE_VS } from './shaders/gbuffer.js';
+import {
+  VOL_FS, VOL_BLUR_FS, PYR_DOWN_FS, PYR_UP_FS, FOG_FS, REFLECT_FS, FORWARD_FS, PARTICLE_VS, PARTICLE_FS, RAIN_VS, RAIN_FS,
+  DOF_DOWN_FS, DOF_GATHER_FS, FG_PACK_FS, FG_BLUR_FS, DOF_COMPOSITE_FS, FINAL_FS, SHOW_FS,
+} from './shaders/atmos.js';
+
+/** Defaults merged into engine.post (existing keys win). Lengths are in REFERENCE px (the 320 px tall frame). */
+export const POST_DEFAULTS = {
+  /** master switch: false = the plain resolve of stage E1 */
+  enabled: true,
+  /** bloom: strength, radiance where it starts (soft knee), gain of each coarser level (> 1 = wider halos) */
+  bloom: 0.5, bloomThreshold: 0.7, bloomKnee: 0.5, bloomSpread: 1.15,
+  /** how much the haze glows with the light of the scene (0 = plain fog colour only) */
+  scatter: 1.0,
+  /** volumetric light: global strength, and how much drifting smoke texture the shafts show (0..1) */
+  shafts: 1.0, shaftNoise: 0.5,
+  /** wet ground: reflection strength, roughness blur, how far ripples bend the image */
+  reflections: 1.0, reflectionBlur: 1.0, ripple: 22,
+  /** lens: 0 = everything sharp. World depths focusNear..focusFar are perfectly sharp. dofNear / dofFar = blur
+   *  growth in front of / behind that zone, dofMaxNear / dofMaxFar = largest blur radius, bokeh = highlight boost */
+  dof: 1, focusNear: -34, focusFar: 64, dofNear: 14, dofFar: 5.5, dofMaxNear: 11, dofMaxFar: 4.2, bokeh: 0.5,
+  /** finishing: vignette 0..1, grain amplitude, chromatic aberration at the corners, saturation, contrast */
+  vignette: 0.4, grain: 0.03, chroma: 0.45, saturation: 1.06, contrast: 1.05,
+  /** split toning (added in display space) and the colour of the lifted blacks */
+  shadowTint: [-0.012, 0.004, 0.022], highTint: [0.018, 0.006, -0.018], lift: [0.01, 0.014, 0.022],
+  /** rain: drops at intensity 1, fall speed (world px / s), exposure time of a streak (s), brightness */
+  rainDrops: 5200, rainSpeed: 560, rainStreak: 0.034, rainBrightness: 0.5,
+};
+
+/** Defaults merged into scene.fog. */
+const FOG_DEFAULTS = { density: 0.0009, heightFalloff: 0.004, start: 0, max: 0.97, color: null, tint: [1, 1, 1] };
+
+const VIEWS = ['nopost', 'haze', 'shafts', 'glow', 'reflect', 'coc', 'bloom', 'fg'];
+const SHAFT_GAIN = 3.5;
+const MAX_PARTICLES = 4096;
+const PF = 20;   // floats per simulated particle
+
+/** Small deterministic PRNG (mulberry32). */
+function makeRandom(seed) {
+  let a = seed | 0;
+  return () => {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * CPU particle system: scene.addEmitter() / scene.spawn() feed it, scene.update() advances it.
+ * Deterministic for a given sequence of update(time, dt) calls.
+ */
+function createParticles(scene) {
+  const d = new Float32Array(MAX_PARTICLES * PF);
+  const order = new Uint16Array(MAX_PARTICLES);
+  const rnd = makeRandom(0x5EED);
+  let count = 0;
+
+  // layout: 0 x 1 y 2 z 3 vx 4 vy 5 age 6 life 7 size0 8 size1 9 r 10 g 11 b 12 a0 13 a1 14 gravity 15 drag
+  //         16 turbulence 17 shape 18 lit + 2 * additive 19 seed
+  function spawn(p) {
+    if (count >= MAX_PARTICLES) return;
+    const o = count++ * PF;
+    const size = p.size || [1, 1], alpha = p.alpha || [1, 0], color = p.color || [1, 1, 1];
+    d[o] = p.x || 0; d[o + 1] = p.y || 0; d[o + 2] = p.z || 0;
+    d[o + 3] = p.vx || 0; d[o + 4] = p.vy || 0;
+    d[o + 5] = 0; d[o + 6] = Math.max(p.life || 1, 0.01);
+    d[o + 7] = size[0]; d[o + 8] = size[1] === undefined ? size[0] : size[1];
+    d[o + 9] = color[0]; d[o + 10] = color[1]; d[o + 11] = color[2];
+    d[o + 12] = alpha[0]; d[o + 13] = alpha[1] === undefined ? 0 : alpha[1];
+    d[o + 14] = p.gravity || 0; d[o + 15] = p.drag || 0; d[o + 16] = p.turbulence || 0;
+    d[o + 17] = p.shape === 'soft' ? 1 : 0;
+    d[o + 18] = (p.lit ? 1 : 0) + (p.blend === 'alpha' ? 0 : 2);
+    d[o + 19] = rnd();
+  }
+
+  const tmp = { x: 0, y: 0, z: 0, vx: 0, vy: 0, life: 1, size: null, color: null, alpha: null, gravity: 0, drag: 0,
+    turbulence: 0, shape: 'pixel', lit: false, blend: 'add' };
+  function emit(e, n) {
+    for (let i = 0; i < n; i++) {
+      const ang = Math.atan2(e.vel[1], e.vel[0]) + (rnd() - 0.5) * 2 * e.spread;
+      const sp = Math.hypot(e.vel[0], e.vel[1]) * (0.7 + 0.6 * rnd());
+      const area = e.area;
+      tmp.x = e.x + (area ? (rnd() - 0.5) * area[0] : 0);
+      tmp.y = e.y + (area ? (rnd() - 0.5) * area[1] : 0);
+      tmp.z = e.z + (e.depth ? (rnd() - 0.5) * e.depth : 0);
+      tmp.vx = Math.cos(ang) * sp; tmp.vy = Math.sin(ang) * sp;
+      tmp.life = e.life[0] + (e.life[1] - e.life[0]) * rnd();
+      tmp.size = e.size; tmp.color = e.color; tmp.alpha = e.alpha;
+      tmp.gravity = e.gravity; tmp.drag = e.drag; tmp.turbulence = e.turbulence;
+      tmp.shape = e.shape; tmp.lit = e.lit; tmp.blend = e.blend;
+      spawn(tmp);
+    }
+  }
+
+  function update(time, dt) {
+    const em = scene.emitters;
+    for (let i = 0; i < em.length; i++) {
+      const e = em[i];
+      if (e._acc === undefined) e._acc = 0;
+      let n = e._burst | 0;
+      e._burst = 0;
+      if (e.enabled && e.rate > 0) { e._acc += e.rate * dt; const k = Math.floor(e._acc); e._acc -= k; n += k; }
+      if (n > 0) emit(e, Math.min(n, 512));
+    }
+    for (let i = 0; i < count;) {
+      const o = i * PF;
+      d[o + 5] += dt;
+      if (d[o + 5] >= d[o + 6]) {
+        count--;
+        if (i !== count) d.copyWithin(o, count * PF, count * PF + PF);
+        continue;
+      }
+      const tb = d[o + 16];
+      if (tb !== 0) {
+        const ph = d[o + 19] * 6.2831853;
+        d[o + 3] += tb * Math.sin(d[o + 1] * 0.031 + time * 0.9 + ph) * dt;
+        d[o + 4] += tb * 0.5 * Math.cos(d[o] * 0.027 + time * 0.7 + ph) * dt;
+      }
+      d[o + 4] -= d[o + 14] * dt;
+      if (d[o + 15] !== 0) { const k = Math.exp(-d[o + 15] * dt); d[o + 3] *= k; d[o + 4] *= k; }
+      d[o] += d[o + 3] * dt; d[o + 1] += d[o + 4] * dt;
+      i++;
+    }
+  }
+
+  /** Write the instance data (far to near) into `out` (12 floats each); returns the number of instances. */
+  function fill(out) {
+    for (let i = 0; i < count; i++) order[i] = i;
+    for (let i = 1; i < count; i++) {           // insertion sort, far first (the order barely changes between frames)
+      const v = order[i], z = d[v * PF + 2];
+      let j = i - 1;
+      while (j >= 0 && d[order[j] * PF + 2] < z) { order[j + 1] = order[j]; j--; }
+      order[j + 1] = v;
+    }
+    for (let i = 0; i < count; i++) {
+      const o = order[i] * PF, q = i * 12;
+      const t = d[o + 5] / d[o + 6];
+      const soft = d[o + 17] > 0.5;
+      let a = d[o + 12] + (d[o + 13] - d[o + 12]) * t;
+      if (soft) a *= Math.min(1, t * 8);        // puffs fade in instead of popping
+      const flags = d[o + 18];
+      out[q] = d[o]; out[q + 1] = d[o + 1]; out[q + 2] = d[o + 2]; out[q + 3] = d[o + 7] + (d[o + 8] - d[o + 7]) * t;
+      out[q + 4] = d[o + 9]; out[q + 5] = d[o + 10]; out[q + 6] = d[o + 11]; out[q + 7] = a;
+      out[q + 8] = d[o + 17]; out[q + 9] = flags & 1; out[q + 10] = flags >= 2 ? 1 : 0; out[q + 11] = d[o + 19];
+    }
+    return count;
+  }
+
+  return { spawn, update, fill, get count() { return count; }, clear() { count = 0; } };
+}
+
+/**
+ * Add the atmosphere stage to an engine.
+ * @param {Object} engine  the object returned by createEngine (needs engine.renderer)
+ */
+export function installAtmosphere(engine) {
+  const r = engine.renderer, gl = engine.gl, glx = engine.glx, F = r.frame, T = r.targets;
+  const scene = engine.scene, post = engine.post;
+  for (const k in POST_DEFAULTS) {
+    if (post[k] === undefined) post[k] = Array.isArray(POST_DEFAULTS[k]) ? POST_DEFAULTS[k].slice() : POST_DEFAULTS[k];
+  }
+  for (const k in FOG_DEFAULTS) if (scene.fog[k] === undefined) scene.fog[k] = FOG_DEFAULTS[k];
+  for (const v of VIEWS) if (!DEBUG_VIEWS.includes(v)) DEBUG_VIEWS.push(v);
+
+  // ------------------------------------------------------------------------------------------------ particles
+  const particles = createParticles(scene);
+  scene.spawn = (p) => particles.spawn(p);
+  scene.onUpdate((time, dt) => particles.update(time, dt));
+  engine.particles = particles;
+
+  // -------------------------------------------------------------------------------------------------- targets
+  const HDR = [{ format: 'rgba16f', filter: 'linear' }];
+  r.addTarget('hdrA', [{ format: 'rgba16f', filter: 'linear', mips: true }]);
+  r.addTarget('hdrB', HDR);
+  r.addTarget('vol', HDR, 0.5);
+  r.addTarget('vol2', [{ format: 'rgba16f', filter: 'nearest' }], 0.5);
+  r.addTarget('dofIn', HDR, 0.5);
+  r.addTarget('dofOut', HDR, 0.5);
+  r.addTarget('gbufferFg', [
+    { format: 'rgba8', filter: 'nearest' }, { format: 'rgba16f', filter: 'nearest' },
+    { format: 'rgba8', filter: 'nearest' }, { format: 'rgba16f', filter: 'nearest' },
+  ], 0.5);
+  r.addTarget('fgHDR', HDR, 0.5);
+  r.addTarget('fgPack', [{ format: 'rgba16f', filter: 'nearest' }, { format: 'r16f', filter: 'nearest' }], 0.5);
+  r.addTarget('fgBlur', HDR, 0.25);
+  r.addTarget('fgBlur2', HDR, 0.25);
+  const pyramid = (name, n) => {
+    const a = [];
+    for (let i = 0; i < n; i++) a.push(r.addTarget(name + i, HDR, 0.5 / (1 << i)));
+    return a;
+  };
+  const glowPyr = pyramid('glow', 6);
+  const bloomPyr = pyramid('bloom', 7);
+
+  // ------------------------------------------------------------------------------------------------- programs
+  let P = null;
+  function programs() {
+    if (P) return P;
+    const p = {};
+    const fs = (name, src, samplers) => { const g = glx.program(name, FULLSCREEN_VS, src); g.use().samplers(samplers); return g; };
+    p.vol = fs('atmVol', VOL_FS, { u_g3: 3, u_mask: 4 });
+    p.volBlur = fs('atmVolBlur', VOL_BLUR_FS, { u_src: 0, u_g3: 3 });
+    p.down = fs('atmDown', PYR_DOWN_FS, { u_src: 0 });
+    p.up = fs('atmUp', PYR_UP_FS, { u_src: 0 });
+    p.fog = fs('atmFog', FOG_FS, { u_scene: 0, u_g3: 3, u_vol: 4, u_glow: 5 });
+    p.reflect = fs('atmReflect', REFLECT_FS, { u_scene: 0, u_g2: 2, u_g3: 3 });
+    p.dofDown = fs('atmDofDown', DOF_DOWN_FS, { u_src: 0 });
+    p.dofGather = fs('atmDofGather', DOF_GATHER_FS, { u_src: 0 });
+    p.fgPack = fs('atmFgPack', FG_PACK_FS, { u_color: 0, u_g0: 1, u_g3: 2 });
+    p.fgBlur = fs('atmFgBlur', FG_BLUR_FS, { u_color: 0, u_coc: 1 });
+    p.dofComp = fs('atmDofComp', DOF_COMPOSITE_FS, { u_sharp: 0, u_blur: 1, u_fg: 2 });
+    p.final = fs('atmFinal', FINAL_FS, { u_scene: 0, u_bloom: 1 });
+    p.show = fs('atmShow', SHOW_FS, { u_src: 0 });
+    p.forward = glx.program('atmForward', SPRITE_VS, FORWARD_FS);
+    p.forward.use().samplers({ u_albedo: 0, u_emissive: 2, u_g3: 3 });
+    p.particle = glx.program('atmParticle', PARTICLE_VS, PARTICLE_FS);
+    p.particle.use().samplers({ u_g3: 3 });
+    p.rain = glx.program('atmRain', RAIN_VS, RAIN_FS);
+    p.rain.use().samplers({ u_g3: 3 });
+    P = p;
+    return p;
+  }
+
+  // ------------------------------------------------------------------------------------- particle / rain buffers
+  let instData = new Float32Array(MAX_PARTICLES * 12);
+  let partVao = null, partVbo = null, emptyVao = null;
+  function initBuffers() {
+    partVao = gl.createVertexArray();
+    partVbo = gl.createBuffer();
+    emptyVao = gl.createVertexArray();
+    gl.bindVertexArray(partVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, partVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, instData.byteLength, gl.DYNAMIC_DRAW);
+    for (let k = 0; k < 3; k++) {
+      gl.enableVertexAttribArray(k);
+      gl.vertexAttribPointer(k, 4, gl.FLOAT, false, 48, k * 16);
+      gl.vertexAttribDivisor(k, 1);
+    }
+    gl.bindVertexArray(null);
+  }
+  initBuffers();
+  const fgList = new SpriteList(gl);
+  const fwList = new SpriteList(gl);
+
+  const restore0 = r.restore;
+  r.restore = () => { restore0(); P = null; initBuffers(); fgList.initGL(); fwList.initGL(); };
+
+  // -------------------------------------------------------------------------------------------- shared uniforms
+  const fogColor = [0, 0, 0];
+  function setFog(p) {
+    const fog = scene.fog, sky = scene.sky, tint = fog.tint || [1, 1, 1];
+    for (let i = 0; i < 3; i++) fogColor[i] = (fog.color ? fog.color[i] : sky.horizon[i] * 0.55 + sky.glow[i] * 0.2) * tint[i];
+    p.f4('u_fog', fog.density, fog.heightFalloff, fog.start, fog.max);
+    p.f3('u_fogColor', fogColor[0], fogColor[1], fogColor[2]);
+  }
+  function setDof(p) {
+    const on = post.dof > 0 && engine.quality.dof !== false;
+    p.f4('u_dof', post.focusNear, post.focusFar, on ? post.dofNear * post.dof : 0, on ? post.dofFar * post.dof : 0);
+    p.f2('u_dofMax', post.dofMaxNear, post.dofMaxFar);
+  }
+  function setLight(p, L, shadows) {
+    const k = L.driver ? L.intensity * L.driver.value : L.intensity;
+    const type = L.type === 'spot' ? 1 : (L.type === 'tube' ? 2 : 0);
+    p.f4('u_lpos', L.x, L.y, L.z, L.radius);
+    p.f4('u_lpos2', L.x2, L.y2, L.z2, type);
+    p.f4('u_lcolor', L.color[0] * k, L.color[1] * k, L.color[2] * k, Math.max(L.size, 0.01));
+    const dl = Math.sqrt(L.dirX * L.dirX + L.dirY * L.dirY + L.dirZ * L.dirZ) || 1;
+    p.f4('u_ldir', L.dirX / dl, L.dirY / dl, L.dirZ / dl, Math.max(L.size, L.falloff * L.radius, 1));
+    const outer = Math.cos(Math.min(L.angle, 3.1));
+    const inner = Math.cos(Math.min(L.angle, 3.1) * (1 - Math.min(Math.max(L.softness, 0.02), 1)));
+    p.f4('u_lcone', outer, Math.max(inner, outer + 1e-4), L.castShadow && shadows ? 1 : 0, 0);
+  }
+
+  // the strongest lights of the frame, for particles and rain
+  const plPos = new Float32Array(32), plCol = new Float32Array(32), plDir = new Float32Array(32), plCone = new Float32Array(32);
+  const plPick = [];
+  let plN = 0;
+  const ambient = [0, 0, 0];
+  function pickLights() {
+    const vis = r.visibleLights;
+    plPick.length = 0;
+    for (let i = 0; i < vis.length; i++) plPick.push(vis[i]);
+    const score = (L) => (L.driver ? L.intensity * L.driver.value : L.intensity) * L.radius * (L.color[0] + L.color[1] + L.color[2]);
+    plPick.sort((a, b) => score(b) - score(a));
+    plN = Math.min(8, plPick.length);
+    for (let i = 0; i < plN; i++) {
+      const L = plPick[i], k = L.driver ? L.intensity * L.driver.value : L.intensity, o = i * 4;
+      let x = L.x, y = L.y, z = L.z, rad = L.radius;
+      if (L.type === 'tube') {
+        x = (L.x + L.x2) * 0.5; y = (L.y + L.y2) * 0.5; z = (L.z + L.z2) * 0.5;
+        rad += 0.5 * Math.hypot(L.x2 - L.x, L.y2 - L.y, L.z2 - L.z);
+      }
+      plPos[o] = x; plPos[o + 1] = y; plPos[o + 2] = z; plPos[o + 3] = rad;
+      plCol[o] = L.color[0] * k; plCol[o + 1] = L.color[1] * k; plCol[o + 2] = L.color[2] * k;
+      plCol[o + 3] = Math.max(L.size, L.falloff * L.radius, 1);
+      const dl = Math.hypot(L.dirX, L.dirY, L.dirZ) || 1;
+      plDir[o] = L.dirX / dl; plDir[o + 1] = L.dirY / dl; plDir[o + 2] = L.dirZ / dl; plDir[o + 3] = L.type === 'spot' ? 1 : 0;
+      const outer = Math.cos(Math.min(L.angle, 3.1));
+      plCone[o] = outer; plCone[o + 1] = Math.max(Math.cos(Math.min(L.angle, 3.1) * (1 - Math.min(Math.max(L.softness, 0.02), 1))), outer + 1e-4);
+    }
+    const a = scene.ambient;
+    for (let i = 0; i < 3; i++) ambient[i] = (a.sky[i] + a.ground[i]) * 0.5;
+  }
+  function setPLights(p) {
+    p.fv('u_plPos', 4, plPos); p.fv('u_plCol', 4, plCol); p.fv('u_plDir', 4, plDir); p.fv('u_plCone', 4, plCone);
+    p.i1('u_plN', plN);
+    p.f3('u_ambient', ambient[0], ambient[1], ambient[2]);
+  }
+
+  // ---------------------------------------------------------------------------------------------------- stages
+
+  /** Blur pyramid of `tex` into `levels` (level 0 = widest sum). Returns the factor that normalises level 0. */
+  function buildPyramid(levels, n, tex, w, h, pre, spread) {
+    gl.disable(gl.BLEND);
+    let p = P.down.use();
+    for (let i = 0; i < n; i++) {
+      glx.bindTarget(levels[i]);
+      glx.bindTex(0, tex);
+      p.f2('u_texel', 1 / w, 1 / h);
+      if (i === 0 && pre) p.f4('u_pre', pre[0], pre[1], pre[2], 1); else p.f4('u_pre', 0, 0, 0, 0);
+      glx.drawFullscreen();
+      tex = levels[i].tex[0]; w = levels[i].w; h = levels[i].h;
+    }
+    p = P.up.use();
+    p.f1('u_gain', spread);
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    for (let i = n - 2; i >= 0; i--) {
+      glx.bindTarget(levels[i]);
+      glx.bindTex(0, levels[i + 1].tex[0]);
+      p.f2('u_texel', 1 / levels[i + 1].w, 1 / levels[i + 1].h);
+      glx.drawFullscreen();
+    }
+    gl.disable(gl.BLEND);
+    let norm = 0, g = 1;
+    for (let k = 0; k < n; k++) { norm += g; g *= spread; }
+    return 1 / norm;
+  }
+
+  function stageShafts() {
+    const t = T.vol;
+    glx.bindTarget(t);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.BLEND);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const steps = engine.quality.volSteps | 0;
+    if (!(post.shafts > 0) || steps < 1 || !(scene.fog.density > 0)) { blurShafts(); return; }
+    const vis = r.visibleLights, rects = r.lightRects;
+    const p = P.vol.use();
+    r.setFrameUniforms(p, t.w, t.h);
+    r.setShadowUniforms(p, 4);
+    setFog(p);
+    glx.bindTex(3, T.gbuffer.tex[3]);
+    const shadows = engine.quality.shadows !== false && engine.quality.volShadows !== false;
+    const sx = t.w / F.w, sy = t.h / F.h;
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.enable(gl.SCISSOR_TEST);
+    for (let i = 0; i < vis.length; i++) {
+      const L = vis[i];
+      if (!(L.volumetric > 0)) continue;
+      setLight(p, L, shadows);
+      p.f4('u_vol', steps, L.volumetric * post.shafts * SHAFT_GAIN, post.shaftNoise, 0);
+      gl.scissor(Math.floor(rects[i * 4] * sx), Math.floor(rects[i * 4 + 1] * sy),
+        Math.ceil(rects[i * 4 + 2] * sx) + 1, Math.ceil(rects[i * 4 + 3] * sy) + 1);
+      glx.drawFullscreen();
+    }
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.BLEND);
+    blurShafts();
+  }
+  function blurShafts() {
+    const p = P.volBlur.use();
+    glx.bindTarget(T.vol2);
+    glx.bindTex(0, T.vol.tex[0]);
+    glx.bindTex(3, T.gbuffer.tex[3]);
+    p.f2('u_texel', 1 / T.vol.w, 1 / T.vol.h);
+    glx.drawFullscreen();
+  }
+
+  function stageFog(glowNorm) {
+    glx.bindTarget(T.hdrA);
+    gl.disable(gl.BLEND);
+    const p = P.fog.use();
+    r.setFrameUniforms(p);
+    setFog(p);
+    glx.bindTex(0, T.sceneHDR.tex[0]);
+    glx.bindTex(3, T.gbuffer.tex[3]);
+    glx.bindTex(4, T.vol2.tex[0]);
+    glx.bindTex(5, glowPyr[0].tex[0]);
+    p.f4('u_mix', post.scatter * glowNorm, 1, 0, 0);
+    glx.drawFullscreen();
+    T.hdrA.generateMips();
+  }
+
+  const layerZ = new Float32Array(32);
+  const zTmp = [];
+  function stageReflect() {
+    // depths the reflected rays can hit: every art layer, then slices of the walls
+    const list = r.lists.gbuffer;
+    zTmp.length = 0;
+    for (let i = 0; i < list.items; i++) if (list.kind[i] === 0) zTmp.push(list.ref[i].z);
+    for (let i = 0; i < list.items && zTmp.length < 64; i++) {
+      if (list.kind[i] !== 2) continue;
+      const w = list.ref[i];
+      for (let j = 1; j <= 6; j++) zTmp.push(w.z0 + (w.z1 - w.z0) * j / 6);
+    }
+    zTmp.sort((a, b) => a - b);
+    let n = 0;
+    for (let i = 0; i < zTmp.length && n < 32; i++) if (n === 0 || zTmp[i] - layerZ[n - 1] > 0.4) layerZ[n++] = zTmp[i];
+
+    glx.bindTarget(T.hdrB);
+    gl.disable(gl.BLEND);
+    const p = P.reflect.use();
+    r.setFrameUniforms(p);
+    r.setSkyUniforms(p);
+    setFog(p);
+    glx.bindTex(0, T.hdrA.tex[0]);
+    glx.bindTex(2, T.gbuffer.tex[2]);
+    glx.bindTex(3, T.gbuffer.tex[3]);
+    p.fv('u_layerZ', 1, layerZ);
+    p.i1('u_layerN', n);
+    const maxLod = Math.max(0, Math.floor(Math.log2(Math.max(F.w, F.h))) - 3);
+    p.f4('u_refl', post.reflections, post.reflectionBlur, post.ripple, Math.min(maxLod, 5));
+    glx.drawFullscreen();
+  }
+
+  function stageForward(time) {
+    glx.bindTarget(T.hdrB);
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);     // alpha keeps the optical depth
+    glx.bindTex(3, T.gbuffer.tex[3]);
+
+    // 'add' / 'alpha' sprites, far to near
+    fwList.begin();
+    const dr = scene._drawables;
+    for (let i = 0; i < dr.length; i++) {
+      const d = dr[i];
+      if (d._kind === 0 && d.visible && d.z >= FG_Z) fwList.addLayer(d, F, 1, 2);
+    }
+    if (fwList.count) {
+      fwList.upload();
+      const p = P.forward.use();
+      r.setFrameUniforms(p);
+      setFog(p);
+      p.f4('u_proj', 1 / F.halfW, 1 / F.halfH, F.pxPerRef, 0);
+      for (let i = 0; i < fwList.items; i++) {
+        const layer = fwList.ref[i], tex = fwList.tex[i];
+        const pz = CAM_D / (CAM_D + layer.z);
+        p.f4('u_layer', F.camX * pz, F.camY * pz + F.shiftY, layer.z, 0);
+        glx.bindTex(0, tex.albedo);
+        glx.bindTex(2, tex.emissive);
+        fwList.drawBatch(i);
+        glx.drawCalls++;
+      }
+    }
+
+    // particles
+    const n = particles.fill(instData);
+    if (n) {
+      const p = P.particle.use();
+      r.setFrameUniforms(p);
+      setFog(p);
+      setPLights(p);
+      gl.bindVertexArray(partVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, partVbo);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, instData, 0, n * 12);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+      glx.drawCalls++;
+    }
+
+    // rain
+    const rain = scene.rain;
+    const drops = Math.min(20000, Math.round((rain.intensity || 0) * post.rainDrops));
+    if (drops > 0) {
+      const p = P.rain.use();
+      r.setFrameUniforms(p);
+      setFog(p);
+      setDof(p);
+      setPLights(p);
+      p.f4('u_rain', post.rainSpeed, rain.wind || 0, post.rainStreak, post.rainBrightness);
+      p.f4('u_rainBox', -300, 560, -10, 0);
+      gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE);
+      gl.bindVertexArray(emptyVao);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, drops);
+      glx.drawCalls++;
+    }
+    gl.bindVertexArray(null);
+    gl.disable(gl.BLEND);
+  }
+
+  const BLACK_SKY = { top: [0, 0, 0], horizon: [0, 0, 0], glow: [0, 0, 0], stars: 0 };
+  const passG = r.passes.find((p) => p.name === 'gbuffer').run;
+  const passL = r.passes.find((p) => p.name === 'lighting').run;
+
+  /** Foreground layers: their own small G-buffer, the normal lighting passes, then a disc blur. */
+  function stageForeground() {
+    fgList.begin();
+    const dr = scene._drawables;
+    for (let i = 0; i < dr.length; i++) {
+      const d = dr[i];
+      if (d._kind === 0 && d.visible && d.z < FG_Z) fgList.addLayer(d, F, 1, 0);
+    }
+    if (!fgList.count) return null;
+    fgList.upload();
+
+    const L = r.lists, st = engine.stats;
+    const keep = { g: T.gbuffer, h: T.sceneHDR, l: L.gbuffer, sky: scene.sky, w: F.w, hh: F.h, ppr: F.pxPerRef, sprites: st.sprites, lights: st.lights };
+    T.gbuffer = T.gbufferFg; T.sceneHDR = T.fgHDR; L.gbuffer = fgList; scene.sky = BLACK_SKY;
+    F.w = T.gbufferFg.w; F.h = T.gbufferFg.h; F.pxPerRef = F.h / (2 * F.halfH);
+    try {
+      passG(r);
+      passL(r);
+    } finally {
+      T.gbuffer = keep.g; T.sceneHDR = keep.h; L.gbuffer = keep.l; scene.sky = keep.sky;
+      F.w = keep.w; F.h = keep.hh; F.pxPerRef = keep.ppr;
+      st.sprites = keep.sprites + fgList.count; st.lights = keep.lights;
+    }
+
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.BLEND);
+    let p = P.fgPack.use();
+    glx.bindTarget(T.fgPack);
+    r.setFrameUniforms(p, T.fgPack.w, T.fgPack.h);
+    setDof(p);
+    p.f1('u_pxq', F.pxPerRef * 0.25);
+    glx.bindTex(0, T.fgHDR.tex[0]);
+    glx.bindTex(1, T.gbufferFg.tex[0]);
+    glx.bindTex(2, T.gbufferFg.tex[3]);
+    glx.drawFullscreen();
+    if (!(post.dof > 0) || engine.quality.dof === false) return T.fgPack.tex[0];
+
+    p = P.fgBlur.use();
+    glx.bindTarget(T.fgBlur);
+    glx.bindTex(0, T.fgPack.tex[0]);
+    glx.bindTex(1, T.fgPack.tex[1]);
+    p.f4('u_g', Math.max(post.dofMaxNear * F.pxPerRef * 0.25, 1), engine.quality.fgTaps || 72, 0, 0);
+    glx.drawFullscreen();
+
+    p = P.up.use();                       // a small tent pass hides the sampling pattern
+    glx.bindTarget(T.fgBlur2);
+    glx.bindTex(0, T.fgBlur.tex[0]);
+    p.f2('u_texel', 1 / T.fgBlur.w, 1 / T.fgBlur.h);
+    p.f1('u_gain', 1);
+    glx.drawFullscreen();
+    return T.fgBlur2.tex[0];
+  }
+
+  function stageLens(fgTex) {
+    const dofOn = post.dof > 0 && engine.quality.dof !== false;
+    gl.disable(gl.BLEND);
+    gl.disable(gl.SCISSOR_TEST);
+    let p;
+    if (dofOn) {
+      p = P.dofDown.use();
+      glx.bindTarget(T.dofIn);
+      r.setFrameUniforms(p, T.dofIn.w, T.dofIn.h);
+      setDof(p);
+      p.f1('u_pxh', F.pxPerRef * 0.5);
+      glx.bindTex(0, T.hdrB.tex[0]);
+      glx.drawFullscreen();
+
+      p = P.dofGather.use();
+      glx.bindTarget(T.dofOut);
+      glx.bindTex(0, T.dofIn.tex[0]);
+      p.f2('u_texel', 1 / T.dofIn.w, 1 / T.dofIn.h);
+      // largest blur the main scene can show: the far limit, or the near blur at the first foreground depth
+      const nearAtFg = Math.min(post.dofMaxNear, Math.max(post.focusNear - FG_Z, 0) / Math.max(CAM_D + FG_Z, 1) * post.dofNear * post.dof);
+      const maxR = Math.max(Math.max(post.dofMaxFar, nearAtFg) * F.pxPerRef * 0.5, 1.5);
+      const taps = engine.quality.dofTaps || 56;
+      p.f4('u_g', maxR, Math.max(maxR * maxR / (2 * taps), 0.3), post.bokeh, 0);
+      glx.drawFullscreen();
+    }
+    p = P.dofComp.use();
+    glx.bindTarget(T.hdrA);
+    r.setFrameUniforms(p);
+    setDof(p);
+    glx.bindTex(0, T.hdrB.tex[0]);
+    glx.bindTex(1, T.dofOut.tex[0]);
+    glx.bindTex(2, fgTex || T.dofOut.tex[0]);
+    p.f4('u_k', F.pxPerRef, fgTex ? 1 : 0, dofOn ? 1 : 0, 0);
+    glx.drawFullscreen();
+  }
+
+  function show(tex, gain, coc) {
+    glx.bindTarget(null);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.SCISSOR_TEST);
+    const p = P.show.use();
+    r.setFrameUniforms(p);
+    setDof(p);
+    glx.bindTex(0, tex);
+    p.f4('u_show', gain, coc ? 1 : 0, 0, 0);
+    glx.drawFullscreen();
+  }
+
+  function atmosphere() {
+    programs();
+    const view = engine.debugView;
+    const ex = post.exposure;
+    pickLights();
+
+    const glowNorm = buildPyramid(glowPyr, glowPyr.length, T.sceneHDR.tex[0], F.w, F.h, null, 1.7);
+    if (view === 'glow') return show(glowPyr[0].tex[0], ex * glowNorm, false);
+    stageShafts();
+    if (view === 'shafts') return show(T.vol2.tex[0], ex, false);
+    stageFog(glowNorm);
+    if (view === 'haze') return show(T.hdrA.tex[0], ex, false);
+    stageReflect();
+    if (view === 'reflect') return show(T.hdrB.tex[0], ex, false);
+    stageForward(F.time);
+    if (view === 'coc') return show(T.hdrB.tex[0], ex, true);
+    const fgTex = stageForeground();
+    if (view === 'fg') return show(fgTex || T.vol.tex[0], ex, false);
+    stageLens(fgTex);
+
+    const levels = Math.min(bloomPyr.length, Math.max(2, engine.quality.bloomLevels | 0 || 6));
+    const bloomNorm = post.bloom > 0
+      ? buildPyramid(bloomPyr, levels, T.hdrA.tex[0], F.w, F.h, [post.bloomThreshold, Math.max(post.bloomKnee, 1e-3), 48], post.bloomSpread)
+      : 0;
+    if (view === 'bloom') return show(bloomPyr[0].tex[0], ex * bloomNorm, false);
+
+    glx.bindTarget(null);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.SCISSOR_TEST);
+    const p = P.final.use();
+    r.setFrameUniforms(p);
+    glx.bindTex(0, T.hdrA.tex[0]);
+    glx.bindTex(1, bloomPyr[0].tex[0]);
+    p.f4('u_tone', ex, post.bloom * bloomNorm, post.vignette, post.grain);
+    p.f4('u_lens', post.chroma * F.pxPerRef, post.saturation, post.contrast, (F.time * 7.31) % 1);
+    p.v3('u_shadowTint', post.shadowTint);
+    p.v3('u_highTint', post.highTint);
+    p.v3('u_lift', post.lift);
+    glx.drawFullscreen();
+    return undefined;
+  }
+
+  // the plain resolve of stage E1 stays for its own debug views and for post.enabled = false
+  const resolve = r.passes.find((p) => p.name === 'resolve');
+  const plainResolve = resolve.run;
+  const E1_VIEWS = new Set(DEBUG_VIEWS.filter((v) => !VIEWS.includes(v) && v !== 'final'));
+  resolve.run = (rr) => {
+    const view = engine.debugView;
+    if (!post.enabled || view === 'nopost' || E1_VIEWS.has(view)) plainResolve(rr);
+    else atmosphere();
+  };
+}
