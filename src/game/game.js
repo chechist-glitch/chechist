@@ -6,6 +6,9 @@
 //   game.advance(seconds);        // or by hand, deterministic (captures): then game.draw()
 //   game.bus.on('impact', ...)    // the events (events.js)
 //
+// The simulation runs in fixed steps of 1/120 s (loop.js); every drawn frame shows the state between the last two
+// steps (render interpolation of the camera and the puppet), so motion is even at 60, 75, 144 Hz or any rate.
+//
 // The flexible part: abilities (a dash, a power, a grapple...) are meant to plug in as `game.abilities`: objects
 // with update(dt, game) called every step after the player; they read game.input and act on game.player /
 // game.director / game.bus. None exists yet (the design is open); the weapon is the first such system.
@@ -19,6 +22,7 @@ import { createAvatar } from './avatar.js';
 import { createWeapon } from './weapon.js';
 import { createDirector } from './director.js';
 import { createRooms } from './rooms.js';
+import { createFeel } from './feel.js';
 
 /**
  * @param {Object} engine
@@ -48,6 +52,8 @@ export function createGame(engine, o = {}) {
   for (const b of rooms.built) for (const p of b.room.pois || []) director.pois.push({ x: p.x, z: 38.4 + p.zRel, weight: p.weight, r: 200 });
   const weapon = createWeapon(engine, { bus, getWorld: () => player.world, getZ: () => rooms.z, tune: tune.weapon });
   director.reserve();
+  const feel = createFeel(engine, { bus, input });
+  const pose0 = {}, pose1 = {};           // the camera one step ago and now (render interpolation)
 
   bus.on('jump', () => director.punch('jump'));
   bus.on('land', (e) => director.punch('land', 0.4 + 0.6 * e.k));
@@ -55,12 +61,14 @@ export function createGame(engine, o = {}) {
   bus.on('shake', (e) => director.shake(+e.strength || 0));
 
   const game = {
-    engine, bus, input, player, avatar, weapon, director, rooms, world,
+    engine, bus, input, player, avatar, weapon, director, rooms, world, feel,
     /** extra systems: { update(dt, game) } (abilities, powers ... see the header) */
     abilities: [],
     /** simulation time */
     get time() { return loop.t; },
     step(dt, t) {
+      Object.assign(pose0, pose1);
+      avatar.snapshot();
       input.poll(t);
       const busy = rooms.update(dt, player, input, avatar);
       if (!busy) player.update(input, dt);
@@ -70,13 +78,20 @@ export function createGame(engine, o = {}) {
       weapon.update(dt, player, avatar, input, !busy && rooms.phase !== 'entering');
       director.update(dt, t, { x: player.x, y: player.y, vx: player.vx, vy: player.vy, facing: player.facing,
         grounded: player.grounded, running: player.running, still: player.aim < 0.8 ? 0 : player.still, aiming: player.aim < player.tune.aimHold, z: rooms.z });
+      director.pose(pose1);
+      feel.update(dt, player, rooms.z, rooms.phase === 'street' && engine.scene.rain && engine.scene.rain.intensity > 0);
       engine.update(t, dt);
     },
-    draw() { director.apply(); engine.draw(loop.t); },
+    /** Draw the frame. alpha (0..1, default 1): where between the last two simulation steps it is shown. */
+    draw(alpha = 1) {
+      director.write(pose0, pose1, alpha);
+      avatar.place(alpha);
+      engine.draw(loop.t - (1 - alpha) * loop.step);
+    },
     /**
      * Draw the whole set once behind the loading screen, so the first look at every part of the street does not
-     * stall in the middle of play (the GPU realises textures, mipmaps and shader states on their first use: up to
-     * ~0.6 s measured on a desktop GPU). Sweeps the camera over the director bounds, then puts it back.
+     * stall in the middle of play (the GPU realises textures, mipmaps and shader states on their first use: a few
+     * tens of ms each, measured on a desktop GPU). Sweeps the camera over the director bounds, then puts it back.
      */
     warm(o = {}) {
       const b = director.bounds || { x0: player.x - 600, x1: player.x + 600 };
@@ -93,9 +108,12 @@ export function createGame(engine, o = {}) {
     advance(seconds) { return loop.advance(seconds); },
     start() { loop.start(); },
   };
-  const loop = createLoop({ step: 1 / 120, update: (dt, t) => game.step(dt, t), render: () => game.draw() });
+  const loop = createLoop({ step: 1 / 120, update: (dt, t) => game.step(dt, t), render: (t, alpha) => game.draw(alpha) });
   game.loop = loop;
   director.snap({ x: player.x, y: player.y, facing: player.facing, z: 0 });
+  director.update(0, 0, { x: player.x, y: player.y, vx: 0, vy: 0, facing: player.facing, grounded: true, running: false, still: 0, z: 0 });
+  director.pose(pose1); Object.assign(pose0, pose1);
   avatar.update(player, 0);
+  avatar.snapshot();
   return game;
 }

@@ -28,6 +28,7 @@
 //   every simulation step:  dir.update(dt, t, subject)   subject = player-like { x, y, vx, vy, facing, grounded,
 //                                                       running, still, aiming, z }
 //   before drawing:         dir.apply()                 writes engine.camera and the focus of engine.post
+//   (or, interpolating between two simulation steps: p0 = dir.pose(), step, p1 = dir.pose(), dir.write(p0, p1, alpha))
 //   events:                 dir.punch('jump' | 'shoot' | 'land', k)   dir.shake(k)
 //   framing override:       dir.frame({ x, y, zoom, focusZ, pitch, follow }) / dir.frame(null)  (shops)
 
@@ -66,6 +67,10 @@ export const DIRECTOR_TUNING = {
   craneAfter: 1.6, cranePitch: 5.5, craneZoom: 0.12, craneY: 10, craneFreq: 0.22, craneBack: 0.7,
 };
 
+/** what a pose carries (dir.pose / dir.write) */
+const CAM_FIELDS = ['x', 'y', 'zoom', 'shiftY', 'pitch', 'yaw', 'roll', 'fisheye'];
+const POST_FIELDS = ['focusNear', 'focusFar', 'dof', 'dofNear', 'dofMaxFar'];
+
 /**
  * @param {Object} engine
  * @param {Object} [o]
@@ -98,6 +103,7 @@ export function createDirector(engine, o = {}) {
   const shaker = createShake({ seed: o.seed || 7, px: T.shakePx, roll: T.shakeRoll });
   let override = null, last = null, time = 0, shakeNow = { x: 0, y: 0, roll: 0, pitch: 0 };
   let poiNow = null, lastShot = -99;
+  const now = {};
 
   const dir = {
     tune: T,
@@ -179,9 +185,16 @@ export function createDirector(engine, o = {}) {
       shakeNow = shaker.sample(t, dt);
     },
     /** Write the camera (engine.camera) and the focus (engine.post) of this moment. */
-    apply() {
-      const cam = engine.camera, sub = last;
-      if (!sub) return;
+    apply() { if (last) dir.write(dir.pose(now)); },
+    /**
+     * The camera and focus of this moment as plain numbers (no engine state touched).
+     * @param {Object} [out]
+     * @returns {{x:number, y:number, zoom:number, shiftY:number, pitch:number, yaw:number, roll:number, fisheye:number,
+     *            focusNear:number, focusFar:number, dof:number, dofNear:number, dofMaxFar:number}}
+     */
+    pose(out = {}) {
+      const sub = last, cam = out;
+      if (!sub) return out;
       const m = S.frameMix.value, f = override || dir._lastOverride || null;
       if (override) dir._lastOverride = override;
       // orbit about a pivot on the player's plane: slide back by D sin(a), turn by a
@@ -206,12 +219,22 @@ export function createDirector(engine, o = {}) {
       cam.fisheye = T.fisheye + T.fisheyeRun * S.run.value;
       // focus zone: around the focus depth; narrower while racked; running shortens it behind
       const fz = S.focus.value, zk = S.zone.value, run = S.run.value;
-      post.focusNear = fz - T.focusNear * zk;
-      post.focusFar = fz + T.focusFar * zk * (1 - T.runFar * run);
-      post.dof = base.dof * (1 + T.runDof * run);
-      if (base.dofMaxFar !== undefined) post.dofMaxFar = base.dofMaxFar * (1 + T.runMaxFar * run);
+      out.focusNear = fz - T.focusNear * zk;
+      out.focusFar = fz + T.focusFar * zk * (1 - T.runFar * run);
+      out.dof = base.dof * (1 + T.runDof * run);
+      out.dofMaxFar = base.dofMaxFar === undefined ? undefined : base.dofMaxFar * (1 + T.runMaxFar * run);
       const racked = Math.max(0, Math.min(1, (1 - zk) / Math.max(1e-3, 1 - T.rackZone)));
-      post.dofNear = base.dofNear * (1 - (1 - T.rackNear) * racked);
+      out.dofNear = base.dofNear * (1 - (1 - T.rackNear) * racked);
+      return out;
+    },
+    /**
+     * Write a pose to engine.camera / engine.post; with a second pose and alpha (0..1), the blend of the two
+     * (render interpolation between the last two simulation steps).
+     */
+    write(p0, p1 = p0, alpha = 1) {
+      const cam = engine.camera, k = p1 === p0 ? 1 : alpha;
+      for (const f of CAM_FIELDS) cam[f] = lerp(p0[f], p1[f], k);
+      for (const f of POST_FIELDS) if (p1[f] !== undefined) post[f] = lerp(p0[f] === undefined ? p1[f] : p0[f], p1[f], k);
     },
     /** The largest lens margins the director can ask for (to reserve them once: no resize mid-game). */
     reserve() {
