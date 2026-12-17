@@ -309,7 +309,7 @@ void main() {
     float eps = 1.0 + zl * 0.004;
     vec4 h3 = textureLod(u_g3, uv, 0.0);
     if (h3.r <= zl + eps && h3.r > zPrev + eps) {
-      bool flat_ = h3.b > 0.25 && decodeNormal(textureLod(u_g2, uv, 0.0).xy).y > 0.7;   // another piece of ground
+      bool flat_ = h3.b > 0.4 && decodeNormal(textureLod(u_g2, uv, 0.0).xy).y > 0.7;   // another piece of ground
       if (!flat_) {
         // What was found may be a slice or a part standing IN FRONT of its layer plane (pixel volumes): move to the
         // row where the reflected ray really crosses its depth. Two fixed-point steps settle a stack a few px deep.

@@ -1,159 +1,38 @@
 // AZAHAR engine - renderer: an explicit sequence of passes over named render targets.
 //
-//   prepare        sort drawables + sprites, build the instance lists (CPU), upload them
-//   gbuffer        layers, grounds and walls far -> near into targets.gbuffer (RT0..RT3, see shaders/gbuffer.js)
+//   prepare        tidy + sort layers, build the instance lists (CPU, spritelist.js), upload them
+//   gbuffer        layers, grounds and walls far -> near into targets.gbuffer (RT0..RT3, see shaders/gbuffer.js).
+//                  Pixel volumes arrive here already expanded into their flat slices: every instance is a flat quad.
 //   casterMask     caster sprites into targets.casterMask (RGBA8, mipmapped, frame enlarged MASK_SCALE x)
-//   lighting       ambient + emissive + sky, then one additive scissored quad per light -> targets.sceneHDR
+//   lighting       ambient + emissive + sky, then one additive scissored quad per light (caster-plane shadows +
+//                  screen-space contact shadows) -> targets.sceneHDR
 //   resolve        renderer.output (default: sceneHDR) -> canvas (exposure, tonemap, sRGB) or a debug view
 //
 // ADDING A PASS (stage E2): write  function passFoo(r) { ... }  using r.gl, r.glx, r.frame, r.targets and the
 // helpers r.setFrameUniforms / r.setSkyUniforms / r.setShadowUniforms / r.bindGBuffer, create its targets with
 // r.addTarget(name, specs, scale) so they follow resizes, and insert it with r.addPass(name, fn, 'resolve')
 // (= before the pass called 'resolve'). Point r.output at the texture the resolve pass should show.
-// Sprite instance lists for other passes (forward sprites, foreground layers) are built with SpriteList, mode 2,
-// or by filtering layers yourself: see prepare().
+// The 'gbuffer' and 'lighting' pass functions read r.targets.gbuffer / r.targets.sceneHDR, r.lists.gbuffer and
+// r.frame (w, h, pxPerRef) when they RUN, so another stage may swap those and call them again (foreground buffer).
+// Sprite instance lists for other passes: make a SpriteList, fill it in a pass with
+//   list.begin(); list.addLayer(layer, r.frame, 1, mode); list.upload();
+// and draw it with r.drawList(list, false, ndcX, ndcY, pxPerRef), or batch by batch with a program of your own
+// built on SPRITE_VS (uniforms u_layer / u_proj as documented there) and list.drawBatch(i).
+// FOREGROUND LAYERS (z < FG_Z): until a foreground stage takes them over they are drawn sharp into the G-buffer
+// like any other layer; a stage that draws them itself must set r.foregroundInGBuffer = false.
 
 import { CAM_D, VIEW_H, Z_SKY, FG_Z, CASTER_Z } from '../constants.js';
 import { FULLSCREEN_VS } from './glx.js';
+import { SpriteList, tidyLayer, INSTANCE_FLOATS, KIND_FLAT, KIND_GROUND } from './spritelist.js';
 import { SPRITE_VS, SPRITE_FS, PLANE_VS, PLANE_FS } from './shaders/gbuffer.js';
 import { BASE_FS, LIGHT_FS, RESOLVE_FS } from './shaders/lighting.js';
 
-/** Floats per sprite instance (5 x vec4, see SPRITE_VS). */
-export const INSTANCE_FLOATS = 20;
+export { SpriteList, INSTANCE_FLOATS };
 /** The caster mask covers the frame enlarged by this factor around its centre. */
 export const MASK_SCALE = 1.5;
-/** Debug views of stage E1, in the order the dev entry cycles through them. */
-export const DEBUG_VIEWS = ['final', 'albedo', 'normal', 'depth', 'emissive', 'gloss', 'lit', 'flags', 'mask', 'light', 'coverage', 'hdr'];
-const DEBUG_MODE = { final: 0, albedo: 1, normal: 2, depth: 3, emissive: 4, gloss: 5, lit: 6, flags: 7, mask: 8, light: 0, coverage: 9, hdr: 10 };
-
-/**
- * A reusable list of sprite instances + draw items (batches of consecutive sprites sharing a layer and a texture,
- * and ground / wall planes in between), in draw order. Zero allocations once warmed up.
- */
-export class SpriteList {
-  /** @param {WebGL2RenderingContext} gl */
-  constructor(gl) {
-    this.gl = gl;
-    this.data = new Float32Array(INSTANCE_FLOATS * 512);
-    /** number of sprite instances */
-    this.count = 0;
-    /** number of draw items; item i = { kind[i]: 0 sprites | 1 ground | 2 wall, ref[i]: Layer | plane, tex[i], start[i], n[i] } */
-    this.items = 0;
-    this.kind = []; this.ref = []; this.tex = []; this.start = []; this.n = [];
-    this.capacity = 0;
-    this.initGL();
-  }
-
-  /** (Re)create the GL objects (also after a context restore). */
-  initGL() {
-    const gl = this.gl;
-    this.vao = gl.createVertexArray();
-    this.vbo = gl.createBuffer();
-    this.capacity = 0;
-    gl.bindVertexArray(this.vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-    for (let k = 0; k < 5; k++) { gl.enableVertexAttribArray(k); gl.vertexAttribDivisor(k, 1); }
-    gl.bindVertexArray(null);
-  }
-
-  /** Start a new frame. */
-  begin() { this.count = 0; this.items = 0; }
-
-  _item(kind, ref, tex, start, n) {
-    const i = this.items++;
-    this.kind[i] = kind; this.ref[i] = ref; this.tex[i] = tex; this.start[i] = start; this.n[i] = n;
-  }
-
-  /** Append a ground (kind 1) or wall (kind 2) as a draw item. */
-  addPlane(plane) { this._item(plane._kind, plane, plane.tex, 0, 0); }
-
-  /**
-   * Append the visible sprites of a layer (already sorted) as batches.
-   * @param {import('./scene.js').Layer} layer
-   * @param {Object} F          renderer.frame
-   * @param {number} cullScale  1 = cull against the frame, MASK_SCALE = against the caster mask area
-   * @param {number} mode       0 = G-buffer sprites (blend 'opaque'), 1 = shadow casters (caster 0..3),
-   *                            2 = forward sprites (blend 'add' / 'alpha')
-   */
-  addLayer(layer, F, cullScale, mode) {
-    const sprites = layer.sprites;
-    const n = sprites.length;
-    if (!n) return;
-    const p = CAM_D / (CAM_D + layer.z);
-    const cx = F.camX * p, cy = F.camY * p + F.shiftY;
-    const hw = F.halfW * cullScale + 2, hh = F.halfH * cullScale + 2;
-    const minX = cx - hw, maxX = cx + hw, minY = cy - hh, maxY = cy + hh;
-    let curTex = null, start = this.count;
-    for (let i = 0; i < n; i++) {
-      const s = sprites[i];
-      if (!s.visible || s.alpha <= 0) continue;
-      if (mode === 0) { if (s.blend !== 'opaque') continue; }
-      else if (mode === 1) { if (!(s.caster >= 0 && s.caster <= 3)) continue; }
-      else if (s.blend === 'opaque') continue;
-      const tex = s.tex;
-      const frames = tex._frames;
-      let fi = s.frame | 0;
-      if (fi < 0) fi = 0; else if (fi >= frames.length) fi = frames.length - 1;
-      const fr = frames[fi];
-      const ax = s.ax === undefined ? fr.ax : s.ax;
-      const ay = s.ay === undefined ? fr.ay : s.ay;
-      const sc = s.scale;
-      const rot = s.rot;
-      if (rot === 0) {
-        const l = s.flipX ? s.x - (fr.w - ax) * sc : s.x - ax * sc;
-        if (l > maxX || l + fr.w * sc < minX) continue;
-        const b = s.y - ay * sc;
-        if (b > maxY || b + fr.h * sc < minY) continue;
-      } else {
-        const rx = Math.max(ax, fr.w - ax), ry = Math.max(ay, fr.h - ay);
-        const rad = Math.sqrt(rx * rx + ry * ry) * sc;
-        if (s.x - rad > maxX || s.x + rad < minX || s.y - rad > maxY || s.y + rad < minY) continue;
-      }
-      if (tex !== curTex) {
-        if (curTex && this.count > start) this._item(0, layer, curTex, start, this.count - start);
-        curTex = tex; start = this.count;
-      }
-      if ((this.count + 1) * INSTANCE_FLOATS > this.data.length) {
-        const bigger = new Float32Array(this.data.length * 2);
-        bigger.set(this.data);
-        this.data = bigger;
-      }
-      const d = this.data;
-      const o = this.count * INSTANCE_FLOATS;
-      d[o] = s.x; d[o + 1] = s.y; d[o + 2] = ax; d[o + 3] = ay;
-      d[o + 4] = fr.x; d[o + 5] = fr.y; d[o + 6] = fr.w; d[o + 7] = fr.h;
-      if (rot === 0) { d[o + 8] = 1; d[o + 9] = 0; } else { d[o + 8] = Math.cos(rot); d[o + 9] = Math.sin(rot); }
-      d[o + 10] = s.flipX ? -sc : sc; d[o + 11] = sc;
-      const tint = s.tint;
-      d[o + 12] = tint[0]; d[o + 13] = tint[1]; d[o + 14] = tint[2]; d[o + 15] = s.alpha;
-      d[o + 16] = s.driver ? s.emissive * s.driver.value : s.emissive;
-      d[o + 17] = s.caster; d[o + 18] = s.holo; d[o + 19] = 0;
-      this.count++;
-    }
-    if (curTex && this.count > start) this._item(0, layer, curTex, start, this.count - start);
-  }
-
-  /** Send the instance data to the GPU (once per frame, after the list is complete). */
-  upload() {
-    const gl = this.gl;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-    if (this.capacity < this.data.length) {
-      gl.bufferData(gl.ARRAY_BUFFER, this.data.byteLength, gl.DYNAMIC_DRAW);
-      this.capacity = this.data.length;
-    }
-    if (this.count) gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.data, 0, this.count * INSTANCE_FLOATS);
-  }
-
-  /** Draw the sprite batch of item i with the current program (4-vertex strip, instanced). */
-  drawBatch(i) {
-    const gl = this.gl;
-    const base = this.start[i] * INSTANCE_FLOATS * 4;
-    gl.bindVertexArray(this.vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-    for (let k = 0; k < 5; k++) gl.vertexAttribPointer(k, 4, gl.FLOAT, false, INSTANCE_FLOATS * 4, base + k * 16);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.n[i]);
-  }
-}
+/** Debug views, in the order the dev entries cycle through them. */
+export const DEBUG_VIEWS = ['final', 'albedo', 'normal', 'depth', 'emissive', 'gloss', 'lit', 'flags', 'mask', 'light', 'coverage', 'hdr', 'lonchas'];
+const DEBUG_MODE = { final: 0, albedo: 1, normal: 2, depth: 3, emissive: 4, gloss: 5, lit: 6, flags: 7, mask: 8, light: 0, coverage: 9, hdr: 10, lonchas: 11 };
 
 const drawsBefore = (a, b) => {
   const za = a._kind === 0 ? a.z : a.z1, zb = b._kind === 0 ? b.z : b.z1;
@@ -162,7 +41,7 @@ const drawsBefore = (a, b) => {
   if (pa !== pb) return pa;            // planes before layers of equal depth
   return a._id < b._id;
 };
-function sortDrawables(arr) {
+function sortDrawables(arr) {          // insertion sort: one comparison per element when already sorted
   for (let i = 1; i < arr.length; i++) {
     const v = arr[i];
     let j = i - 1;
@@ -170,19 +49,11 @@ function sortDrawables(arr) {
     arr[j + 1] = v;
   }
 }
-function sortSprites(arr) {
-  for (let i = 1; i < arr.length; i++) {
-    const v = arr[i];
-    let j = i - 1;
-    while (j >= 0 && (arr[j].order > v.order || (arr[j].order === v.order && arr[j]._seq > v._seq))) { arr[j + 1] = arr[j]; j--; }
-    arr[j + 1] = v;
-  }
-}
 
 /**
  * Create the renderer of an engine.
  * @param {Object} engine  the object being built by createEngine (uses engine.gl, .glx, .camera, .scene, .quality,
- *                         .post, .stats, .debugView)
+ *                         .volumes, .post, .stats, .debugView)
  */
 export function createRenderer(engine) {
   const gl = engine.gl;
@@ -200,6 +71,10 @@ export function createRenderer(engine) {
     pxPerRef: 1,
     /** 1 when the 'light' debug view is on (grey albedo, no emissive) */
     lightOnly: 0,
+    /** G-buffer shader variant of this frame: 0 normal, 1 the 'lonchas' debug view, 2 overdraw count */
+    variant: 0,
+    /** engine.volumes (slice settings read by SpriteList.addLayer) */
+    volumes: null,
   };
 
   const r = {
@@ -216,6 +91,10 @@ export function createRenderer(engine) {
     /** lights that passed culling this frame, with their scissor rectangles (x, y, w, h in full-res px) */
     visibleLights: [],
     lightRects: new Int32Array(4 * 64),
+    /** true: layers with z < FG_Z go into the G-buffer like the others (until a foreground stage takes them) */
+    foregroundInGBuffer: true,
+    /** true while engine.measureVolumes draws its counting frame */
+    counting: false,
     tileSampler: null,
     _scaled: [],
   };
@@ -246,7 +125,7 @@ export function createRenderer(engine) {
   r.targets.casterMask = glx.createTarget('casterMask', [{ format: 'rgba8', filter: 'linear', mips: true }]);
   r.output = r.targets.sceneHDR;
 
-  function initSamplers() {
+  function initGLObjects() {
     const s = gl.createSampler();
     gl.samplerParameteri(s, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.samplerParameteri(s, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -258,7 +137,7 @@ export function createRenderer(engine) {
     r.tileSampler = s;
     r.planeVao = gl.createVertexArray();
   }
-  initSamplers();
+  initGLObjects();
 
   /**
    * Resize every target to the canvas backing size (w x h px).
@@ -274,10 +153,10 @@ export function createRenderer(engine) {
   /** Recreate GL objects after a context restore (textures are re-uploaded by the engine). */
   r.restore = () => {
     glx.restore();
-    initSamplers();
+    initGLObjects();
     r.lists.gbuffer.initGL();
     r.lists.casters.initGL();
-    programs = null;
+    for (const k in programs) delete programs[k];
   };
 
   // ------------------------------------------------------------------------------------- shared uniforms
@@ -337,24 +216,29 @@ export function createRenderer(engine) {
 
   // ------------------------------------------------------------------------------------------- programs
 
-  let programs = null;
-  function getPrograms() {
-    if (programs) return programs;
-    const P = {};
-    P.sprite = glx.program('sprite', SPRITE_VS, SPRITE_FS);
-    P.sprite.use().samplers({ u_albedo: 0, u_normal: 1, u_emissive: 2 });
-    P.mask = glx.program('sprite', SPRITE_VS, SPRITE_FS, ['MASK']);
-    P.mask.use().samplers({ u_albedo: 0 });
-    P.plane = glx.program('plane', PLANE_VS, PLANE_FS);
-    P.plane.use().samplers({ u_albedo: 0, u_normal: 1, u_emissive: 2 });
-    P.base = glx.program('lightBase', FULLSCREEN_VS, BASE_FS);
-    P.base.use().samplers({ u_g0: 0, u_g1: 1, u_g2: 2, u_g3: 3 });
-    P.light = glx.program('light', FULLSCREEN_VS, LIGHT_FS);
-    P.light.use().samplers({ u_g0: 0, u_g2: 2, u_g3: 3, u_mask: 4 });
-    P.resolve = glx.program('resolve', FULLSCREEN_VS, RESOLVE_FS);
-    P.resolve.use().samplers({ u_g0: 0, u_g1: 1, u_g2: 2, u_g3: 3, u_mask: 4, u_scene: 5 });
-    programs = P;
-    return P;
+  // compiled on first use (the debug / count variants cost nothing until their view is opened)
+  const programs = {};
+  const SPRITE_SAMPLERS = { u_albedo: 0, u_normal: 1, u_emissive: 2, u_relief: 3 };
+  const G_SAMPLERS = { u_g0: 0, u_g1: 1, u_g2: 2, u_g3: 3, u_mask: 4, u_scene: 5 };
+  const VARIANT = [null, 'DEBUG_LONCHAS', 'COUNT'];
+  function prog(key) {
+    let p = programs[key];
+    if (p) return p;
+    if (key === 'base') p = glx.program('lightBase', FULLSCREEN_VS, BASE_FS);
+    else if (key === 'light') p = glx.program('light', FULLSCREEN_VS, LIGHT_FS);
+    else if (key === 'resolve') p = glx.program('resolve', FULLSCREEN_VS, RESOLVE_FS);
+    else {
+      // 'sprite' | 'vol' | 'mask' | 'plane' + variant digit
+      const v = VARIANT[+key[key.length - 1]], kind = key.slice(0, -1);
+      const defs = [];
+      if (kind === 'vol') defs.push('VOL');
+      if (kind === 'mask') defs.push('MASK');
+      if (v) defs.push(v);
+      p = kind === 'plane' ? glx.program('plane', PLANE_VS, PLANE_FS, defs) : glx.program('sprite', SPRITE_VS, SPRITE_FS, defs);
+    }
+    programs[key] = p;
+    p.use().samplers(key === 'base' || key === 'light' || key === 'resolve' ? G_SAMPLERS : SPRITE_SAMPLERS);
+    return p;
   }
 
   // --------------------------------------------------------------------------------------------- prepare
@@ -362,6 +246,7 @@ export function createRenderer(engine) {
   function prepare(time) {
     const cam = engine.camera;
     const scene = engine.scene;
+    const q = engine.quality;
     F.time = time;
     F.camX = cam.x; F.camY = cam.y; F.shiftY = cam.shiftY;
     F.zoom = Math.max(cam.zoom, 1e-4);
@@ -369,19 +254,22 @@ export function createRenderer(engine) {
     F.halfW = F.halfH * F.w / F.h;
     F.pxPerRef = F.h / (2 * F.halfH);
     F.lightOnly = engine.debugView === 'light' ? 1 : 0;
+    F.variant = r.counting ? 2 : (engine.debugView === 'lonchas' ? 1 : 0);
+    F.volumes = engine.volumes;
 
     const drawables = scene._drawables;
     sortDrawables(drawables);
     const gb = r.lists.gbuffer, cs = r.lists.casters;
     gb.begin(); cs.begin();
-    const shadows = engine.quality.shadows !== false;
+    const shadows = q.shadows !== false;
+    const maskPx = r.targets.casterMask.h / (2 * F.halfH * MASK_SCALE);
     for (let i = 0; i < drawables.length; i++) {
       const d = drawables[i];
       if (!d.visible) continue;
       if (d._kind === 0) {
-        sortSprites(d.sprites);
-        if (d.z >= FG_Z) gb.addLayer(d, F, 1, 0);          // foreground layers: stage E2 (step 10)
-        if (shadows) cs.addLayer(d, F, MASK_SCALE, 1);
+        tidyLayer(d);
+        if (d.z >= FG_Z || r.foregroundInGBuffer) gb.addLayer(d, F, 1, 0, F.pxPerRef);
+        if (shadows) cs.addLayer(d, F, MASK_SCALE, 1, maskPx);
       } else {
         if (d._kind === 2 && (cam.x - d.x) * d.facing <= 0) continue;   // wall seen from behind
         gb.addPlane(d);
@@ -389,73 +277,78 @@ export function createRenderer(engine) {
     }
     gb.upload();
     cs.upload();
-    engine.stats.sprites = gb.count;
-    engine.stats.casters = cs.count;
+    const st = engine.stats;
+    st.sprites = gb.sprites; st.lonchas = gb.count; st.stacks = gb.stacks; st.casters = cs.count;
   }
 
   // ------------------------------------------------------------------------------- sprite / plane drawing
 
   /**
-   * Draw the items of a SpriteList into the bound target.
+   * Draw the items of a SpriteList into the bound target (G-buffer layout, or the caster mask).
    * @param {SpriteList} list
    * @param {boolean} mask      true = caster-mask variant (coverage only)
    * @param {number} ndcX       ndc per reference px, x
    * @param {number} ndcY       ndc per reference px, y
    * @param {number} pxPerRef   target px per reference px
    */
-  function drawList(list, mask, ndcX, ndcY, pxPerRef) {
-    const P = getPrograms();
+  r.drawList = (list, mask, ndcX, ndcY, pxPerRef) => {
     const scene = engine.scene;
+    const variant = mask ? 0 : F.variant;
+    const vols = engine.volumes;
     let cur = null, curLayer = null, planeReady = false;
     for (let i = 0; i < list.items; i++) {
       const kind = list.kind[i];
       const tex = list.tex[i];
-      if (kind === 0) {
-        const prog = mask ? P.mask : P.sprite;
-        if (cur !== prog) {
-          cur = prog; prog.use();
-          prog.f4('u_proj', ndcX, ndcY, pxPerRef, 0);
+      if (kind === KIND_FLAT) {
+        const vol = list.vol[i] && !mask;
+        const p = prog((mask ? 'mask' : (vol ? 'vol' : 'sprite')) + variant);
+        if (cur !== p) {
+          cur = p; p.use();
+          p.f4('u_proj', ndcX, ndcY, pxPerRef, F.shiftY);
+          const t = vols.sideTint;
+          p.f4('u_side', t[0], t[1], t[2], vols.sideGlow);
           curLayer = null;
         }
         const layer = list.ref[i];
         if (layer !== curLayer) {
           curLayer = layer;
-          const p = CAM_D / (CAM_D + layer.z);
-          prog.f4('u_layer', F.camX * p, F.camY * p + F.shiftY, layer.z, layer.lit ? 1 : 0);
+          const pl = CAM_D / (CAM_D + layer.z);
+          p.f4('u_layer', F.camX * pl, F.camY * pl, layer.z, layer.lit ? 1 : 0);
         }
         glx.bindTex(0, tex.albedo);
         if (!mask) { glx.bindTex(1, tex.normal); glx.bindTex(2, tex.emissive); }
+        if (vol) glx.bindTex(3, tex.reliefMap);
         list.drawBatch(i);
         glx.drawCalls++;
       } else {
         const g = list.ref[i];
-        const prog = P.plane;
-        if (cur !== prog) {
-          cur = prog; prog.use();
-          if (!planeReady) { r.setFrameUniforms(prog); planeReady = true; }
+        const p = prog('plane' + variant);
+        if (cur !== p) {
+          cur = p; p.use();
+          if (!planeReady) { r.setFrameUniforms(p); planeReady = true; }
         }
         tex.ensureMips();
         const sx = tex.w / g.tileW;
-        if (kind === 1) {
-          prog.f3('u_origin', g.x0, g.y, g.z0);
-          prog.f3('u_axisS', g.x1 - g.x0, 0, 0);
-          prog.f3('u_axisT', 0, 0, g.z1 - g.z0);
-          prog.f3('u_tU', sx, 0, 0);
-          prog.f3('u_tV', 0, 0, -tex.h / g.tileD);
-          prog.f3('u_T', 1, 0, 0); prog.f3('u_B', 0, 0, 1); prog.f3('u_N', 0, 1, 0);
-          prog.f4('u_surf', g.gloss, g.reflective ? g.puddles : 0, g.seed, 0.5);
-          prog.f4('u_kind', g.lit ? 1 : 0, g.reflective ? 1 : 0.5, scene.rain.intensity, 0);
+        if (kind === KIND_GROUND) {
+          p.f3('u_origin', g.x0, g.y, g.z0);
+          p.f3('u_axisS', g.x1 - g.x0, 0, 0);
+          p.f3('u_axisT', 0, 0, g.z1 - g.z0);
+          p.f3('u_tU', sx, 0, 0);
+          p.f3('u_tV', 0, 0, -tex.h / g.tileD);
+          p.f3('u_T', 1, 0, 0); p.f3('u_B', 0, 0, 1); p.f3('u_N', 0, 1, 0);
+          p.f4('u_surf', g.gloss, g.reflective ? g.puddles : 0, g.seed, 0.5);
+          p.f4('u_kind', g.lit ? 1 : 0, g.reflective ? 1 : 0.5, scene.rain.intensity, 0);
         } else {
-          prog.f3('u_origin', g.x, g.y0, g.z0);
-          prog.f3('u_axisS', 0, 0, g.z1 - g.z0);
-          prog.f3('u_axisT', 0, g.y1 - g.y0, 0);
-          prog.f3('u_tU', 0, 0, sx);
-          prog.f3('u_tV', 0, -tex.h / g.tileH, 0);
-          prog.f3('u_T', 0, 0, 1); prog.f3('u_B', 0, 1, 0); prog.f3('u_N', g.facing, 0, 0);
-          prog.f4('u_surf', g.gloss, 0, 0, 1);
-          prog.f4('u_kind', g.lit ? 1 : 0, 0.5, 0, 0);
+          p.f3('u_origin', g.x, g.y0, g.z0);
+          p.f3('u_axisS', 0, 0, g.z1 - g.z0);
+          p.f3('u_axisT', 0, g.y1 - g.y0, 0);
+          p.f3('u_tU', 0, 0, sx);
+          p.f3('u_tV', 0, -tex.h / g.tileH, 0);
+          p.f3('u_T', 0, 0, 1); p.f3('u_B', 0, 1, 0); p.f3('u_N', g.facing, 0, 0);
+          p.f4('u_surf', g.gloss, 0, 0, 1);
+          p.f4('u_kind', g.lit ? 1 : 0, 0.5, 0, 0);
         }
-        prog.v3('u_tint', g.tint);
+        p.v3('u_tint', g.tint);
         glx.bindTex(0, tex.albedo, r.tileSampler);
         glx.bindTex(1, tex.normal, r.tileSampler);
         glx.bindTex(2, tex.emissive, r.tileSampler);
@@ -464,7 +357,7 @@ export function createRenderer(engine) {
         glx.drawCalls++;
       }
     }
-  }
+  };
 
   // --------------------------------------------------------------------------------------------- passes
 
@@ -482,8 +375,8 @@ export function createRenderer(engine) {
     gl.clearBufferfv(gl.COLOR, 3, CLEAR3);
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    drawList(r.lists.gbuffer, false, 1 / F.halfW, 1 / F.halfH, F.pxPerRef);
+    if (F.variant === 2) gl.blendFunc(gl.ONE, gl.ONE); else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    r.drawList(r.lists.gbuffer, false, 1 / F.halfW, 1 / F.halfH, F.pxPerRef);
   }
 
   /** Step 5: coverage of the shadow casters, one channel per caster plane, then mipmaps. */
@@ -497,7 +390,7 @@ export function createRenderer(engine) {
       gl.enable(gl.BLEND);
       gl.blendEquation(gl.MAX);
       gl.blendFunc(gl.ONE, gl.ONE);
-      drawList(r.lists.casters, true, 1 / (F.halfW * MASK_SCALE), 1 / (F.halfH * MASK_SCALE), m.h / (2 * F.halfH * MASK_SCALE));
+      r.drawList(r.lists.casters, true, 1 / (F.halfW * MASK_SCALE), 1 / (F.halfH * MASK_SCALE), m.h / (2 * F.halfH * MASK_SCALE));
       gl.blendEquation(gl.FUNC_ADD);
     }
     m.generateMips();
@@ -552,16 +445,16 @@ export function createRenderer(engine) {
 
   /** Step 6: ambient + emissive + sky, then every visible light, into sceneHDR. */
   function passLighting() {
-    const P = getPrograms();
     const scene = engine.scene;
     const post = engine.post;
+    const q = engine.quality;
     glx.bindTarget(r.targets.sceneHDR);
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.BLEND);
     r.bindGBuffer();
 
     // 6a. base
-    const b = P.base.use();
+    const b = prog('base').use();
     r.setFrameUniforms(b);
     r.setSkyUniforms(b);
     b.v3('u_ambSky', scene.ambient.sky);
@@ -573,10 +466,12 @@ export function createRenderer(engine) {
     cullLights();
     const vis = r.visibleLights;
     if (!vis.length) return;
-    const lp = P.light.use();
+    const lp = prog('light').use();
     r.setFrameUniforms(lp);
     r.setShadowUniforms(lp, 4);
-    const shadows = engine.quality.shadows !== false;
+    const shadows = q.shadows !== false;
+    const cSteps = shadows && q.contactShadows !== false ? Math.min(32, Math.max(0, q.contactSteps | 0)) : 0;
+    lp.f4('u_contact', cSteps, q.contactLength || 24, q.contactThickness || 12, q.contactStrength === undefined ? 0.8 : q.contactStrength);
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE);
@@ -604,11 +499,10 @@ export function createRenderer(engine) {
 
   /** Simple resolve of renderer.output to the canvas, or a debug view. Stage E2: replace with the post chain. */
   function passResolve() {
-    const P = getPrograms();
     glx.bindTarget(null);
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.BLEND);
-    const p = P.resolve.use();
+    const p = prog('resolve').use();
     r.setFrameUniforms(p);
     r.bindGBuffer();
     glx.bindTex(4, r.targets.casterMask.tex[0]);
@@ -634,6 +528,36 @@ export function createRenderer(engine) {
     const passes = r.passes;
     for (let i = 0; i < passes.length; i++) passes[i].run(r);
     engine.stats.drawCalls = glx.drawCalls;
+  };
+
+  let statBuf = null;
+  /**
+   * Overdraw statistics of a frame that was just drawn with r.counting = true (reads the G-buffer back: slow, for
+   * tools and tests only - use engine.measureVolumes()).
+   * @returns {{pixels:number, fragments:number, overdraw:number, maxOverdraw:number, sliceFragments:number,
+   *            coreFragments:number}}
+   *   pixels = pixels of the frame; fragments = G-buffer fragments that were shaded and blended (grounds, walls,
+   *   flat sprites, slices; fragments discarded by a slice's early-out are not counted: they cost one texture read);
+   *   overdraw = fragments / pixels; maxOverdraw = most fragments on one pixel (saturates at 255);
+   *   sliceFragments = the part of `fragments` that belongs to slices of stacks; coreFragments = how many of those
+   *   showed mostly CORE texels
+   */
+  r.readVolumeStats = () => {
+    const g = r.targets.gbuffer;
+    const n = g.w * g.h * 4;
+    if (!statBuf || statBuf.length < n) statBuf = new Uint8Array(n);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, g.fbo);
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    gl.readPixels(0, 0, g.w, g.h, gl.RGBA, gl.UNSIGNED_BYTE, statBuf);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    let all = 0, max = 0, slices = 0, cores = 0;
+    for (let i = 0; i < n; i += 4) {
+      const s = statBuf[i];
+      all += s; slices += statBuf[i + 1]; cores += statBuf[i + 2];
+      if (s > max) max = s;
+    }
+    const px = g.w * g.h;
+    return { pixels: px, fragments: all, overdraw: all / px, maxOverdraw: max, sliceFragments: slices, coreFragments: cores };
   };
 
   return r;

@@ -1,31 +1,85 @@
-// AZAHAR engine - shaders of the G-buffer pass (steps 2-4) and of the caster mask (step 5).
+// AZAHAR engine - shaders of the G-buffer pass (steps 2-4), of PIXEL VOLUMES (stacks of flat slices) and of the
+// caster mask.
 //
 // G-BUFFER LAYOUT (4 colour attachments, blending ONE / ONE_MINUS_SRC_ALPHA on all of them)
 //   RT0 RGBA8   rgb = albedo of LIT surfaces, sRGB-encoded, premultiplied by coverage   a = total coverage (smooth)
 //   RT1 RGBA16F rgb = linear HDR radiance that needs no lighting, premultiplied:         a = coverage (smooth)
 //                     emissive texels AND the whole albedo of UNLIT (pre-lit) layers / grounds
-//   RT2 RGBA8   rg = normal.xy encoded (see encodeNormal), b = gloss                     a = 1 where written (hard)
-//   RT3 RGBA16F r = world z, g = lit amount (1 lit, 0 pre-lit), b = flags                a = 1 where written (hard)
-//                     flags: 0 = sprite, 0.5 = wall / non-reflective ground, 1 = reflective ground
+//   RT2 RGBA8   rg = normal.xy encoded (see encodeNormal), b = gloss                     a = 1 (hard: written where
+//                     the coverage of the fragment is >= 0.5, so normal, gloss, depth and flags of a pixel always
+//                     belong to ONE surface. Blending normals by coverage was tried and rejected: the in-between
+//                     normals of an edge pixel catch specular highlights that neither surface has = sparkling edges)
+//   RT3 RGBA16F r = world z of the visible surface, g = lit amount (1 lit, 0 pre-lit), b = flags   a = 1 (hard)
+//                     flags: 0 = sprite texel shown as a FACE, 0.25 = sprite texel shown as a CORE (side of a volume),
+//                            0.5 = wall / non-reflective ground, 1 = reflective ground
 //   Clear: RT0 = 0, RT1 = 0, RT2 = encoded (0, 0) with gloss 0, RT3 = (Z_SKY, 0, 0, 0).
 //
 // NOTE (deviation from the first design): unlit art writes BLACK albedo to RT0 and its colour to RT1. That keeps
 // "lit or not" a smoothly blended quantity, so anti-aliased silhouettes between lit and unlit art never show a
 // bright or dark fringe, and the lighting passes need no per-pixel "lit" branch (albedo 0 = nothing to light).
+//
+// PIXEL VOLUMES = STACKS OF FLAT SLICES ("lonchas"). Nothing is ray cast and nothing is embossed: a sprite whose
+// SpriteData carries heights (sd.relief) is drawn as N ordinary flat instances, slice k = 0 .. N-1, each parallel
+// to the screen at its own true-perspective depth (k slice spacings nearer than the sprite's plane). Every opaque
+// texel has a face level f = round(height / step); slice k CONTAINS the texels with f >= k, so the stack is solid:
+//   FACE  f == k : the texel's own surface -> its own colour, emissive, gloss; flat normal (authored normal x bump)
+//   CORE  f >  k : the texel continues nearer; it only shows where the slices in front slide off it = the SIDE of
+//                  the volume -> colour x sideTint, emissive x sideGlow, normal pointing sideways, gloss 0 (matte)
+// Volume comes from honest things only: slices slide against and hide each other as the camera moves, each one is
+// lit at its own depth, and nearer slices throw contact shadows on farther ones (light pass).
+//
+// ONE EDGE PER STACK. All the slices of a stack share the outlines of the art, and drawing N anti-aliased copies of
+// an edge over each other would pile their coverage up (1 - (1 - c)^N: a hard, fat edge with the side colour in
+// it). So an edge fragment of slice k also measures the coverage "beta" of slice k + 1 in the same pixel and keeps
+// only what stays visible of itself, (c - beta) / (1 - beta) (see main): after the whole stack is drawn every slice
+// contributes exactly the sliver of it that shows, and the silhouette has the coverage of ONE flat sprite edge.
+//
+// THE FRAGMENT of a slice decides membership per TEXEL, with the same "sharp bilinear" anti-aliasing as flat
+// sprites: the 2 x 2 texel footprint of the sample position is classified (not in the slice / face / core) and each
+// class takes exactly its bilinear share, so slice edges and face / core borders glide at sub-pixel camera steps.
+// Per-texel data comes from the "relief map" of the texture (RGBA8, NEAREST, built on the CPU, see index.js):
+//   R = height code of the texel (0 for transparent texels)
+//   G = lowest code in the 3 x 3 neighbourhood, A = lowest code in the 5 x 5 neighbourhood (0 when any of those
+//       texels is not fully opaque or lies outside the frame)
+//   B = bits 0..7: the neighbour at (-1,0) (+1,0) (0,-1) (0,+1) (-1,-1) (+1,-1) (-1,+1) (+1,+1) (texture space,
+//       +y = next row) has the same code
+// Cost per slice fragment: 1 relief fetch, then
+//   - DISCARD when the next nearer slice certainly covers it (the lowest neighbour level is above this slice and
+//     the parallax between the two slices at this fragment is smaller than the neighbourhood): the hidden inside
+//     of a stack costs one texture read and no blending;
+//   - plateau interior (all footprint texels have the same code): 1 bilinear fetch of albedo + normal (+ emissive
+//     only when the sprite glows) = 3..4 reads in total;
+//   - a level edge: 1..3 more relief fetches and 1, 2 or 4 colour taps, plus 1..4 relief fetches for the coverage
+//     of the next nearer slice.
 
-import { EMISSIVE_SCALE } from '../../constants.js';
+import { EMISSIVE_SCALE, CAM_D } from '../../constants.js';
 import { FRAME_GLSL, NOISE_GLSL } from './common.js';
 
+/** Rounding offset of the face level: level = floor(code x levelsPerCode + LEVEL_ROUND). Shared with the CPU. */
+export const LEVEL_ROUND = 0.501;
+
 /**
- * Instanced sprite quad. Per-instance attributes (5 x vec4, see SpriteList in renderer.js):
+ * Instanced sprite quad: flat cards and the slices of pixel volumes. Per-instance attributes (7 x vec4, written by
+ * SpriteList in spritelist.js):
  *   a_posAnchor = (x, y in layer px, anchor x, anchor y in texels from the frame's bottom-left)
  *   a_frame     = (frame x, y, w, h in texels, top-left origin)
- *   a_xform     = (cos rot, sin rot, scale x (negative = flipX), scale y)
+ *   a_xform     = (cos rot, sin rot, scale (negative = flipX), slice spacing = world px of depth between this
+ *                  slice and the next nearer one of its stack (0 = none))
  *   a_tint      = (r, g, b, alpha)
- *   a_misc      = (emissive gain x driver, caster channel, holo, unused)
- * Uniforms: u_layer = (layer px of the frame centre: cam.x * p, cam.y * p + shiftY, layer z, lit 0/1)
- *           u_proj  = (ndc per reference px x, y, target px per reference px, unused)
- * The quad is grown by one target pixel on every side so that the analytic edge has room.
+ *   a_misc      = (emissive gain x driver, caster channel, holo, additive flag: 1 when sprite.blend === 'add')
+ *   a_vol       = (depth offset of THIS instance from the layer plane in world px (negative = nearer),
+ *                  slice level k (-1 = the texture has no heights), levels per unit of relief-map R (0 = unsliced:
+ *                  every texel is a face), bump factor for the authored normal)
+ *   a_box       = (x0, y0, x1, y1) of the quad in frame texels, origin = the frame's bottom-left, +y up (the frame
+ *                  rectangle, or the trimmed bounding box of a slice)
+ * Uniforms: u_layer = (cam.x * p, cam.y * p, layer z, lit 0/1)        p = CAM_D / (CAM_D + layer z)
+ *           u_proj  = (ndc per reference px x, y, target px per reference px, cam.shiftY)
+ * An instance at depth offset d is magnified by k = (CAM_D + z) / (CAM_D + z + d) about the camera axis (true
+ * perspective). The quad is grown by half a target pixel so its border is filtered like every texel edge.
+ * Varyings (the fragment shaders of other stages may use any subset): v_t = position in frame texels (origin
+ * bottom-left, +y up), v_frame = a_frame, v_tint = a_tint, v_misc = a_misc (v_misc.w = the additive flag),
+ * v_rot = (cos, sin, flip sign), v_vol = (WORLD depth of the instance, slice level, levels per unit R, bump),
+ * v_cam = (camera axis in frame texels x, y, parallax of the next nearer slice per texel of distance from the axis).
  */
 export const SPRITE_VS = `
 layout(location = 0) in vec4 a_posAnchor;
@@ -33,44 +87,54 @@ layout(location = 1) in vec4 a_frame;
 layout(location = 2) in vec4 a_xform;
 layout(location = 3) in vec4 a_tint;
 layout(location = 4) in vec4 a_misc;
+layout(location = 5) in vec4 a_vol;
+layout(location = 6) in vec4 a_box;
 uniform vec4 u_layer;
 uniform vec4 u_proj;
-out vec2 v_t;            // texel coordinates inside the frame, origin bottom-left, +y up
+out vec2 v_t;
 flat out vec4 v_frame;
 flat out vec4 v_tint;
 flat out vec4 v_misc;
-flat out vec3 v_rot;     // cos, sin, flip sign
+flat out vec3 v_rot;
+flat out vec4 v_vol;
+flat out vec3 v_cam;
 void main() {
   vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
-  vec2 size = a_frame.zw;
-  vec2 s = a_xform.zw;
-  vec2 pad = 1.0 / (max(abs(s), vec2(1e-4)) * u_proj.z);
-  vec2 q = mix(-pad, size + pad, corner);
+  float sc = max(abs(a_xform.z), 1e-4);
+  vec2 s = vec2(a_xform.z < 0.0 ? -sc : sc, sc);
+  float wl = ${CAM_D.toFixed(1)} + u_layer.z;
+  float ws = max(wl + a_vol.x, 1.0);
+  float k = wl / ws;
+  float m = 0.5 / (sc * k * max(u_proj.z, 1e-4)) + 0.01;          // half a target pixel, in texels
+  vec2 q = mix(a_box.xy - m, a_box.zw + m, corner);
   vec2 l = (q - a_posAnchor.zw) * s;
   vec2 pos = a_posAnchor.xy + vec2(a_xform.x * l.x - a_xform.y * l.y, a_xform.y * l.x + a_xform.x * l.y);
-  gl_Position = vec4((pos - u_layer.xy) * u_proj.xy, 0.0, 1.0);
+  gl_Position = vec4(((pos - u_layer.xy) * k - vec2(0.0, u_proj.w)) * u_proj.xy, 0.0, 1.0);
+  vec2 dl = u_layer.xy - a_posAnchor.xy;
+  vec2 dr = vec2(a_xform.x * dl.x + a_xform.y * dl.y, a_xform.x * dl.y - a_xform.y * dl.x);
   v_t = q;
   v_frame = a_frame;
   v_tint = a_tint;
   v_misc = a_misc;
   v_rot = vec3(a_xform.xy, s.x < 0.0 ? -1.0 : 1.0);
+  v_vol = vec4(u_layer.z + a_vol.x, a_vol.yzw);
+  v_cam = vec3(dr / s + a_posAnchor.zw, a_xform.w / ws);
 }`;
 
-/**
- * Sprite fragment shader. Variants: (default) G-buffer; #define MASK = caster mask (coverage into channel a_misc.y).
- * Texel anti-aliasing ("sharp bilinear"): texels stay crisp, edges get exactly one screen pixel of filtering.
- * Textures are premultiplied by the albedo alpha at upload (see SpriteTex), so filtered samples divide cleanly.
- */
-export const SPRITE_FS = `
+const SPRITE_IO = `
 uniform sampler2D u_albedo;
 uniform sampler2D u_normal;
 uniform sampler2D u_emissive;
+uniform sampler2D u_relief;
 uniform vec4 u_layer;
+uniform vec4 u_side;       // sideTint r, g, b, sideGlow
 in vec2 v_t;
 flat in vec4 v_frame;
 flat in vec4 v_tint;
 flat in vec4 v_misc;
 flat in vec3 v_rot;
+flat in vec4 v_vol;
+flat in vec3 v_cam;
 #ifdef MASK
 layout(location = 0) out vec4 o_mask;
 #else
@@ -78,34 +142,32 @@ layout(location = 0) out vec4 o_albedo;
 layout(location = 1) out vec4 o_emissive;
 layout(location = 2) out vec4 o_normal;
 layout(location = 3) out vec4 o_depth;
-#endif
 ${FRAME_GLSL}
-void main() {
-  vec2 size = v_frame.zw;
-  vec2 fw = max(fwidth(v_t), vec2(1e-5));                       // texels per screen pixel
-  // one-screen-pixel box edge of the frame rectangle
-  vec2 e = clamp(v_t / fw + 0.5, 0.0, 1.0) * clamp((size - v_t) / fw + 0.5, 0.0, 1.0);
-  float edge = e.x * e.y;
-  // sharp bilinear
-  vec2 ts = vec2(v_frame.x + v_t.x, v_frame.y + size.y - v_t.y);
-  vec2 c = floor(ts + 0.5);
-  ts = c + clamp((ts - c) / min(fw, vec2(1.0)), -0.5, 0.5);
-  ts = clamp(ts, v_frame.xy + 0.5, v_frame.xy + size - 0.5);    // never bleed into a neighbouring frame
-  vec2 uv = ts / vec2(textureSize(u_albedo, 0));
-  vec4 alb = texture(u_albedo, uv);                             // sRGB colour x alpha, alpha
-  float cov = alb.a * edge * v_tint.a;
-  if (cov < 0.004) discard;
-#ifdef MASK
-  o_mask = cov * vec4(equal(vec4(v_misc.y), vec4(0.0, 1.0, 2.0, 3.0)));
+#ifdef DEBUG_LONCHAS
+const vec3 RAMP[12] = vec3[12](
+  vec3(0.92, 0.26, 0.28), vec3(0.96, 0.56, 0.20), vec3(0.96, 0.84, 0.26), vec3(0.60, 0.86, 0.28),
+  vec3(0.24, 0.78, 0.42), vec3(0.20, 0.80, 0.76), vec3(0.26, 0.58, 0.96), vec3(0.42, 0.40, 0.96),
+  vec3(0.68, 0.40, 0.96), vec3(0.92, 0.40, 0.84), vec3(0.98, 0.50, 0.62), vec3(0.80, 0.80, 0.86));
+#endif
+// Shared tail. a = sRGB albedo premultiplied by its alpha, alpha (= coverage before the tint); e = emissive, sRGB
+// encoded, premultiplied the same way; nxy = normal.xy in sprite space; core = share of the coverage that is CORE.
+void finish(vec4 a, vec3 e, vec2 nxy, float gloss, float core) {
+  float cov = a.a * v_tint.a;
+  float hard = step(0.5, cov);
+#if defined(COUNT)
+  o_albedo = vec4(1.0, v_vol.z > 0.0 ? 1.0 : 0.0, core > 0.5 ? 1.0 : 0.0, 0.0) / 255.0;
+  o_emissive = vec4(0.0); o_normal = vec4(0.0); o_depth = vec4(0.0);
+#elif defined(DEBUG_LONCHAS)
+  vec3 c = v_vol.y < 0.0 ? vec3(0.17, 0.17, 0.19) : RAMP[int(mod(v_vol.y, 12.0))] * mix(1.0, 0.4, core);
+  o_albedo = vec4(0.0, 0.0, 0.0, cov);
+  o_emissive = vec4(pow(c, vec3(2.2)) * cov, cov);
+  o_normal = vec4(encodeNormal(vec2(0.0)), 0.0, 1.0) * hard;
+  o_depth = vec4(v_vol.x, 0.0, 0.0, 1.0) * hard;
 #else
   float lit = u_layer.w;
-  float hard = step(0.5, cov);
-  float ia = 1.0 / max(alb.a, 1e-4);
-  vec4 nrm = texture(u_normal, uv);
-  vec3 n = nrm.rgb / max(nrm.a, 1e-4);
-  vec3 em = min(texture(u_emissive, uv).rgb * ia, vec3(1.0));
-  vec3 rad = pow(em, vec3(2.2)) * (${EMISSIVE_SCALE.toFixed(3)} * v_misc.x);
-  vec3 col = alb.rgb * ia * v_tint.rgb;                         // straight sRGB albedo x tint
+  float ia = 1.0 / max(a.a, 1e-4);
+  vec3 rad = pow(min(e * ia, vec3(1.0)), vec3(2.2)) * (${EMISSIVE_SCALE.toFixed(3)} * v_misc.x);
+  vec3 col = a.rgb * ia * v_tint.rgb;                           // straight sRGB albedo x tint
   if (lit < 0.5) {
     rad += pow(col, vec3(2.2));
     o_albedo = vec4(0.0, 0.0, 0.0, cov);
@@ -113,12 +175,158 @@ void main() {
     o_albedo = vec4(min(col, vec3(1.0)) * cov, cov);
   }
   o_emissive = vec4(rad * cov, cov);
-  vec2 nxy = (n.xy * 255.0 - 128.0) / 127.0;
   nxy.x *= v_rot.z;
   nxy = vec2(v_rot.x * nxy.x - v_rot.y * nxy.y, v_rot.y * nxy.x + v_rot.x * nxy.y);
   nxy /= max(length(nxy), 1.0);
-  o_normal = vec4(encodeNormal(nxy), n.b * lit, 1.0) * hard;
-  o_depth = vec4(u_layer.z, lit, 0.0, 1.0) * hard;
+  o_normal = vec4(encodeNormal(nxy), gloss * lit, 1.0) * hard;
+  o_depth = vec4(v_vol.x, lit, core > 0.5 ? 0.25 : 0.0, 1.0) * hard;
+#endif
+}
+#endif
+`;
+
+/**
+ * Sprite fragment shader. Variants (#define):
+ *   (none)         flat sprites: one sharp-bilinear fetch per map - the fast path of everything that is not a stack
+ *   VOL            batches that contain slices of pixel volumes (see the header); instances with v_vol.z == 0 inside
+ *                  such a batch still take the flat path
+ *   MASK           caster mask (coverage into the channel of the sprite's caster plane); flat only: slice 0
+ *   DEBUG_LONCHAS  the 'lonchas' debug view: RT1 = one flat colour per slice index (12-colour ramp), cores darker,
+ *                  sprites without heights dark grey
+ *   COUNT          overdraw statistics: RT0 += (1, 1 if slice of a stack, 1 if core, 0) / 255 per fragment (the
+ *                  pass switches to additive blending, see renderer.readVolumeStats)
+ * Texel anti-aliasing ("sharp bilinear"): texels stay crisp, edges get exactly one screen pixel of filtering.
+ * Textures are premultiplied by the albedo alpha at upload (see SpriteTex), so filtered samples divide cleanly.
+ * Uniforms: u_albedo, u_normal, u_emissive, u_relief (VOL only), u_layer (see SPRITE_VS), u_side = (sideTint, sideGlow).
+ */
+export const SPRITE_FS = `
+${SPRITE_IO}
+#ifdef VOL
+vec4 g_af, g_ac, g_nf, g_nc;
+vec3 g_ef, g_ec;
+vec2 g_isz;
+bool bit(int b, int i) { return ((b >> i) & 1) != 0; }
+float levelAt(ivec2 p) { return floor(texelFetch(u_relief, p, 0).r * v_vol.z + ${LEVEL_ROUND}); }
+float classOf(float f) { return f < v_vol.y ? 0.0 : (f > v_vol.y ? 2.0 : 1.0); }   // 0 not in the slice, 1 face, 2 core
+// one bilinear tap at p (texture texels) with weight w, all of class cl
+void tap(vec2 p, float w, float cl) {
+  if (w <= 0.0 || cl < 0.5) return;
+  vec2 uv = p * g_isz;
+  vec4 a = textureLod(u_albedo, uv, 0.0) * w;
+  vec4 n = textureLod(u_normal, uv, 0.0) * w;
+  vec3 e = v_misc.x > 0.0 ? textureLod(u_emissive, uv, 0.0).rgb * w : vec3(0.0);
+  if (cl < 1.5) { g_af += a; g_nf += n; g_ef += e; } else { g_ac += a; g_nc += n; g_ec += e; }
+}
+#endif
+void main() {
+  vec2 size = v_frame.zw;
+  vec2 fw = max(fwidth(v_t), vec2(1e-5));                       // texels per screen pixel
+  // one-screen-pixel box edge of the frame rectangle
+  vec2 e2 = clamp(v_t / fw + 0.5, 0.0, 1.0) * clamp((size - v_t) / fw + 0.5, 0.0, 1.0);
+  float edge = e2.x * e2.y;
+  if (edge <= 0.0) discard;
+  // sharp bilinear
+  vec2 ts = vec2(v_frame.x + v_t.x, v_frame.y + size.y - v_t.y);
+  vec2 c = floor(ts + 0.5);
+  vec2 tf = c + clamp((ts - c) / min(fw, vec2(1.0)), -0.5, 0.5);
+  tf = clamp(tf, v_frame.xy + 0.5, v_frame.xy + size - 0.5);    // never bleed into a neighbouring frame
+  vec2 isz = 1.0 / vec2(textureSize(u_albedo, 0));
+#if defined(VOL) && !defined(MASK)
+  if (v_vol.z > 0.0) {
+    g_af = vec4(0.0); g_ac = vec4(0.0); g_nf = vec4(0.0); g_nc = vec4(0.0); g_ef = vec3(0.0); g_ec = vec3(0.0);
+    g_isz = isz;
+    vec2 g = floor(tf - 0.5);
+    vec2 w = tf - 0.5 - g;                       // weight of texel g + 1; 0 = the sample lies well inside texel g
+    vec2 hi = step(0.5, w);                      // 1 = the sample lies in texel g + 1
+    ivec2 ic = ivec2(g + hi);                    // the texel under the sample
+    vec4 r = texelFetch(u_relief, ic, 0);
+    // completely covered by the next nearer slice? Its footprint here stays inside the 3 x 3 (5 x 5) neighbourhood
+    // while the parallax between the two slices is below 0.5 (1.5) texels. v_cam.z = 0: no slice in front.
+    vec2 par = (v_t - v_cam.xy) * v_cam.z;
+    float p2 = dot(par, par);
+    float low = v_cam.z <= 0.0 ? 0.0 : (p2 <= 0.25 ? r.g : (p2 <= 2.25 ? r.a : 0.0));
+    if (low * v_vol.z + ${LEVEL_ROUND} >= v_vol.y + 1.0) discard;
+    float cC = classOf(floor(r.r * v_vol.z + ${LEVEL_ROUND}));
+    int bits = int(r.b * 255.0 + 0.5);
+    bool nx = w.x > 0.0, ny = w.y > 0.0;         // the footprint spans two texels in x / in y
+    int bx = hi.x > 0.5 ? 0 : 1, by = hi.y > 0.5 ? 0 : 1;      // side of the other texel: 0 = -, 1 = +
+    float beta = 0.0;                            // share of this pixel that the next nearer slice covers
+    if ((!nx || bit(bits, bx)) && (!ny || bit(bits, 2 + by)) && (!(nx && ny) || bit(bits, 4 + bx + 2 * by))) {
+      if (cC < 0.5) discard;
+      tap(tf, 1.0, cC);                          // plateau: one tap
+    } else {
+      ivec2 ox = ivec2(2 * bx - 1, 0), oy = ivec2(0, 2 * by - 1);
+      float cX = cC, cY = cC, cD = cC;           // classes of the x neighbour, the y neighbour, the diagonal one
+      if (nx) cX = classOf(levelAt(ic + ox));
+      if (ny) cY = classOf(levelAt(ic + oy));
+      if (nx && ny) cD = classOf(levelAt(ic + ox + oy)); else cD = nx ? cX : cY;
+      vec2 wc = mix(1.0 - w, w, hi);             // weight of the centre texel's column / row
+      vec2 pc = vec2(ic) + 0.5;
+      if (cC == cX && cY == cD) {                // rows are uniform: one tap per row, filtered along x
+        tap(vec2(tf.x, pc.y), wc.y, cC);
+        tap(vec2(tf.x, pc.y + float(oy.y)), 1.0 - wc.y, cY);
+      } else if (cC == cY && cX == cD) {         // columns are uniform
+        tap(vec2(pc.x, tf.y), wc.x, cC);
+        tap(vec2(pc.x + float(ox.x), tf.y), 1.0 - wc.x, cX);
+      } else {
+        tap(pc, wc.x * wc.y, cC);
+        tap(pc + vec2(ox), (1.0 - wc.x) * wc.y, cX);
+        tap(pc + vec2(oy), wc.x * (1.0 - wc.y), cY);
+        tap(pc + vec2(ox + oy), (1.0 - wc.x) * (1.0 - wc.y), cD);
+      }
+      if (v_cam.z > 0.0) {
+        // An edge pixel is shared with the next nearer slice, which holds this slice's CORE texels shifted by the
+        // parallax and is drawn over it. Its coverage here = the bilinear share of its texels at ITS sample position.
+        vec2 t2 = vec2(v_frame.x + v_t.x - par.x, v_frame.y + size.y - v_t.y + par.y);
+        vec2 c2 = floor(t2 + 0.5);
+        vec2 f2 = clamp(c2 + clamp((t2 - c2) / min(fw, vec2(1.0)), -0.5, 0.5), v_frame.xy + 0.5, v_frame.xy + size - 0.5);
+        vec2 g2 = floor(f2 - 0.5), w2 = f2 - 0.5 - g2;
+        ivec2 i2 = ivec2(g2);
+        float up = v_vol.y + 1.0;
+        float b0 = step(up, levelAt(i2));
+        float b1 = w2.x > 0.0 ? step(up, levelAt(i2 + ivec2(1, 0))) : b0;
+        float b2 = w2.y > 0.0 ? step(up, levelAt(i2 + ivec2(0, 1))) : b0;
+        float b3 = w2.x > 0.0 && w2.y > 0.0 ? step(up, levelAt(i2 + ivec2(1, 1))) : b0;
+        beta = mix(mix(b0, b1, w2.x), mix(b2, b3, w2.x), w2.y);
+      }
+    }
+    // What is left of this slice in the pixel once the next one is on top: the nearer slice hides the core share
+    // first (they are the same texels), then the rest. Dividing by (1 - beta) undoes the blend-over that follows,
+    // so a stack of slices that share an edge ends up with exactly ONE texel-anti-aliased edge (no build-up of
+    // coverage, no side colour bleeding into an edge seen head-on).
+    float af = g_af.a, ac = g_ac.a, at = af + ac;
+    float cv = max(ac - beta, 0.0), fv = max(at - beta, 0.0) - cv, vis = fv + cv;
+    float keep = edge / max(1.0 - beta, 1e-3);
+    if (vis * keep * v_tint.a < 0.004) discard;
+    float kf = af > 0.0 ? fv / af : 0.0, kc = ac > 0.0 ? cv / ac : 0.0;
+    vec2 nf = af > 0.0 ? ((g_nf.rg / af) * 255.0 - 128.0) / 127.0 * v_vol.w : vec2(0.0);
+    vec2 nc = vec2(0.0);
+    if (ac > 0.0) {
+      // sides face where the authored normal leans, else towards the camera axis (that is why they are visible)
+      nc = ((g_nc.rg / ac) * 255.0 - 128.0) / 127.0;
+      float l = length(nc);
+      vec2 ax = v_cam.xy - v_t;
+      nc = (l > 0.08 ? nc / l : ax / max(length(ax), 1e-4)) * 0.894;
+    }
+    // Colour is blended by share; normal and gloss are those of the LARGER share (a pixel is lit as one surface: an
+    // in-between normal would catch highlights that neither the face nor the side has). Sides are matte (gloss 0):
+    // they are often slivers thinner than a pixel, and a highlight on a sliver sparkles when the camera moves.
+    bool side = cv > fv;
+    finish(vec4(g_af.rgb * kf + g_ac.rgb * (u_side.rgb * kc), vis) * keep, (g_ef * kf + g_ec * (u_side.w * kc)) * keep,
+      side ? nc : nf, side ? 0.0 : g_nf.b / max(af, 1e-4), cv / vis);
+    return;
+  }
+#endif
+  vec2 uv = tf * isz;
+  vec4 alb = textureLod(u_albedo, uv, 0.0) * edge;              // sRGB colour x alpha, alpha
+  if (alb.a * v_tint.a < 0.004) discard;
+#ifdef MASK
+  o_mask = (alb.a * v_tint.a) * vec4(equal(vec4(v_misc.y), vec4(0.0, 1.0, 2.0, 3.0)));
+#else
+  vec4 nrm = textureLod(u_normal, uv, 0.0);
+  vec3 n = nrm.rgb / max(nrm.a, 1e-4);
+  vec3 em = v_misc.x > 0.0 ? textureLod(u_emissive, uv, 0.0).rgb * edge : vec3(0.0);
+  finish(alb, em, (n.xy * 255.0 - 128.0) / 127.0 * v_vol.w, n.b, 0.0);
 #endif
 }`;
 
@@ -142,7 +350,8 @@ void main() {
 }`;
 
 /**
- * Ground / wall fragment shader.
+ * Ground / wall fragment shader. #define DEBUG_LONCHAS = dimmed variant for the 'lonchas' debug view,
+ * #define COUNT = overdraw statistics (see SPRITE_FS).
  *   u_tU, u_tV : texel coordinate of the tile = (dot(world, u_tU), dot(world, u_tV))
  *   u_T, u_B, u_N : world directions of the tile's +x, of its "up" (texture row 0 side) and of the surface normal
  *   u_surf = (gloss multiplier, puddle amount 0..1 (0 = none), puddle seed, normal-map strength)
@@ -223,4 +432,13 @@ void main() {
   o_emissive = vec4(rad, 1.0);
   o_normal = vec4(encodeNormal(nxy), gloss * lit, 1.0);
   o_depth = vec4(v_world.z, lit, u_kind.y, 1.0);
+#if defined(COUNT)
+  o_albedo = vec4(1.0, 0.0, 0.0, 0.0) / 255.0;
+  o_emissive = vec4(0.0); o_normal = vec4(0.0); o_depth = vec4(0.0);
+#elif defined(DEBUG_LONCHAS)
+  o_albedo = vec4(0.0, 0.0, 0.0, 1.0);
+  o_emissive = vec4(col * 0.04, 1.0);
+  o_normal = vec4(encodeNormal(vec2(0.0)), 0.0, 1.0);
+  o_depth = vec4(v_world.z, 0.0, u_kind.y, 1.0);
+#endif
 }`;

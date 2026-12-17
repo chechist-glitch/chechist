@@ -17,7 +17,22 @@
  * @property {number} alpha    0..1 multiplies coverage
  * @property {number} emissive gain of the emissive map (multiplied by EMISSIVE_SCALE and by driver.value)
  * @property {number} caster   -1 = casts no shadow, 0..3 = channel of the caster mask (plane CASTER_Z[caster])
- * @property {number} order    sort key inside the layer (higher = in front); ties keep insertion order
+ * @property {number} dz       depth offset from the layer plane in WORLD px (negative = nearer the camera). The sprite
+ *                             is drawn in true perspective at depth layer.z + dz (x engine.volumes.explode): slightly
+ *                             larger / smaller on screen, sliding against its neighbours. Parts of a construction
+ *                             that stand off (a balcony, a sign on its bracket, foliage clumps) are separate sprites
+ *                             with their own dz. x, y stay LAYER PX: the sprite's plane is the world rectangle
+ *                             ((x + s) / p, (y + t) / p, layer.z + dz) with p = parallax(layer.z). A part that must
+ *                             touch a surface raised q texels on its layer sits at dz = -q / p.
+ * @property {number} relief   depth multiplier of the PIXEL VOLUME of a sprite whose SpriteData has heights
+ *                             (sd.relief): scales the spacing of its slices. 1 = as authored (one texel of height is
+ *                             as deep as a texel is wide), 0 = draw it as one flat instance. Ignored by flat sprites.
+ * @property {number|undefined} step  slice spacing of this sprite's volume in texels of height (default:
+ *                             engine.volumes.step). Larger = fewer, thicker slices.
+ * @property {number|undefined} bump  multiplies engine.volumes.bump for this sprite (default 1): how much of the
+ *                             authored normal map tilts its faces.
+ * @property {number} order    sort key inside the layer (higher = in front); ties keep insertion order.
+ *                             Sprites of a layer draw sorted by dz (far first), then order, then insertion.
  * @property {boolean} visible
  * @property {'opaque'|'add'|'alpha'} blend  only 'opaque' sprites go to the G-buffer (others: forward pass)
  * @property {number} holo     0..1 hologram effect strength (forward pass)
@@ -109,14 +124,16 @@ export class Layer {
     this.scene = scene;
     /** @type {string} */
     this.name = o.name || `layer${scene.layers.length}`;
-    /** depth in world px (live; layers re-sort every frame). z < FG_Z = foreground layer. */
+    /** depth in world px (live; layers re-sort when it changes). z < FG_Z = foreground layer. */
     this.z = +o.z || 0;
     /** true = dynamically lit; false = pre-lit art (its albedo is shown as is, ignoring lights and ambient) */
     this.lit = o.lit !== false;
     this.visible = true;
-    /** @type {Sprite[]} kept sorted by (order, insertion) by the renderer */
+    /** @type {Sprite[]} kept sorted by (dz descending, order, insertion) by the renderer. Sprites removed with
+     *  remove() stay in the array (flagged) until the next frame or the next compact(): use layer.count. */
     this.sprites = [];
     this._seq = 0;
+    this._dead = 0;
     this._kind = 0;       // drawable kind: 0 layer, 1 ground, 2 wall
     this._id = scene._nextId++;
   }
@@ -128,8 +145,11 @@ export class Layer {
    *        with a toSprite() method returning SpriteData.
    * @param {Partial<Sprite>} [o]  x, y (LAYER PX of the anchor), frame = 0, ax, ay, flipX = false, rot = 0, scale = 1,
    *        tint = [1,1,1], alpha = 1, emissive = 1, caster = -1, order = 0, visible = true, blend = 'opaque',
+   *        dz = 0, relief = 1, step = undefined, bump = undefined,
    *        holo = 0, driver = null
    * @returns {Sprite} live object
+   * COST: O(1) (a push). Thousands of adds per frame are fine: the renderer re-sorts a layer only when its order
+   * actually changed (new sprites that belong at the end - same dz / order as the last one - cost nothing).
    */
   add(src, o = {}) {
     const s = {
@@ -144,6 +164,10 @@ export class Layer {
       alpha: o.alpha === undefined ? 1 : o.alpha,
       emissive: o.emissive === undefined ? 1 : o.emissive,
       caster: o.caster === undefined ? -1 : o.caster,
+      dz: o.dz || 0,
+      relief: o.relief === undefined ? 1 : o.relief,
+      step: o.step,
+      bump: o.bump,
       order: o.order || 0,
       visible: o.visible !== false,
       blend: o.blend || 'opaque',
@@ -151,19 +175,44 @@ export class Layer {
       driver: o.driver || null,
       layer: this,
       _seq: this._seq++,
+      _dead: false,
     };
     this.sprites.push(s);
     return s;
   }
 
-  /** Remove a sprite added with add(). @param {Sprite} sprite */
+  /**
+   * Remove a sprite added with add(). COST: O(1) - the sprite is only flagged (and hidden); the array is compacted
+   * once, in one pass, before the next frame is drawn. Safe to call thousands of times per frame (debris).
+   * @param {Sprite} sprite
+   */
   remove(sprite) {
-    const i = this.sprites.indexOf(sprite);
-    if (i >= 0) this.sprites.splice(i, 1);
+    if (!sprite || sprite.layer !== this || sprite._dead) return;
+    sprite._dead = true;
+    sprite.visible = false;
+    this._dead++;
+  }
+
+  /** Number of live sprites. */
+  get count() { return this.sprites.length - this._dead; }
+
+  /** Drop the sprites flagged by remove() from the array now (the renderer calls this every frame when needed). */
+  compact() {
+    if (!this._dead) return;
+    const a = this.sprites;
+    let j = 0;
+    for (let i = 0; i < a.length; i++) if (!a[i]._dead) a[j++] = a[i];
+    a.length = j;
+    this._dead = 0;
   }
 
   /** Remove every sprite. */
-  clear() { this.sprites.length = 0; }
+  clear() {
+    const a = this.sprites;
+    for (let i = 0; i < a.length; i++) a[i]._dead = true;
+    a.length = 0;
+    this._dead = 0;
+  }
 }
 
 /**

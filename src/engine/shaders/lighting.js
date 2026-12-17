@@ -44,6 +44,17 @@ void main() {
  *   u_ldir   = (spot direction normalised, falloff length h)
  *   u_lcone  = (cos outer angle, cos inner angle, castShadow 0/1, rim strength)
  *   u_lmisc  = (specular strength, lightOnly 0/1, 0, 0)
+ *   u_contact = (steps (0 = off), reach in layer px, thickness in layer px, strength 0..1) of the screen-space
+ *               contact shadows: a short ray marched from the shaded point towards the light through the G-buffer
+ *               depth (RT3.r). Every slice of a pixel volume and every part with its own dz has its own depth
+ *               there, so each layer of a stack throws a small accurate shadow on the layers behind it - a sill on
+ *               the wall, a frame on the glass, a ball on the ground - from every shadow-casting light: this is
+ *               what makes flat layers read as stacked. A sample is occluded when it lies BEHIND the visible
+ *               surface by less than the thickness (things much nearer the camera are left to the caster planes).
+ *               Samples crowd towards the shaded point (quadratic spacing) because the occluders are 1..12 texels
+ *               away; lengths scale with depth so they stay constant in texels on every layer. Flat layers have
+ *               constant depth, so there is no self-shadowing ("acne") to fight: the bias only covers the
+ *               half-float depth step.
  */
 export const LIGHT_FS = `
 uniform sampler2D u_g0;
@@ -55,9 +66,32 @@ uniform vec4 u_lcolor;
 uniform vec4 u_ldir;
 uniform vec4 u_lcone;
 uniform vec4 u_lmisc;
+uniform vec4 u_contact;
 out vec4 o_color;
 ${FRAME_GLSL}
 ${SHADOW_GLSL}
+float contactShadow(vec3 P, vec3 Ld, float dist) {
+  int n = int(u_contact.x);
+  float wsc = (u_cam.w + P.z) / u_cam.w;                 // world px per layer px at this depth
+  float thick = u_contact.z * wsc;
+  // the ray comes nearer by -Ld.z per unit: once it is the thickness in front of P nothing in range can hide it
+  float reach = min(min(u_contact.y * wsc, dist * 0.92), thick / max(-Ld.z, 1e-3));
+  float bias = 0.25 * wsc + abs(P.z) * 0.0012;           // a quarter of a slice, above the half-float depth step
+  float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  float occ = 0.0;
+  for (int i = 0; i < n; i++) {
+    float f = (float(i) + 0.3 + 0.7 * jit) / float(n);
+    vec3 S = P + Ld * (reach * f * f);
+    vec2 uv = frameFromWorld(S) * u_view.zw * 0.5 + 0.5;
+    if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) break;
+    float d = S.z - texelFetch(u_g3, ivec2(uv * u_res.xy), 0).r;      // > 0: the sample is behind the visible surface
+    if (d > bias && d < thick) {
+      occ = max(occ, 1.0 - 0.5 * f);
+      if (occ > 0.9) break;
+    }
+  }
+  return 1.0 - occ * u_contact.w;
+}
 void main() {
   ivec2 ip = ivec2(gl_FragCoord.xy);
   vec4 g0 = texelFetch(u_g0, ip, 0);
@@ -90,9 +124,10 @@ void main() {
   float ndl = dot(N, Ld);
   float diff = clamp((ndl + 0.15) / 1.15, 0.0, 1.0);
 
-  // rim (sprites only): lights beside or behind a sprite still catch its bevelled edges
+  // rim (sprite FACES only): lights beside or behind a card still catch its bevelled edges - as far as the bump
+  // factor of the volumes leaves any tilt in the normal. CORE texels (flags 0.25) are real sides: no rim.
   float rim = 0.0;
-  if (g3.b < 0.25) {
+  if (g3.b < 0.125) {
     float k = 1.0 + N.z;                                // 0 for texels facing the camera, 1 for edge-on texels
     vec2 n2 = N.xy / max(length(N.xy), 1e-4);
     rim = clamp(dot(n2, Ld.xy) + 0.6 * max(Ld.z, 0.0), 0.0, 1.0) * k * k * u_lcone.w;
@@ -103,16 +138,21 @@ void main() {
   vec3 H = normalize(Ld + V);
   float spec = pow(max(dot(N, H), 0.0), mix(8.0, 128.0, gloss)) * gloss * step(0.0, ndl) * u_lmisc.x * g0.a;
 
-  float sh = 1.0;
-  if (u_lcone.z > 0.5) sh = castShadow(P, Lp, u_lcolor.w);
+  float sh = 1.0, cs = 1.0;
+  if (u_lcone.z > 0.5) {
+    sh = castShadow(P, Lp, u_lcolor.w);
+    if (u_contact.x > 0.5 && ndl > 0.02 && sh > 0.02) cs = contactShadow(P, Ld, sqrt(d2));
+  }
 
-  o_color = vec4(u_lcolor.rgb * (att * sh) * (alb * (diff + rim) + vec3(spec)), 0.0);
+  o_color = vec4(u_lcolor.rgb * (att * sh) * (alb * (diff * cs + rim) + vec3(spec * cs)), 0.0);
 }`;
 
 /**
  * Simple resolve to the canvas + the debug views of stage E1.
  *   u_mode: 0 final (exposure, ACES fit, sRGB, dither)  1 albedo  2 normal  3 depth  4 emissive  5 gloss
  *           6 lit  7 flags  8 caster mask  9 coverage  10 raw HDR / 4
+ *           11 lonchas: RT1 as written by the DEBUG_LONCHAS shader variants (every slice index of a pixel volume in
+ *              its own flat colour, cores darker; sprites without heights dark grey; grounds / walls dim)
  * Stage E2 replaces mode 0 with the full post chain (step 13) and adds its own views.
  */
 export const RESOLVE_FS = `
@@ -157,6 +197,8 @@ void main() {
     c = m.rgb + m.a * vec3(0.7, 0.7, 0.0) + 0.15 * texelFetch(u_g0, ip, 0).a;
   } else if (u_mode == 9) {
     c = vec3(texelFetch(u_g0, ip, 0).a);
+  } else if (u_mode == 11) {
+    c = toSRGB(texelFetch(u_g1, ip, 0).rgb);
   } else {
     c = toSRGB(texelFetch(u_scene, ip, 0).rgb * 0.25);
   }

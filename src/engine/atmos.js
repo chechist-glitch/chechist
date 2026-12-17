@@ -184,6 +184,7 @@ export function installAtmosphere(engine) {
   }
   for (const k in FOG_DEFAULTS) if (scene.fog[k] === undefined) scene.fog[k] = FOG_DEFAULTS[k];
   for (const v of VIEWS) if (!DEBUG_VIEWS.includes(v)) DEBUG_VIEWS.push(v);
+  r.foregroundInGBuffer = false;          // foreground layers (z < FG_Z) are lit apart and disc-blurred, see stageForeground
 
   // ------------------------------------------------------------------------------------------------ particles
   const particles = createParticles(scene);
@@ -470,11 +471,11 @@ export function installAtmosphere(engine) {
       const p = P.forward.use();
       r.setFrameUniforms(p);
       setFog(p);
-      p.f4('u_proj', 1 / F.halfW, 1 / F.halfH, F.pxPerRef, 0);
+      p.f4('u_proj', 1 / F.halfW, 1 / F.halfH, F.pxPerRef, F.shiftY);
       for (let i = 0; i < fwList.items; i++) {
         const layer = fwList.ref[i], tex = fwList.tex[i];
         const pz = CAM_D / (CAM_D + layer.z);
-        p.f4('u_layer', F.camX * pz, F.camY * pz + F.shiftY, layer.z, 0);
+        p.f4('u_layer', F.camX * pz, F.camY * pz, layer.z, 0);
         glx.bindTex(0, tex.albedo);
         glx.bindTex(2, tex.emissive);
         fwList.drawBatch(i);
@@ -526,7 +527,7 @@ export function installAtmosphere(engine) {
     const dr = scene._drawables;
     for (let i = 0; i < dr.length; i++) {
       const d = dr[i];
-      if (d._kind === 0 && d.visible && d.z < FG_Z) fgList.addLayer(d, F, 1, 0);
+      if (d._kind === 0 && d.visible && d.z < FG_Z) fgList.addLayer(d, F, 1, 0, T.gbufferFg.h / (2 * F.halfH));
     }
     if (!fgList.count) return null;
     fgList.upload();
