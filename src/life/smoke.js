@@ -26,7 +26,7 @@ export function installSmoke(engine, info, opts = {}) {
   const LOOK = { plumeDiffuse: 0.6, plumeOpacity: 1.2, plumePuff: 0.7, plumeShafts: 0.3, plumeGlow: 0.45 };
   const FIRST = { plumeDiffuse: 0, plumeOpacity: 0, plumePuff: 0, plumeShafts: engine.post.plumeShafts, plumeGlow: engine.post.plumeGlow };
   Object.assign(engine.post, LOOK);
-  const add = (o) => { const p = scene.addPlume({ wind, ...o, h: (o.h || 120) * 1.35, spread: (o.spread || 3.2) * 1.7, wind: (o.wind === undefined ? wind : o.wind) * 1.3 }); plumes.push(p); return p; };
+  const add = (o) => { const p = scene.addPlume({ ...o, h: (o.h || 120) * 1.35, spread: (o.spread || 3.2) * 1.7, wind: (o.wind === undefined ? wind : o.wind) * 1.3 }); plumes.push(p); return p; };
 
   // the market's soft puff emitters -> plumes
   let k = 0;

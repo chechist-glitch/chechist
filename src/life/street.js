@@ -149,7 +149,7 @@ export function installStreet(engine, info, opts = {}, systems = {}) {
     const junk = [[makeRubbishPile(91, { w: 70 }), 60], [makeCardboard(92, { w: 56 }), 300], [makeCrates(93, { w: 40 }), 640],
       [makeRubbishPile(94, { w: 60 }), 900], [makeBin(95, { kind: 'wheelie' }), 1240], [makeDebris(96, { w: 80 }), 1500], [makeCardboard(97, { w: 48 }), 1780],
       [makeRubbishPile(98, { w: 54 }), 2050]];
-    for (const [piece, X] of junk) A.place(pave, piece, X * pP, -4 * pP, { lights: false, scale: pP * 0.85, tint: [0.7, 0.7, 0.78] });
+    for (const [piece, X] of junk) A.place(pave, piece, X * pP, -4 * pP, { lights: false, scale: pP * 0.6, tint: [0.85, 0.85, 0.92] });
     A.commit();
   }
 

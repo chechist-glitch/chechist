@@ -16,10 +16,10 @@
 // Deterministic: fixed seeds, positions are pure functions of the scene time.
 
 import { createSpriteData } from '../art/spritedata.js';
-import { layoutText } from '../art/font.js';
+import { layoutText, measureText } from '../art/font.js';
 import { P as parallax, LAYER_Z } from '../world/layout.js';
 import { scanMarket } from './scan.js';
-import { lifeText, lifeFont } from './texts.js';
+import { lifeText, lifeFont, textBand } from './texts.js';
 
 // --------------------------------------------------------------------------------------- a tiny sheet builder
 function makeSheet() {
@@ -93,8 +93,8 @@ export function installAmbient(engine, info, opts = {}) {
     }));
     return fr;
   };
-  // scrolling ticker: a 44 x (cap + 4) dot screen (9 tall with the tiny font), one frame per px of scroll
-  const TH = font.cap + 4;
+  // scrolling ticker: a 44 x (rows of ink + 4) dot screen (9 tall with the tiny font), one frame per px of scroll
+  const tb = textBand(TICKERS, font), TH = tb.bottom - tb.top + 4;
   const ticker = (text, col) => {
     const tw = [];
     layoutText(text, font, 0, 0, {}, (g, gx, gy) => tw.push([g, gx, gy]));
@@ -109,7 +109,7 @@ export function installAmbient(engine, info, opts = {}) {
           const ox = gx - s + k * W;
           for (let yy = 0; yy < g.rows.length; yy++) for (let xx = 0; xx < g.w; xx++) {
             if (!((g.rows[yy] >> xx) & 1)) continue;
-            const X = ox + xx + 1, Y = gy + g.y0 + yy + 2;
+            const X = ox + xx + 1, Y = gy + g.y0 + yy + 2 - tb.top;
             if (X >= 1 && X <= D && Y >= 1 && Y <= TH - 2) set(X, Y, col, col);
           }
         }
@@ -117,36 +117,39 @@ export function installAmbient(engine, info, opts = {}) {
     }));
     return fr;
   };
-  // wall screen: 28 x (24 + two text lines), slides of two words and a pictogram, cut by a short noise frame between
-  // slides (36 tall with the tiny font)
-  const SH = 24 + 2 * (font.cap + 1) + 2;
+  // wall screen: SW x (24 + two text lines), slides of two words and a pictogram, cut by a short noise frame between
+  // slides (28 x 36 with the tiny font; wider and taller when the words need it)
+  const words = ADS.flatMap(([a, b]) => [a, b]);
+  const ab = textBand(words, font), LH = ab.bottom - ab.top + 1;
+  const SW = Math.max(28, ...words.map((w) => measureText(w, font).w + 4));
+  const SH = 24 + 2 * LH + 2;
   const screen = (k0) => {
     const fr = [];
     for (let s = 0; s < 3; s++) {
       const [a, b, col] = ADS[(k0 + s) % ADS.length];
       const dimc = col.map((c) => c * 0.35);
-      fr.push(sheet.add(28, SH, 14, 0, (set) => {
-        for (let y = 0; y < SH; y++) for (let x = 0; x < 28; x++) set(x, y, x === 0 || x === 27 || y === 0 || y === SH - 1 ? [44, 44, 50] : [10, 10, 14], x === 0 || x === 27 || y === 0 || y === SH - 1 ? null : (y % 2 ? dimc.map((c) => c * 0.3) : null));
+      fr.push(sheet.add(SW, SH, SW >> 1, 0, (set) => {
+        for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) set(x, y, x === 0 || x === SW - 1 || y === 0 || y === SH - 1 ? [44, 44, 50] : [10, 10, 14], x === 0 || x === SW - 1 || y === 0 || y === SH - 1 ? null : (y % 2 ? dimc.map((c) => c * 0.3) : null));
         // pictogram: a ring / a bowl / a planet
-        const cx = 14, cy = 12;
-        for (let y = 3; y < 21; y++) for (let x = 3; x < 25; x++) {
+        const cx = SW >> 1, cy = 12;
+        for (let y = 3; y < 21; y++) for (let x = cx - 11; x < cx + 11; x++) {
           const d = Math.hypot(x - cx, y - cy);
           const on = s === 0 ? Math.abs(d - 6) < 1 : s === 1 ? (y > cy && d < 7) || (y === cy && Math.abs(x - cx) < 8) : d < 5 || Math.abs((y - cy) - (x - cx) * 0.3) < 0.7 && d < 10;
           if (on) set(x, y, col, col);
         }
-        let row = 23;
+        let row = 23 - ab.top;
         for (const word of [a, b]) {
           const gl = [];
           layoutText(word, font, 0, 0, {}, (g, gx) => gl.push([g, gx]));
           let w = 0; for (const [g, gx] of gl) w = Math.max(w, gx + g.w);
-          const ox = Math.max(1, 14 - (w >> 1));
+          const ox = Math.max(1, (SW >> 1) - (w >> 1));
           for (const [g, gx] of gl) for (let yy = 0; yy < g.rows.length; yy++) for (let xx = 0; xx < g.w; xx++) if ((g.rows[yy] >> xx) & 1) set(ox + gx + xx, row + g.y0 + yy, [235, 235, 240], [220, 220, 230]);
-          row += font.cap + 1;
+          row += LH;
         }
       }));
-      fr.push(sheet.add(28, SH, 14, 0, (set) => {     // the cut between two slides: static
-        for (let y = 0; y < SH; y++) for (let x = 0; x < 28; x++) {
-          const edge = x === 0 || x === 27 || y === 0 || y === SH - 1;
+      fr.push(sheet.add(SW, SH, SW >> 1, 0, (set) => {     // the cut between two slides: static
+        for (let y = 0; y < SH; y++) for (let x = 0; x < SW; x++) {
+          const edge = x === 0 || x === SW - 1 || y === 0 || y === SH - 1;
           const n = hashf(x * 131 + y * 7 + s * 9001);
           set(x, y, edge ? [44, 44, 50] : [20, 20, 24], edge ? null : (n > 0.55 ? [n * 160, n * 170, n * 200] : null));
         }
