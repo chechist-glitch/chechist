@@ -413,6 +413,301 @@ const KINDS = {
     lights.push([fr, w - 7, 58, { color: LIGHT.red, intensity: 0.6, radius: 60, dz: -4, tag: 'lamp', flicker: null }]);
     return out;
   },
+
+  // ------------------------------------------------------------------------------------------- TALLER DE ELECTRÓNICA
+  // a workbench under a pegboard of phones, screwdrivers and cable coils, old CRT monitors, a magnifier lamp with a
+  // teal ring, a warm desk lamp, a lit green circuit board, labelled parts boxes, cables everywhere, a cold tube
+  taller(w, rnd, lights) {
+    const T = PAL.winCool, GR = PAL.neonGreen, WA = GLOWS.warm;
+    const wallM = lit(mix(PAL.tileWhite[1], PAL.verdigris[0], 0.35), 0.12, 0, 0.3);
+    const ceilM = lit(mix(PAL.coat[1], PAL.verdigris[0], 0.3), 0.08);
+    const floorM = lit(mix(PAL.coat[1], PAL.stone[0], 0.5), 0.08, 0, 0.5);
+    const wingM = (k) => lit(mix(PAL.tileWhite[0], PAL.verdigris[0], 0.4), k, 0, 0.3);
+    const beige = mix(PAL.paper[2], PAL.stone[1], 0.4);
+    const crt = (c, x, y, sz, h = 3) => {
+      c.r(x, y, sz + 4, sz, lit(beige, 0.16, h, GLOSS.plastic)).r(x + 2, y + 2, sz - 2, sz - 4, { c: mix(T[1], GR[0], 0.3), e: dim(mix(T[2], GR[1], 0.3), 0.75), h: h + 1, g: GLOSS.glass });
+      c.hl(x + 3, y + sz - 4, sz - 5, { e: T[3], atop: true }).r(x + sz, y + 2, 2, 3, lit(PAL.coat[2], 0.1, h));
+    };
+    const out = [];
+
+    const bk = new Card('taller-fondo', w, 58);
+    bk.s.rect(0, 0, bk.b.w, bk.b.h, wallM);
+    bk.r(-bk.mx, CEIL, w + 2 * bk.mx, bk.top, ceilM).s.rect(0, bk.top, bk.b.w, bk.fl, floorM);
+    for (let i = 0; i < 6; i++) bk.r(rnd.int(-bk.mx, w + bk.mx), rnd.int(10, 70), rnd.int(8, 20), rnd.int(6, 16), { sh: rnd.pick([-0.5, 0.3]), atop: true });
+    tubeLamp(bk, Math.round(w * 0.3), Math.round(w * 0.4), T);
+    out.push(bk);
+
+    // pegboard and the shelves of junk
+    const sh = new Card('taller-panel', w, 42);
+    sh.shell(wingM(0.14), ceilM, floorM);
+    const p0 = Math.round(w * 0.25), p1 = Math.round(w * 0.75);
+    sh.r(p0, 38, p1 - p0, 30, lit(mix(PAL.wood[1], PAL.albero[1], 0.4), 0.16, 1));
+    for (let y = 40; y < 68; y += 3) for (let x = p0 + 1; x < p1; x += 3) sh.p(x, y, lit(PAL.coat[0], 0.04, 1));
+    for (let x = p0 + 4; x < p1 - 4; x += rnd.int(5, 7)) {
+      const k = rnd.int(0, 2);
+      if (k === 0) sh.r(x, 55, 3, 7, lit(rnd.pick([PAL.coat[2], PAL.paper[3], PAL.coat[1]]), 0.2, 3, GLOSS.plastic)).r(x, 58, 3, 3, { c: T[1], e: dim(T[2], 0.6), h: 4, g: GLOSS.glass });
+      else if (k === 1) sh.vl(x, 42, 9, lit(rnd.pick([PAL.neonRed[1], PAL.plasticYellow[1], PAL.denim[1], PAL.leaf[1]]), 0.3, 3)).vl(x, 51, 4, lit(M.metalPale[3], 0.3, 3));
+      else sh.s.circle(sh.X(x), sh.Y(58), 3, lit(PAL.rubber[0], 0.1, 3), true);
+    }
+    for (const [x0, x1] of [[-6, p0 - 4], [p1 + 4, w + 6]]) {
+      for (const y of [46, 62]) {
+        sh.r(x0, y - 2, x1 - x0, 2, lit(M.wood[1], 0.18, 2));
+        for (let x = x0 + 1; x < x1 - 5; x += rnd.int(6, 9)) sh.r(x, y, rnd.int(5, 7), rnd.int(4, 6), lit(rnd.pick([beige, PAL.coat[2], M.metal[2]]), 0.16, 3, GLOSS.plastic)).p(x + 1, y + 1, lit(rnd.pick([GR[1], PAL.neonRed[1], PAL.neonAmber[1]]), 0.8, 4));
+      }
+    }
+    crt(sh, p0 - 2, 70, 12); crt(sh, p1 - 14, 70, 12);
+    crt(sh, Math.round(w * 0.48), 70, 10);
+    for (const x of [p0 - 8, p1 + 6]) for (let k = 0; k < 4; k++) sh.ln(x + k * 2, 76, x + k * 2 + rnd.int(-3, 3), 40 + rnd.int(0, 10), lit(rnd.pick([PAL.rubber[0], PAL.neonRed[0], PAL.coat[1]]), 0.12, 2));
+    out.push(sh);
+
+    // things standing on the bench: CRTs, the magnifier lamp, the desk lamp, the glowing board
+    const st = new Card('taller-banco', w, 26);
+    st.shell(wingM(0.12), ceilM, floorM);
+    crt(st, Math.round(w * 0.08), 38, 18, 2);
+    crt(st, Math.round(w * 0.72), 38, 18, 2);
+    const bx = Math.round(w * 0.42);
+    st.r(bx - 2, 38, 30, 4, { c: GR[0], e: dim(GR[1], 0.8), h: 3, g: GLOSS.plastic });
+    for (let x = bx; x < bx + 26; x += 3) st.p(x, 40, { c: GR[2], e: GR[2], h: 4 });
+    const mx = Math.round(w * 0.36);
+    st.ln(mx - 6, 38, mx, 52, lit(M.metalPale[2], 0.2, 3)).s.circle(st.X(mx + 3), st.Y(53), 4, { c: T[2], e: T[2], h: 4, g: GLOSS.glass }, true);
+    st.p(mx + 3, 53, { c: T[1], e: dim(T[3], 0.8), h: 4 });
+    const lx = Math.round(w * 0.62);
+    st.ln(lx + 8, 38, lx + 6, 50, lit(PAL.coat[2], 0.1, 3)).ln(lx + 6, 50, lx, 48, lit(PAL.coat[2], 0.1, 3)).r(lx - 4, 45, 6, 3, lit(PAL.coat[2], 0.12, 4)).hl(lx - 4, 44, 6, { c: PAL.paper[4], e: WA[3], h: 5 });
+    out.push(st);
+
+    // the workbench and the parts boxes under it
+    const ct = new Card('taller-mesa', w, 14);
+    ct.shell(wingM(0.1), ceilM, floorM);
+    ct.r(2, 34, w - 4, 3, lit(M.wood[1], 0.18, 3, GLOSS.wood)).hl(2, 36, w - 4, lit(M.wood[3], 0.25, 4));
+    ct.r(4, 0, Math.round(w * 0.25), 34, lit(PAL.coat[2], 0.08, 2));
+    for (let y = 4; y < 32; y += 8) ct.hl(5, y + 6, Math.round(w * 0.25) - 2, lit(PAL.coat[3], 0.1, 3)).r(Math.round(w * 0.12), y + 3, 4, 1, lit(M.metalPale[3], 0.2, 3));
+    ct.vl(Math.round(w * 0.3), 0, 34, lit(PAL.coat[1], 0.06, 2)).vl(w - 6, 0, 34, lit(PAL.coat[1], 0.06, 2));
+    const labels = ['RESIST', 'CONDEN', 'TRANSI'];
+    const bw = Math.round((w * 0.6) / 3) - 2;
+    for (let i = 0; i < 3; i++) for (const y of [18, 6]) {
+      const x = Math.round(w * 0.34) + i * (bw + 2);
+      ct.r(x, y, bw, 10, lit(mix(PAL.glass[2], PAL.paper[2], 0.4), 0.12, 2, GLOSS.plastic)).r(x + 2, y + 6, bw - 4, 3, lit(PAL.paper[3], 0.2, 3));
+      if (y === 18) ct.text(labels[i].slice(0, Math.max(2, Math.floor((bw - 4) / 4))), x + bw / 2, y + 8, { c: PAL.coat[0], e: 0, h: 3 });
+    }
+    for (let k = 0; k < 3; k++) ct.ln(rnd.int(10, w - 10), 34, rnd.int(10, w - 10), rnd.int(4, 20), lit(rnd.pick([PAL.neonRed[0], PAL.rubber[0]]), 0.2, 3));
+    out.push(ct);
+
+    const fr = new Card('taller-cajas', w, 0);
+    fr.shell(wingM(0.08), ceilM, floorM);
+    fr.r(Math.round(w * 0.5), 0, 22, 12, lit(mix(PAL.glass[2], PAL.paper[2], 0.4), 0.12, 3, GLOSS.plastic)).r(Math.round(w * 0.5) + 3, 4, 16, 4, lit(PAL.paper[3], 0.2, 4));
+    fr.text('PANT', Math.round(w * 0.5) + 11, 7, { c: PAL.coat[0], e: 0, h: 4 });
+    fr.r(Math.round(w * 0.5) + 3, 12, 14, 3, { c: GR[0], e: dim(GR[1], 0.5), h: 4 });
+    fr.r(Math.round(w * 0.76), 0, 20, 11, lit(mix(PAL.glass[2], PAL.paper[2], 0.4), 0.12, 3, GLOSS.plastic)).r(Math.round(w * 0.76) + 4, 4, 12, 4, lit(PAL.paper[3], 0.2, 4));
+    fr.r(6, 0, 16, 9, lit(M.woodPale[1], 0.14, 3));
+    out.push(fr);
+
+    lights.push([bk, w * 0.5, CEIL - 6, { color: LIGHT.cyan, intensity: 0.9, radius: 110, dz: -30, tag: 'lamp' }]);
+    lights.push([st, w * 0.6, 44, { color: LIGHT.warm, intensity: 0.8, radius: 60, dz: -3, tag: 'lamp' }]);
+    lights.push([st, w * 0.46, 40, { color: LIGHT.green, intensity: 0.5, radius: 50, dz: -3, tag: 'lamp' }]);
+    return out;
+  },
+
+  // ------------------------------------------------------------------------------------------- RECREATIVOS
+  // two rows of arcade cabinets receding into the room, patterned carpet, purple and cyan tubes on the ceiling,
+  // posters, the RECREATIVOS board over the change counter at the back with the attendant
+  recreativos(w, rnd, lights) {
+    const PU = PAL.neonViolet, CY = PAL.neonCyan, MG = PAL.neonMagenta;
+    const wallM = lit(mix(PAL.coat[1], PU[0], 0.3), 0.1);
+    const ceilM = lit(mix(PAL.coat[1], PU[0], 0.35), 0.1);
+    const carpet = lit(mix(PAL.coat[0], PU[0], 0.35), 0.08, 0, 0.1);
+    const wingM = (k) => lit(mix(PAL.coat[2], PU[0], 0.35), k);
+    const SCR = [CY, MG, PAL.neonAmber, PAL.neonGreen, PAL.neonRed, PU];
+    const cab = (c, x, cw, h, lvl, k = 0.85) => {
+      const S = rnd.pick(SCR), body = rnd.pick([PAL.coat[0], PAL.coat[1], mix(PAL.coat[0], PAL.neonRed[0], 0.3)]);
+      c.r(x, 0, cw, h, lit(body, 0.1, lvl)).r(x + 1, h - 8, cw - 2, 6, { c: S[0], e: dim(S[1], k), h: lvl + 1, g: GLOSS.glass });
+      c.r(x + 2, Math.round(h * 0.5), cw - 4, Math.round(h * 0.28), { c: S[0], e: dim(S[2], k), h: lvl + 1, g: GLOSS.glass });
+      for (let k = 0; k < 3; k++) c.p(x + rnd.int(3, cw - 4), Math.round(h * 0.52) + rnd.int(1, Math.max(1, Math.round(h * 0.25) - 2)), { e: rnd.pick([PAL.paper[4], S[3]]), atop: true });
+      c.r(x - 1, Math.round(h * 0.42), cw + 2, 3, lit(body, 0.14, lvl + 2)).p(x + 3, Math.round(h * 0.45), lit(PAL.neonRed[2], 0.9, lvl + 3)).p(x + cw - 4, Math.round(h * 0.45), lit(PAL.neonAmber[2], 0.9, lvl + 3));
+      c.r(x + Math.round(cw / 2) - 2, 10, 4, 5, lit(PAL.coat[2], 0.1, lvl + 1)).p(x + Math.round(cw / 2), 13, { c: PAL.neonRed[1], e: PAL.neonRed[2], h: lvl + 2 });
+      c.vl(x, 2, h - 4, { e: dim(S[1], 0.5), atop: true });
+    };
+    const floorPattern = (c) => {
+      const f = c.fl;
+      c.s.rect(0, c.top, c.b.w, f, carpet);
+      for (let i = 0; i < Math.round(c.b.w * f / 14); i++) c.s.px(rnd.int(0, c.b.w - 1), c.top + rnd.int(0, Math.max(0, f - 1)), { c: rnd.pick([MG[0], CY[0], PAL.neonAmber[0], PU[0]]), e: 0, h: 0 });
+    };
+    const out = [];
+
+    const bk = new Card('recreativos-fondo', w, 64);
+    bk.s.rect(0, 0, bk.b.w, bk.b.h, wallM);
+    bk.r(-bk.mx, CEIL, w + 2 * bk.mx, bk.top, ceilM);
+    floorPattern(bk);
+    const bw = Math.min(56, Math.round(w * 0.5));
+    bk.r(Math.round(w / 2 - bw / 2), 58, bw, 12, lit(PAL.plasticYellow[1], 0.4, 1)).r(Math.round(w / 2 - bw / 2) - 1, 57, bw + 2, 1, lit(PAL.coat[0], 0.05, 1));
+    bk.text('RECREATIVOS'.slice(0, Math.floor(bw / 4.4)), w / 2, 67, { c: PAL.coat[0], e: 0, h: 2 });
+    for (let i = 0; i < 4; i++) poster(bk, rnd.int(-bk.mx + 4, w + bk.mx - 16), rnd.int(30, 60), rnd.int(9, 13), rnd.int(12, 17), rnd, PU[1], 0.3);
+    bk.r(Math.round(w * 0.5) - 14, 0, 28, 26, lit(PAL.coat[2], 0.12, 2)).r(Math.round(w * 0.5) - 14, 26, 28, 2, lit(M.metalPale[2], 0.2, 3));
+    person(bk, Math.round(w * 0.5), 0, 46, sil(CY[1], 0.25, 1), { seated: true });
+    bk.r(Math.round(w * 0.5) - 4, 0, 8, 26, lit(PAL.coat[2], 0.12, 2));
+    tubeLamp(bk, Math.round(w * 0.3), Math.round(w * 0.4), CY);
+    out.push(bk);
+
+    // the rows: at each depth one cabinet on the left and one on the right, nearer = further out
+    const depths = [48, 34, 20, 6];
+    depths.forEach((d, i) => {
+      const c = new Card('recreativos-fila' + i, w, d);
+      c.shell(wingM(0.1 + 0.03 * i), ceilM, carpet);
+      floorPattern(c);
+      const cw = 14 + i * 2, h = 50 + i * 4;
+      const off = Math.round(w * (0.1 + 0.1 * (3 - i)) * 0.5);
+      const k = 0.85 - 0.12 * i;                   // the nearer the row, the more the light falls off towards the glass
+      cab(c, off - 6, cw, h, 2, k);
+      cab(c, w - off - cw + 6, cw, h, 2, k);
+      if (i === 1) { c.r(Math.round(w * 0.42), 22, 7, 2, lit(PAL.neonRed[0], 0.3, 3)).vl(Math.round(w * 0.42) + 3, 0, 22, lit(M.metalPale[2], 0.2, 2)); }
+      // ceiling tubes alternating purple / cyan
+      const tc = i & 1 ? CY : PU;
+      c.r(Math.round(w * (i & 1 ? 0.58 : 0.12)), CEIL - 3, Math.round(w * 0.3), 1, { c: PAL.paper[4], e: tc[2], h: 2, g: GLOSS.glass });
+      out.push(c);
+    });
+    lights.push([bk, w * 0.5, CEIL - 6, { color: LIGHT.cyan, intensity: 0.8, radius: 110, dz: -30, tag: 'lamp' }]);
+    lights.push([out[out.length - 1], w * 0.2, CEIL - 4, { color: LIGHT.violet, intensity: 1.0, radius: 90, dz: -2, tag: 'lamp' }]);
+    lights.push([out[2], w * 0.7, CEIL - 4, { color: LIGHT.cyan, intensity: 0.8, radius: 80, dz: -2, tag: 'lamp' }]);
+    return out;
+  },
+
+  // ------------------------------------------------------------------------------------------- LAVANDERÍA
+  // a row of front-loaders with clothes tumbling behind the portholes, a dryer and a vending machine, notices on the
+  // cream wall, white tubes, a warm doorway at the back, white plastic chairs and a folding table, steam
+  lavanderia(w, rnd, lights) {
+    const WH = PAL.neonWhite, WA = GLOWS.warm;
+    const wallM = lit(mix(PAL.plaster[2], PAL.winCool[1], 0.25), 0.14, 0, 0.3);
+    const ceilM = lit(mix(PAL.plaster[1], PAL.winCool[0], 0.35), 0.12);
+    const floorM = lit(mix(PAL.plaster[1], PAL.stone[0], 0.5), 0.12, 0, 0.7);
+    const wingM = (k) => lit(mix(PAL.plaster[1], PAL.winCool[0], 0.3), k, 0, 0.3);
+    const white = mix(PAL.clothWhite[2], PAL.winCool[1], 0.2);
+    const washer = (c, x, y, sz) => {
+      c.r(x, y, sz, sz + 8, lit(white, 0.16, 2, GLOSS.plastic)).r(x, y + sz + 4, sz, 4, lit(mix(white, PAL.coat[2], 0.3), 0.12, 3));
+      c.p(x + 2, y + sz + 6, { c: PAL.neonRed[1], e: PAL.neonRed[2], h: 3 }).hl(x + sz - 8, y + sz + 6, 5, { c: PAL.coat[1], e: dim(PAL.neonGreen[1], 0.5), h: 3 });
+      const cx = c.X(x + sz / 2), cy = c.Y(y + sz / 2 + 1);
+      c.s.circle(cx, cy, sz * 0.38, lit(M.metalPale[2], 0.2, 4, GLOSS.metal));
+      c.s.circle(cx, cy, sz * 0.38 - 1.5, { c: mix(PAL.glass[1], PAL.denim[1], 0.4), e: dim(PAL.winCool[1], 0.4), h: 3, g: GLOSS.glass });
+      for (let k = 0; k < 4; k++) c.s.px(cx + rnd.int(-2, 2), cy + rnd.int(0, 2), { c: rnd.pick([PAL.neonRed[0], PAL.denim[1], PAL.paper[3], PAL.leaf[1]]), e: 0, h: 3 });
+      c.s.px(cx - 2, cy - 2, { e: PAL.paper[3], atop: true });
+    };
+    const chair = (c, x, flip) => {
+      const m = lit(mix(PAL.clothWhite[2], PAL.paper[2], 0.3), 0.18, 3, GLOSS.plastic);
+      c.r(x, 16, 14, 3, m).ln(x + 1, 15, x, 0, m).ln(x + 12, 15, x + 13, 0, m).ln(x + (flip ? 13 : 1), 18, x + (flip ? 14 : 0), 34, m);
+      c.r(x + (flip ? 0 : 2), 22, 12, 2, m).ln(x + (flip ? 1 : 13), 19, x + (flip ? 1 : 13), 24, m);
+    };
+    const out = [];
+
+    const bk = new Card('lavanderia-fondo', w, 58);
+    bk.s.rect(0, 0, bk.b.w, bk.b.h, wallM);
+    bk.r(-bk.mx, CEIL, w + 2 * bk.mx, bk.top, ceilM).s.rect(0, bk.top, bk.b.w, bk.fl, floorM);
+    for (let i = 0; i < 5; i++) bk.r(rnd.int(-bk.mx, w + bk.mx), rnd.int(10, 76), rnd.int(10, 26), rnd.int(6, 18), { sh: rnd.pick([-0.4, 0.25]), atop: true });
+    const dx = Math.round(w * 0.76);
+    bk.r(dx, 0, 16, 56, lit(PAL.coat[1], 0.08, 1)).r(dx + 2, 0, 12, 53, lit(mix(WA[1], PAL.plaster[2], 0.3), 0.55, 0)).p(dx + 8, 46, { c: PAL.paper[4], e: WA[3], h: 1 });
+    for (let i = 0; i < 4; i++) { const x = rnd.int(Math.round(w * 0.2), Math.round(w * 0.65)); bk.r(x, rnd.int(50, 66), 9, 11, lit(PAL.paper[3], 0.25, 1)); }
+    bk.r(Math.round(w * 0.4), 60, 18, 9, lit(PAL.paper[3], 0.3, 1)).hl(Math.round(w * 0.4) + 2, 66, 14, lit(PAL.neonRed[0], 0.3, 1));
+    tubeLamp(bk, Math.round(w * 0.2), Math.round(w * 0.6), WH);
+    out.push(bk);
+
+    // the row of machines along the back
+    const sh = new Card('lavanderia-maquinas', w, 42);
+    sh.shell(wingM(0.14), ceilM, floorM);
+    const sz = 18, n = Math.max(2, Math.min(4, Math.floor((w * 0.6) / (sz + 1))));
+    const x0 = Math.round(w * 0.5 - (n * (sz + 1)) / 2);
+    for (let i = 0; i < n; i++) washer(sh, x0 + i * (sz + 1), 0, sz);
+    sh.r(x0, 26, sz + 8, 12, lit(white, 0.15, 2, GLOSS.plastic)).r(x0 + 3, 29, sz, 5, lit(mix(white, PAL.coat[2], 0.4), 0.1, 3));      // the dryer on top
+    sh.r(x0 + 2 * (sz + 1), 26, 8, 4, lit(PAL.denim[1], 0.15, 3)).r(x0 + 2 * (sz + 1) + 10, 26, 6, 5, lit(PAL.paper[3], 0.2, 3));
+    const vx = Math.round(w * 0.12);
+    sh.r(vx, 0, 16, 46, lit(white, 0.15, 2, GLOSS.plastic)).r(vx + 2, 26, 12, 16, { c: PAL.winAmber[0], e: dim(PAL.winAmber[2], 0.6), h: 3, g: GLOSS.glass });
+    for (let k = 0; k < 3; k++) sh.r(vx + 3 + k * 4, 18, 3, 3, { c: PAL.denim[1], e: dim(PAL.neonBlue[1], 0.6), h: 3 });
+    for (let k = 0; k < 3; k++) wisps(sh, Math.round(w * (0.35 + 0.15 * k)), 60, 22, rnd, WH[1]);
+    tubeLamp(sh, Math.round(w * 0.15), Math.round(w * 0.7), WH);
+    out.push(sh);
+
+    // a side washer and the folding table
+    const st = new Card('lavanderia-mesa', w, 24);
+    st.shell(wingM(0.12), ceilM, floorM);
+    washer(st, -4, 0, 22);
+    const tx = Math.round(w * 0.62);
+    st.r(tx, 26, 26, 2, lit(PAL.paper[2], 0.18, 3)).ln(tx + 4, 25, tx + 20, 0, lit(PAL.coat[2], 0.08, 2)).ln(tx + 20, 25, tx + 4, 0, lit(PAL.coat[2], 0.08, 2));
+    st.r(tx + 4, 28, 12, 3, lit(PAL.denim[1], 0.15, 4)).r(tx + 6, 31, 9, 2, lit(PAL.neonRed[0], 0.15, 4));
+    out.push(st);
+
+    const fr = new Card('lavanderia-sillas', w, 6);
+    fr.shell(wingM(0.1), ceilM, floorM);
+    chair(fr, Math.round(w * 0.14), false);
+    chair(fr, Math.round(w * 0.74), true);
+    out.push(fr);
+
+    lights.push([bk, w * 0.5, CEIL - 6, { color: LIGHT.white, intensity: 1.2, radius: 120, dz: -30, tag: 'lamp' }]);
+    lights.push([bk, w * 0.8, 40, { color: LIGHT.warm, intensity: 0.6, radius: 50, dz: -4, tag: 'lamp' }]);
+    return out;
+  },
+
+  // ------------------------------------------------------------------------------------------- FARMACIA DE GUARDIA
+  // white shelving to the ceiling full of boxes and bottles, side shelving in front, the white counter with its green
+  // band, the night hatch and a screen, a green LED cross on the back wall, cold light everywhere
+  farmacia(w, rnd, lights) {
+    const GR = PAL.neonGreen, WH = PAL.neonWhite;
+    const white = mix(PAL.clothWhite[2], PAL.winCool[1], 0.25);
+    const wallM = lit(mix(PAL.clothWhite[1], PAL.winCool[1], 0.3), 0.18, 0, 0.3);
+    const ceilM = lit(mix(PAL.clothWhite[1], PAL.winCool[0], 0.3), 0.16);
+    const floorM = lit(mix(PAL.clothWhite[1], PAL.stone[0], 0.3), 0.14, 0, 0.7);
+    const wingM = (k) => lit(mix(PAL.clothWhite[1], PAL.winCool[0], 0.25), k, 0, 0.3);
+    const BOX = [PAL.paper[3], PAL.denim[2], PAL.neonRed[1], PAL.leaf[1], PAL.plasticYellow[1], PAL.neonCyan[1], PAL.clothWhite[3], PAL.neonMagenta[1]];
+    const shelving = (c, x0, x1, y0, rows, lvl) => {
+      c.r(x0, y0, x1 - x0, rows * 11 + 2, lit(white, 0.2, lvl, GLOSS.plastic));
+      for (let r = 0; r < rows; r++) {
+        const y = y0 + 2 + r * 11;
+        c.r(x0 + 1, y, x1 - x0 - 2, 9, lit(mix(white, PAL.coat[2], 0.35), 0.12, lvl));
+        for (let x = x0 + 2; x < x1 - 3;) {
+          const bw = rnd.int(2, 4), bh = rnd.int(4, 8);
+          c.r(x, y, bw, bh, lit(rnd.pick(BOX), 0.3, lvl + 1, GLOSS.plastic));
+          if (bw > 2) c.hl(x, y + bh - 2, bw, lit(PAL.paper[4], 0.3, lvl + 1));
+          x += bw + (rnd.chance(0.2) ? 2 : 0);
+        }
+        c.hl(x0, y, x1 - x0, lit(PAL.paper[4], 0.3, lvl + 1));
+      }
+    };
+    const out = [];
+
+    const bk = new Card('farmacia-fondo', w, 58);
+    bk.s.rect(0, 0, bk.b.w, bk.b.h, wallM);
+    bk.r(-bk.mx, CEIL, w + 2 * bk.mx, bk.top, ceilM).s.rect(0, bk.top, bk.b.w, bk.fl, floorM);
+    shelving(bk, Math.round(w * 0.18), Math.round(w * 0.82), 34, 4, 1);
+    const cx = Math.round(w * 0.1), cy = 66;
+    bk.r(cx - 2, cy - 6, 5, 13, { c: GR[0], e: GR[2], h: 2, g: GLOSS.glass }).r(cx - 6, cy - 2, 13, 5, { c: GR[0], e: GR[2], h: 2, g: GLOSS.glass });
+    tubeLamp(bk, Math.round(w * 0.25), Math.round(w * 0.5), WH);
+    out.push(bk);
+
+    // side shelving that stands nearer, on both sides
+    const sh = new Card('farmacia-estanterias', w, 36);
+    sh.shell(wingM(0.16), ceilM, floorM);
+    shelving(sh, -8, Math.round(w * 0.14), 4, 6, 2);
+    shelving(sh, Math.round(w * 0.86), w + 8, 4, 6, 2);
+    out.push(sh);
+
+    // the counter with its green band, the hatch, the screen
+    const ct = new Card('farmacia-mostrador', w, 18);
+    ct.shell(wingM(0.14), ceilM, floorM);
+    const c0 = Math.round(w * 0.2), c1 = Math.round(w * 0.8), top = 36;
+    ct.r(c0, 0, c1 - c0, top, lit(white, 0.14, 2, GLOSS.plastic)).r(c0, top - 5, c1 - c0, 3, { c: GR[0], e: dim(GR[1], 0.35), h: 3 }).r(c0, 0, c1 - c0, 3, { c: GR[0], e: dim(GR[0], 0.3), h: 3 });
+    ct.r(c0 - 2, top, c1 - c0 + 4, 2, lit(white, 0.22, 4, GLOSS.plastic));
+    const hx = Math.round((c0 + c1) / 2) - 8;
+    ct.r(hx, 14, 16, 7, lit(M.metalPale[2], 0.18, 3, GLOSS.metal)).r(hx + 2, 16, 12, 3, lit(PAL.coat[0], 0.05, 3));
+    const sx = Math.round(w * 0.32);
+    ct.r(sx, top + 2, 12, 9, lit(PAL.coat[1], 0.1, 4)).r(sx + 1, top + 3, 10, 7, { c: PAL.winCool[1], e: PAL.winCool[2], h: 5, g: GLOSS.glass }).r(sx + 5, top, 2, 2, lit(PAL.coat[1], 0.1, 4));
+    for (let x = c0 + Math.round((c1 - c0) * 0.6); x < c1 - 4; x += rnd.int(4, 6)) ct.r(x, top + 2, 3, rnd.int(3, 6), lit(rnd.pick(BOX), 0.3, 4));
+    out.push(ct);
+
+    const fr = new Card('farmacia-expositor', w, 4);
+    fr.shell(wingM(0.12), ceilM, floorM);
+    shelving(fr, -6, Math.round(w * 0.12), 0, 3, 3);
+    fr.r(Math.round(w * 0.42), 0, Math.round(w * 0.16), 2, lit(PAL.coat[1], 0.06, 1));              // the door mat
+    out.push(fr);
+
+    lights.push([bk, w * 0.5, CEIL - 6, { color: LIGHT.white, intensity: 1.4, radius: 130, dz: -30, tag: 'lamp' }]);
+    lights.push([bk, w * 0.1, 66, { color: LIGHT.green, intensity: 0.6, radius: 60, dz: -4, tag: 'lamp' }]);
+    return out;
+  },
 };
 
 /**
