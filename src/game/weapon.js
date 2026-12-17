@@ -5,8 +5,9 @@
 //   emits  'shoot'   { x, y, z, dir: [dx, dy], weapon: 'carbine' }
 //          'impact'  { x, y, z, dir: [dx, dy], energy, normal: [nx, ny], target }   bullet hit (target: 'solid' |
 //                    'floor' | 'wall')
-//   explode helper:  weapon.explode(x, y, radius, energy) emits 'explode' { x, y, z, radius, energy } (a test
-//                    button for the Destruction session; no grenade exists yet)
+//   explode helper:  weapon.explode(x, y, radius = 60, energy = 100) emits 'explode' { x, y, z, radius, energy } (a
+//                    test button for the Destruction session; no grenade exists yet)
+//   Units as src/destruct/index.js: world px, energy 30 = a bullet, 100 = a hand grenade at its centre.
 //
 // Engine cost: one forward layer (tracers + flash share one texture: one draw call), two pooled lights.
 
@@ -19,7 +20,7 @@ export const WEAPON_TUNING = {
   speed: 2600,        // tracer speed, px/s
   range: 900,
   spread: 0.018,      // radians
-  energy: 1,          // per bullet, for 'impact'
+  energy: 30,         // per bullet, for 'impact' (src/destruct units: 30 = a bullet, 100 = a hand grenade)
   flashTime: 0.055, flashIntensity: 3.2, flashRadius: 150,
   recoil: 30,         // px/s pushed back on the player per shot (on the ground)
 };
@@ -147,10 +148,10 @@ export function createWeapon(engine, o) {
       }
     },
     /** Emit an 'explode' event (a test hook for the Destruction session) with sparks and a big shake. */
-    explode(x, y, radius = 60, energy = 3) {
+    explode(x, y, radius = 60, energy = 100) {
       const z = o.getZ();
       sparks(x, y, z, 0, 1, 24, true);
-      if (bus) { bus.emit('explode', { x, y, z, radius, energy }); bus.emit('shake', { strength: Math.min(1, 0.3 * energy) }); }
+      if (bus) { bus.emit('explode', { x, y, z, radius, energy }); bus.emit('shake', { strength: Math.min(1, 0.6 * energy / 100) }); }
     },
   };
   return w;
