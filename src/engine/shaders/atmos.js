@@ -310,7 +310,24 @@ void main() {
     vec4 h3 = textureLod(u_g3, uv, 0.0);
     if (h3.r <= zl + eps && h3.r > zPrev + eps) {
       bool flat_ = h3.b > 0.25 && decodeNormal(textureLod(u_g2, uv, 0.0).xy).y > 0.7;   // another piece of ground
-      if (!flat_) { zHit = zl; fHit = fr; break; }
+      if (!flat_) {
+        // What was found may be a slice or a part standing IN FRONT of its layer plane (pixel volumes): move to the
+        // row where the reflected ray really crosses its depth. Two fixed-point steps settle a stack a few px deep.
+        float zs = h3.r;
+        for (int it = 0; it < 2; it++) {
+          if (zs <= zg + 0.75) break;
+          vec2 fr2 = vec2(f.x, y0 * (2.0 * wg / (u_cam.w + zs) - 1.0) - u_cam.z) + warp * (zs - zg) * (u_cam.w / (u_cam.w + zs));
+          vec2 uv2 = frameToUv(fr2);
+          if (uv2.y >= 1.0) break;
+          float z2 = textureLod(u_g3, uv2, 0.0).r;
+          if (z2 > zl + eps || z2 <= zPrev + eps) break;      // nothing of this layer there: keep the last estimate
+          fr = fr2;
+          bool done = abs(z2 - zs) < 0.5;
+          zs = z2;
+          if (done) break;
+        }
+        zHit = zs; fHit = fr; break;
+      }
     }
     zPrev = zl;
   }
