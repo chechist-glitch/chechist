@@ -43,12 +43,13 @@ export function installPeople(engine, info, opts = {}) {
   const atlas = makePeopleAtlas();
   const sd = atlas.sd;
   // counter cuts of the front-view poses (stall keepers), made before the texture is uploaded
-  const CUT = 37;
+  // (37 = the counter carts of the market's stalls, 46 = a bar / shop counter of the interiors kit)
+  const CUTS = [37, 46];
   const cutTab = new Map();
-  OUTFITS.forEach((O, oi) => { for (const pose of ['cook', 'serve', 'idleF']) for (let f = 0; f < POSES[pose].n; f++) for (const m of [1, 2, 3, 4]) {
-    cutTab.set(`${oi}|${m}|${pose}|${f}`, atlas.cutFrame(atlas.frame(oi, m, pose, f), CUT));
+  for (const cut of CUTS) OUTFITS.forEach((O, oi) => { for (const pose of ['cook', 'serve', 'idleF']) for (let f = 0; f < POSES[pose].n; f++) for (const m of [1, 2, 3, 4]) {
+    cutTab.set(`${cut}|${oi}|${m}|${pose}|${f}`, atlas.cutFrame(atlas.frame(oi, m, pose, f), cut));
   } });
-  const frameOf = (per, m, pose, f) => (per.cut ? cutTab.get(`${per.outfit}|${m}|${pose}|${f}`) ?? -1 : atlas.frame(per.outfit, m, pose, f));
+  const frameOf = (per, m, pose, f) => (per.cut ? cutTab.get(`${per.cut}|${per.outfit}|${m}|${pose}|${f}`) ?? -1 : atlas.frame(per.outfit, m, pose, f));
   const tex = scene._resolveTex(sd);
   const genMs = performance.now() - t0;
   const rnd = makeRng(opts.seed || 1717);
@@ -75,7 +76,7 @@ export function installPeople(engine, info, opts = {}) {
       layer, X: o.X, dir: o.dir || (r() < 0.5 ? -1 : 1), speed: o.speed || r.range(34, 52) * (kid ? 0.85 : 1),
       mode: o.mode || 'walk', x0: o.x0 === undefined ? -400 : o.x0, x1: o.x1 === undefined ? 2000 : o.x1,
       dist: r() * 400, phase: r() * 10, rate: r.range(0.8, 1.3), s, p, outfit, parts: [], lod: !!o.lod, umbrella: !!o.umbrella,
-      pause: 0, nextStop: r.range(6, 30), seedR: r, smokeT: r() * 3, Y: o.Y || 0, cut: !!o.cut,
+      pause: 0, nextStop: r.range(6, 30), seedR: r, smokeT: r() * 3, Y: o.Y || 0, cut: o.cut === true ? 37 : (o.cut || 0),
     };
     const dz0 = o.dz0 || 0;
     if (per.lod) {
@@ -128,6 +129,7 @@ export function installPeople(engine, info, opts = {}) {
       case 'cook': return ['cook', Math.floor(t * 3.2 * rate + per.phase) % 4];
       case 'serve': return ['serve', ((t * 0.3 + per.phase) % 1) < 0.3 ? 1 : 0];
       case 'idleF': return ['idleF', Math.floor(t * 0.6 + per.phase) & 1];
+      case 'play': return ['phone', ((t * 1.7 + per.phase) % 1) < 0.5 ? 1 : 0];
       case 'umbIdle': return ['umbIdle', Math.floor(t * 0.6 + per.phase) & 1];
       default: return ['idle', Math.floor(t * 0.6 + per.phase) & 1];
     }
@@ -205,6 +207,8 @@ export function installPeople(engine, info, opts = {}) {
 
   // ------------------------------------------------------------------------------------------- the street
   const N = (n) => Math.round(n * density);
+  if (opts.street !== false) buildStreet();
+  function buildStreet() {
   // facade side, behind the stalls (z 9): walkers and people at the shop doors
   const back = band('ppl_back', 9);
   for (let i = 0; i < N(16); i++) addPerson({ layer: back, X: -300 + rnd() * 2200, dz0: -(i % 7) * 1.7, umbrella: rnd() < 0.15 });
@@ -239,21 +243,38 @@ export function installPeople(engine, info, opts = {}) {
   }
   const row2 = band('ppl_row2', 322);
   for (let i = 0; i < N(18); i++) addPerson({ layer: row2, X: -400 + rnd() * 2400, lod: true, dz0: -(i % 6) * 1.7, mode: rnd() < 0.2 ? 'idle' : 'walk' });
+  }
 
   // ------------------------------------------------------------------------------------------- rooms
   /**
-   * People inside a shop room of the interiors kit (makeRoom). Uses room.spots when the room declares them
-   * ([{ x, zRel, y?, pose? }]), else spreads a few along room.walk.
+   * People inside a shop room of the interiors kit (makeRoom of src/art/city/interiors.js): one person per
+   * room.spots entry ({ x, y, zRel, pose }), or a few along room.walk when the room declares no spots.
+   * placeRoom() puts the cards of the room on the FACADE layer at dz = zRel (the engine paints far to near with no
+   * depth test), so the people must go on that same layer, at their own dz between the cards: pass it as
+   * opts.layer. Without it each depth gets a layer of its own (fine for rooms drawn on their own layers).
+   * Poses of the contract (Spanish) and of the generator are both understood.
+   * @param {Object} room  @param {{layer?: Object, seed?: number}} [opts]
    */
-  function populateRoom(room, slot = {}) {
+  const ROOM_POSE = {
+    'sentado': 'sit', 'tumbado': 'sit', 'de pie': 'idle', 'detrás del mostrador': 'serve', 'jugando': 'play', 'portero': 'idleF',
+    'bajando': 'idle', 'cajera': 'serve', 'hablando': 'talk', 'comiendo': 'eat', 'cocinando': 'cook', 'fumando': 'smoke', 'móvil': 'phone',
+    stand: 'idle', idle: 'idle', sit: 'sit', serve: 'serve', cook: 'cook', talk: 'talk', phone: 'phone', eat: 'eat', front: 'idleF', play: 'play',
+  };
+  const BEHIND = new Set(['serve', 'cook']);
+  function populateRoom(room, o = {}) {
     const FAC = 38.4;
-    const spots = room.spots || (room.walk ? [0.25, 0.6, 0.8].map((k) => ({ x: room.walk.x0 + (room.walk.x1 - room.walk.x0) * k, zRel: room.walk.zRel, pose: 'idle' })) : []);
+    const spots = room.spots && room.spots.length ? room.spots
+      : (room.walk ? [0.25, 0.6, 0.8].map((k) => ({ x: room.walk.x0 + (room.walk.x1 - room.walk.x0) * k, zRel: room.walk.zRel, pose: 'idle' })) : []);
     const made = [];
     spots.forEach((sp, i) => {
-      const z = FAC + (sp.zRel || 40);
-      const L = band('ppl_room_' + Math.round(z), z);
-      const mode = { stand: 'idle', idle: 'idle', sit: 'sit', serve: 'serve', cook: 'cook', talk: 'talk', phone: 'phone', eat: 'eat', front: 'idleF' }[sp.pose] || 'idle';
-      made.push(addPerson({ layer: L, X: sp.x, Y: sp.y || 0, mode, dir: sp.dir || (i % 2 ? -1 : 1), dz0: -i * 1.7 }));
+      const ps = String(sp.pose || '').toLowerCase();
+      const mode = ROOM_POSE[ps] || (/sentad|tumbad/.test(ps) ? 'sit' : /cocin/.test(ps) ? 'cook' : /camarer|mostrador|cajer|dependient|barra/.test(ps) ? 'serve'
+        : /jug/.test(ps) ? 'play' : /portero|esper/.test(ps) ? 'idleF' : /habl/.test(ps) ? 'talk' : /com/.test(ps) ? 'eat' : 'idle');
+      const zRel = sp.zRel || 40;
+      let L, dz0;
+      if (o.layer) { L = o.layer; dz0 = zRel - (L.z - FAC) - 1.5 - (i % 3) * 0.2; }
+      else { L = band('ppl_room_' + Math.round(FAC + zRel), FAC + zRel); dz0 = -i * 1.7; }
+      made.push(addPerson({ layer: L, X: sp.x, Y: sp.y || 0, mode, dir: sp.dir || (i % 2 ? -1 : 1), dz0, cut: BEHIND.has(mode) ? (o.cut === undefined ? 46 : o.cut) : 0, seed: (o.seed || 1) * 7919 + i * 104729 }));
     });
     return made;
   }
