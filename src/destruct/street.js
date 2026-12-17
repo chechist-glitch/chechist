@@ -19,9 +19,10 @@ import { parallax } from '../constants.js';
 /**
  * @param {Object} destruct  createDestruct(...)
  * @param {Object} engine
- * @param {{zMin?: number, zMax?: number, yMax?: number, xMin?: number, xMax?: number, skip?: RegExp,
- *          ground?: boolean}} [o]  skip: layer names left out (default: foreground, far rows, the alley, wires
- *          above reach are left out by yMax anyway); ground: false keeps the destruct's own ground function
+ * @param {{zMin?: number, zMax?: number, yMax?: number, xMin?: number, xMax?: number, skip?: RegExp, exclude?: Object[],
+ *          ground?: boolean}} [o]  skip: layer names left out (default: foreground, far rows, the alley, the player and
+ *          the shots; wires above reach are left out by yMax anyway); exclude: layers left out (the game's puppet:
+ *          an animated sprite must never be copied out); ground: false keeps the destruct's own ground function
  * @returns {{targets: Object[], kinds: Object, layers: string[]}}
  */
 export function makeSceneDestructible(destruct, engine, o = {}) {
@@ -29,7 +30,8 @@ export function makeSceneDestructible(destruct, engine, o = {}) {
   const zMin = o.zMin === undefined ? -60 : o.zMin, zMax = o.zMax === undefined ? 60 : o.zMax;
   const yMax = o.yMax === undefined ? 230 : o.yMax;
   const xMin = o.xMin === undefined ? -1e9 : o.xMin, xMax = o.xMax === undefined ? 1e9 : o.xMax;
-  const skip = o.skip || /^(fg|far|row|wall|alley|shots|escombros|destruct)/;
+  const skip = o.skip || /^(fg|far|row|wall|alley|shots|escombros|destruct|player|room:)/;
+  const exclude = new Set(o.exclude || []);
   const groups = new Map();
   const out = { targets: [], kinds: {}, layers: [] };
   // who uses each frame of each texture: a slab that is the only user of its frame in an atlas sheet of the scene
@@ -42,7 +44,7 @@ export function makeSceneDestructible(destruct, engine, o = {}) {
     m.set(s.frame | 0, (m.get(s.frame | 0) || 0) + 1);
   }
   for (const layer of scene.layers.slice()) {
-    if (!layer.lit || layer._debris || layer.z < zMin || layer.z > zMax || skip.test(layer.name)) continue;
+    if (!layer.lit || layer._debris || exclude.has(layer) || layer.z < zMin || layer.z > zMax || skip.test(layer.name)) continue;
     out.layers.push(layer.name);
     const p = parallax(layer.z);
     for (const s of layer.sprites.slice()) {

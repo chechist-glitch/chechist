@@ -35,7 +35,8 @@ const BULLET = 30, EXPLODE = 100 / 3;
 export function attachDestruction(engine, game, o = {}) {
   const bus = game.bus;
   const destruct = createDestruct(engine, { autoUpdate: false, seed: o.seed || 23, maxBodies: o.maxBodies || 1200, maxLights: o.maxLights || 6 });
-  const street = makeSceneDestructible(destruct, engine, { xMin: o.xMin, xMax: o.xMax });
+  // (never the player's puppet nor the shots: animated sprites are not slabs)
+  const street = makeSceneDestructible(destruct, engine, { xMin: o.xMin, xMax: o.xMax, exclude: [game.avatar && game.avatar.layer, game.weapon && game.weapon.layer].filter(Boolean) });
   const GR = { energy: 150, radius: 80, fuse: 1.5, ...(o.grenade || {}) };
 
   // ---- one destruction update per rendered frame, on the game clock

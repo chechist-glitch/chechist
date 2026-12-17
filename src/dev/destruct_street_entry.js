@@ -1,11 +1,13 @@
 // AZAHAR dev - DESTRUCTION ON THE REAL STREET: the night market (src/world/market.js) with every slab within reach
 // destructible (src/destruct/street.js): shopfronts and their glass, stalls, lamp posts, props, signs, scooters ...
+// plus two cars parked at the edge of the road (added by this page only).
 // Same page, keys and URL parameters as engine_entry.js (x, y, zoom, t, cine, ...) plus:
 //   mouse left     throw a grenade at the point (from the left of the frame)
 //   mouse right / shift + left   shoot (chips, shatters glass, pops neon, sparks on metal)
 //   G              a grenade into the shop nearest the middle of the frame       B   a big blast at the mouse
 //   demo=shop      a grenade thrown at the window of the shop nearest x at t = 0.3 (it goes off on the glass at ~1.2 s)
 //   demo=lamp      a grenade at the foot of the lamp post nearest x (it topples)
+//   demo=car       a grenade under the parked car nearest x (cars at x 1240 and 1880: it burns, then blows up)
 //   ge, gr         energy and radius of the grenades (default 100 and 64 world px)
 //   dstats=1       log the destruction stats once per simulated second
 //   prep=1         build the cells of every registered slab at load (and log what it cost)
@@ -13,9 +15,10 @@
 
 import { startDev } from './engine_entry.js';
 import { buildMarket } from '../world/market.js';
-import { createDestruct } from '../destruct/index.js';
+import { createDestruct, placeDestructible } from '../destruct/index.js';
 import { makeSceneDestructible } from '../destruct/street.js';
-import { LAYER_Z } from '../world/layout.js';
+import { LAYER_Z, P } from '../world/layout.js';
+import { makeCar } from '../art/city/vehicles.js';
 
 const G = 412;
 
@@ -25,6 +28,12 @@ startDev((engine) => {
   const scene = engine.scene;
   const destruct = createDestruct(engine, { seed: 11, maxBodies: 1200, maxLights: 6 });
   const street = makeSceneDestructible(destruct, engine, { xMin: -700, xMax: 2300 });
+  // two cars parked at the edge of the road (this page only: the street itself keeps its road for the traffic)
+  const parked = scene.addLayer({ name: 'aparcados', z: -60, lit: true });
+  const pk = P(parked.z);
+  const cars = [[1240, 3, 'saloon', 'right'], [1880, 8, 'hatch', 'left']].map(([X, seed, body, side]) =>
+    placeDestructible(destruct, parked, makeCar(seed, { body, side, lights: 'parked' }), X * pk, -6 * pk, { caster: 1, lights: (l) => l.type === 'point' }));
+  for (const c of cars) for (const t of c.targets) street.targets.push(t);
   const count = {};
   for (const k of Object.values(street.kinds)) count[k] = (count[k] || 0) + 1;
   console.log(`[street] ${street.targets.length} slabs on ${street.layers.join(', ')}; kinds ${JSON.stringify(count)}`);
@@ -49,7 +58,19 @@ startDev((engine) => {
   if (demo === 'lamp') {
     const lamps = street.targets.filter((t) => /farola|lamp/.test(t.name) && t.fh > 100);
     const L = lamps.reduce((b, t) => (!b || Math.abs((t.X0 + t.X1) / 2 - x) < Math.abs((b.X0 + b.X1) / 2 - x) ? t : b), null);
-    if (L) script.push({ t: 0.3, fn: () => throwAt([(L.X0 + L.X1) / 2 + 4, 0, L.zBase - 6], [(L.X0 + L.X1) / 2 - 140, 50, -40], 0.8, true) });
+    if (L) {
+      // at the foot of the pole: the middle of the cells it stands on
+      L.prepare();
+      let sx = 0, n = 0;
+      for (let c = 0; c < L.nc; c++) if (L.cAnchor[c]) { sx += L.cCx[c]; n++; }
+      const foot = L.texelXY(n ? sx / n : L.fw / 2, L.fh - 1, { x: 0, y: 0 });
+      script.push({ t: 0.3, fn: () => throwAt([foot.x, 0, L.zBase - 6], [foot.x - 140, 50, -40], 0.8, true) });
+    }
+  }
+  if (demo === 'car') {
+    const c = cars.reduce((b, q) => (!b || Math.abs(q.targets[0].X0 - x) < Math.abs(b.targets[0].X0 - x) ? q : b), null);
+    const t = c.targets[0], X = (t.X0 + t.X1) / 2;
+    script.push({ t: 0.3, fn: () => throwAt([X, 4, t.zFront - 4], [X - 160, 50, -100], 0.8, true) });
   }
   const dstats = params.get('dstats') === '1';
   let lastLog = 0;

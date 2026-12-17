@@ -150,16 +150,18 @@ export const PIECE_RULES = [
   [W('planta|maceta|plant|arbol|tree|jardin|palmera'), { kind: 'prop', remap: { hormigon: 'planta', yeso: 'planta', madera: 'planta' } }],
   [/farola|lamp|semaforo|bolardo|bollard|hidrante|hydrant|valla|barandilla|escalera|deposito|placas/, { kind: 'prop', remap: { hormigon: 'metal', yeso: 'metal', chapa: 'metal' } }],
 ];
+const BACK_WALL = { kind: 'building' };
 
 /**
  * The rule of a piece name (see PIECE_RULES), or {} for anything else.
  * @param {string} name @returns {{kind?: string, base?: string, remap?: Object, glow?: string}}
  */
 export function pieceRule(name) {
-  // the back face of a piece (the kit names it '<piece>-fondo') behaves like the piece
-  const n = String(name || '').toLowerCase().replace(/-fondo$/, '');
+  // the back face of a piece (the kit names it '<piece>-fondo') behaves like the piece; the back wall of a room
+  // ('bar-fondo', 'taller-fondo': no rule of its own) is part of the building
+  const full = String(name || '').toLowerCase(), n = full.replace(/-fondo$/, '');
   for (const [re, r] of PIECE_RULES) if (re.test(n)) return r;
-  return {};
+  return n !== full ? BACK_WALL : {};
 }
 
 /**

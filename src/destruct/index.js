@@ -305,12 +305,17 @@ export function createDestruct(engine, opts = {}) {
    */
   function fall(t, comp, push) {
     let bx0 = 1e9, by0 = 1e9, bx1 = -1, by1 = -1, n = 0;
+    const byMat = new Map();
     for (const c of comp) {
       const b = c * 4;
       bx0 = Math.min(bx0, t.cBox[b]); by0 = Math.min(by0, t.cBox[b + 1]); bx1 = Math.max(bx1, t.cBox[b + 2]); by1 = Math.max(by1, t.cBox[b + 3]);
       n += t.cN[c];
+      byMat.set(t.cMat[c], (byMat.get(t.cMat[c]) || 0) + t.cN[c]);
     }
-    const m = MATERIAL_LIST[t.cMat[comp[0]]];
+    // what it is mostly made of (a lamp post is steel, whatever glass its head has)
+    let mid = t.cMat[comp[0]], most = 0;
+    for (const [k, v] of byMat) if (v > most) { most = v; mid = k; }
+    const m = MATERIAL_LIST[mid];
     const w = bx1 - bx0 + 1, h = by1 - by0 + 1;
     const pv = push || [0, 0, 0];
     if (w < 28 && h < 28 && comp.length <= 8 && m.fracture !== 'shatter') {
