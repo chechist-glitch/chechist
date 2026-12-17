@@ -58,6 +58,9 @@ export const POST_DEFAULTS = {
    *  between layers (0..1) and its radius (ref px), emissive bleed into the haze, drifting fog banks, grading LUT
    *  mix (0..1, engine.setLut(fn) changes it), film-like grain distribution (0 / 1) */
   specModel: 0, layerAO: 0, layerAORadius: 3, bleed: 0, fogNoise: 0, lut: 0, filmGrain: 0,
+  /** bokeh 2 (0 = as before): rim + extra highlight gain of the discs of the lens blur; highlight gain of the
+   *  discs of the blurred foreground layers */
+  bokehRim: 0, fgBokeh: 0,
 };
 
 /**
@@ -746,7 +749,7 @@ export function installAtmosphere(engine) {
     glx.bindTarget(T.fgBlur);
     glx.bindTex(0, T.fgPack.tex[0]);
     glx.bindTex(1, T.fgPack.tex[1]);
-    p.f4('u_g', Math.max(post.dofMaxNear * F.pxPerRef * 0.25, 1), engine.quality.fgTaps || 72, 0, 0);
+    p.f4('u_g', Math.max(post.dofMaxNear * F.pxPerRef * 0.25, 1), engine.quality.fgTaps || 72, post.fgBokeh || 0, 0);
     glx.drawFullscreen();
 
     p = P.up.use();                       // a small tent pass hides the sampling pattern
@@ -780,16 +783,26 @@ export function installAtmosphere(engine) {
       const nearAtFg = Math.min(post.dofMaxNear, Math.max(post.focusNear - FG_Z, 0) / Math.max(CAM_D + FG_Z, 1) * post.dofNear * post.dof);
       const maxR = Math.max(Math.max(post.dofMaxFar, nearAtFg) * F.pxPerRef * 0.5, 1.5);
       const taps = engine.quality.dofTaps || 56;
-      p.f4('u_g', maxR, Math.max(maxR * maxR / (2 * taps), 0.3), post.bokeh, 0);
+      p.f4('u_g', maxR, Math.max(maxR * maxR / (2 * taps), 0.3), post.bokeh, post.bokehRim || 0);
       glx.drawFullscreen();
+      if (post.bokehRim > 0) {
+        // bokeh 2: a tent pass hides the sampling grain of the brighter discs (into dofIn, free by now)
+        p = P.up.use();
+        glx.bindTarget(T.dofIn);
+        glx.bindTex(0, T.dofOut.tex[0]);
+        p.f2('u_texel', 1 / T.dofOut.w, 1 / T.dofOut.h);
+        p.f1('u_gain', 1);
+        glx.drawFullscreen();
+      }
     }
+    const blurTex = dofOn && post.bokehRim > 0 ? T.dofIn.tex[0] : T.dofOut.tex[0];
     p = P.dofComp.use();
     glx.bindTarget(T.hdrA);
     r.setFrameUniforms(p);
     setDof(p);
     glx.bindTex(0, T.hdrB.tex[0]);
-    glx.bindTex(1, T.dofOut.tex[0]);
-    glx.bindTex(2, fgTex || T.dofOut.tex[0]);
+    glx.bindTex(1, blurTex);
+    glx.bindTex(2, fgTex || blurTex);
     p.f4('u_k', F.pxPerRef, fgTex ? 1 : 0, dofOn ? 1 : 0, 0);
     glx.drawFullscreen();
   }

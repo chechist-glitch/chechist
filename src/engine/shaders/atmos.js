@@ -833,7 +833,15 @@ void main() {
     float ss = abs(s.a);
     if (s.a > c0.a) ss = min(ss, size0 * 2.0);
     float m = smoothstep(radius - 0.5, radius + 0.5, ss);
-    float w = 1.0 + u_g.z * m * min(max(s.r, max(s.g, s.b)), 12.0);
+    float hi = max(s.r, max(s.g, s.b));
+    float w = 1.0 + u_g.z * m * min(hi, 12.0);
+    if (u_g.w > 0.0) {
+      // bokeh 2: lights open into clean discs (a soft threshold keeps dim art out of it) with a brighter rim, as
+      // the discs of a real lens; u_g.w = rim + highlight gain
+      float lit = smoothstep(0.35, 1.6, hi);
+      float rim = smoothstep(0.55, 0.95, radius / max(ss, 1e-3));
+      w += u_g.z * m * lit * min(hi, 14.0) * (0.8 + u_g.w * 1.4 * rim);
+    }
     acc += mix(acc / tot, s.rgb, m) * w;
     tot += w;
     near += m * step(s.a, -0.5);
@@ -869,7 +877,7 @@ void main() {
 export const FG_BLUR_FS = `
 uniform sampler2D u_color;
 uniform sampler2D u_coc;
-uniform vec4 u_g;
+uniform vec4 u_g;   // (largest radius, taps, highlight boost of the discs (bokeh), 0)
 in vec2 v_uv;
 out vec4 o_color;
 ${IGN_GLSL}
@@ -887,7 +895,9 @@ void main() {
     float size = texelFetch(u_coc, q, 0).r;
     if (size <= 0.0) continue;
     size = min(size, R);
-    acc += texelFetch(u_color, q, 0) * (smoothstep(r - 1.0, r + 1.0, size) * R * R / (size * size));
+    vec4 c = texelFetch(u_color, q, 0);
+    if (u_g.z > 0.0) c.rgb *= 1.0 + u_g.z * smoothstep(0.4, 2.0, max(c.r, max(c.g, c.b))) * (0.7 + 0.6 * smoothstep(size * 0.6, size, r));
+    acc += c * (smoothstep(r - 1.0, r + 1.0, size) * R * R / (size * size));
   }
   o_color = acc / float(n);
 }`;

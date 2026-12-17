@@ -6,6 +6,8 @@
 export const LOOK2 = {
   specModel: 1, layerAO: 0.7, layerAORadius: 3, bleed: 0.9, fogNoise: 0.6, lut: 1, filmGrain: 1,
   grain: 0.026, chroma: 0.32,
+  // more bokeh: wider far discs, bright clean discs with a rim on the neons, foreground discs
+  bokeh: 1.6, bokehRim: 0.45, fgBokeh: 1.2, dofFar: 7.5, dofMaxFar: 6.5, dofMaxNear: 14,
 };
 
 export function installShade(engine, info, opts = {}) {
