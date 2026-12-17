@@ -21,6 +21,7 @@ import { paintDoor, paintShutter } from './windows.js';
 import { poster, graffiti, numberPlate, intercom } from './fixtures.js';
 import { makeNeonSign, makeOpenNeon, makeLightbox, makeLedTicker, makePharmacyCross, makeSmallSign, makeArrowSign, makeBladeSign } from './signs.js';
 import { makeAwning, makeCanopy } from './attachments.js';
+import { makeInterior, INTERIOR_OF, INTERIOR_DZ } from './interiors.js';
 
 /** The shop kinds. */
 export const SHOP_TYPES = ['bar', 'food', 'pharmacy', 'repair', 'laundromat', 'pawn', 'noodle', 'hotel', 'arcade', 'grocer', 'locutorio', 'closed'];
@@ -289,7 +290,8 @@ const TRIMS = () => [M.paintGreen, M.paintRed, M.paintBlue, M.paintBlack, M.wood
  * @param {number} w  bay width px (70 .. 160; default 104) @param {number} h  storey height px (default 92)
  * @param {Rng} rnd
  * @param {{wall?: string[], trim?: string[], door?: 'left'|'right'|'centre'|'none', sign?: boolean, awning?: boolean,
- *          lit?: boolean, text?: string}} [o]  wall: ramp of the building; trim: ramp of the shopfront joinery;
+ *          lit?: boolean, text?: string, interior?: boolean}} [o]  wall: ramp of the building; trim: ramp of the shopfront joinery;
+ *          interior: false = keep the two painted cards even where a multiplane interior exists (interiors.js);
  *          lit: false = closed for the night (dark interior, sign off)
  * @returns {Slab}
  */
@@ -318,8 +320,14 @@ export function buildShop(type, w = 104, h = 92, rnd = new Rng(1), o = {}) {
   ctx.floorY = ch - MB;                           // card row of the ground line
   ctx.sillY = ch - MB - RISER;                    // card row of the window sill
   SHOPS[type](ctx);
-  if (ctx.card.used !== false) m.attach(ctx.card.done(), p.ox - MX, h + MB, CARD_DZ);
-  if (ctx.mid.used) m.attach(ctx.mid.done(), p.ox - MX, h + MB, MID_DZ);
+  // lit shops with a multiplane interior (interiors.js) get it instead of the two painted cards
+  const ik = o.interior === false || !ctx.lit ? null : INTERIOR_OF[type];
+  const inner = ik ? makeInterior(ik, rnd.fork('interior').int(1, 999999), { w: p.ow }) : null;
+  if (inner) m.attach(inner, p.ox, h, INTERIOR_DZ);
+  else {
+    if (ctx.card.used !== false) m.attach(ctx.card.done(), p.ox - MX, h + MB, CARD_DZ);
+    if (ctx.mid.used) m.attach(ctx.mid.done(), p.ox - MX, h + MB, MID_DZ);
+  }
   return m;
 }
 
@@ -332,6 +340,19 @@ function shopWindow(ctx, win, o = {}) {
   const gh = h - rh - gy - (rh ? 2 : 0);
   glaze(s, win.x, gy, win.w, gh, T, rnd, o);
   return { x: win.x, y: gy, w: win.w, h: gh };
+}
+
+/**
+ * An OPEN front instead of a glazed window: the bay is a hole down to the floor (the interior shows through, see
+ * interiors.js), the roller shutter rolled up in its box under the lintel, a worn threshold. Returns the rectangle.
+ */
+function openFront(ctx, win) {
+  const { m, s, h, p, rnd } = ctx;
+  const gy = p.oy + 1;
+  s.rect(win.x, gy, win.w, h - gy, { erase: true });
+  paintShutter(m, win.x, gy, win.w, h - gy, { rnd: rnd.fork('open'), open: 0.9, keep: true });
+  s.rect(win.x - 1, h - 2, win.w + 2, 2, { c: M.stone[2], h: LV.band, g: GLOSS.stone }).hline(win.x - 1, h - 1, win.w + 2, M.stone[0]);
+  return { x: win.x, y: gy, w: win.w, h: h - gy };
 }
 
 /** The shop door (glass with a hole by default) with its threshold. */
@@ -403,14 +424,15 @@ const SHOPS = {
       if (rnd.chance(0.5)) bust(ms, x, ctx.floorY - 19, dark(G, 0.22));
       else if (rnd.chance(0.5)) ms.rect(x - 1, ctop - 5, 3, 5, glow(PAL.winAmber[2], 0.8, 1));
     }
-    const win = shopWindow(ctx, p.wins[0], { transom: 11, riserStyle: rnd.pick(['tile', 'wood']) });
-    // café curtain on a brass rail, lettering on the glass
-    if (rnd.chance(0.55)) {
+    const deep = ctx.lit && ctx.o.interior !== false;
+    const win = deep ? openFront(ctx, p.wins[0]) : shopWindow(ctx, p.wins[0], { transom: 11, riserStyle: rnd.pick(['tile', 'wood']) });
+    // café curtain on a brass rail, lettering on the glass (only on the glazed front)
+    if (!deep && rnd.chance(0.55)) {
       const cy = win.y + Math.round(win.h * 0.56);
       s.hline(win.x + 2, cy - 1, win.w - 4, { c: M.brass[3], h: LV.leaf, g: GLOSS.metal, e: 0 });
       for (let x = win.x + 2; x < win.x + win.w - 2; x++) s.vline(x, cy, win.y + win.h - 2 - cy, { c: M.canvasCream[1 + ((x * 7) % 5 > 2 ? 1 : 0) + (x % 3 === 0 ? 1 : 0)], e: dim(GLOWS.warm[1], 0.35), h: LV.leaf, g: GLOSS.cloth });
     }
-    glassText(s, rnd.pick(['CAÑAS', 'TAPAS', 'VERMUT', 'CAFÉ']), win.x + Math.round(win.w / 2), win.y + 15);
+    if (!deep) glassText(s, rnd.pick(['CAÑAS', 'TAPAS', 'VERMUT', 'CAFÉ']), win.x + Math.round(win.w / 2), win.y + 15);
     shopDoor(ctx, { kind: 'glass', R: T });
     m.attach(makeOpenNeon(rnd.int(1, 9999), { icon: rnd.pick(['jarra', 'copa', 'nota']), size: 16, color: rnd.pick(['amber', 'magenta', 'cyan']) }), win.x + Math.round(win.w * 0.72), win.y + 36, 2);
     const name = ctx.o.text || rnd.pick(['BAR NEBLINA', 'BAR EL GALLO', 'LA GOTERA', 'BAR ECLIPSE', 'EL FARO']);
@@ -625,8 +647,9 @@ const SHOPS = {
       stool(ms, x, ctx.floorY - 18, ctx.floorY, dark(G, 0.2));
       if (rnd.chance(0.55)) { bust(ms, x, ctx.floorY - 17, dark(G, 0.22)); ms.rect(x - 3, ctop - 3, 7, 3, { c: M.paintWhite[2], e: dim(G[2], 0.6), h: 1 }); }
     }
-    const win = shopWindow(ctx, p.wins[0], { riserStyle: 'wood', transom: 0 });
-    glassText(s, rnd.pick(['CALDO  FIDEOS  ARROZ', 'FIDEOS A MANO', 'SOPA DEL DÍA']).slice(0, Math.floor(win.w / 4.2)), win.x + Math.round(win.w / 2), win.y + win.h - 10, M.canvasCream[4]);
+    const deep = ctx.lit && ctx.o.interior !== false;
+    const win = deep ? openFront(ctx, p.wins[0]) : shopWindow(ctx, p.wins[0], { riserStyle: 'wood', transom: 0 });
+    if (!deep) glassText(s, rnd.pick(['CALDO  FIDEOS  ARROZ', 'FIDEOS A MANO', 'SOPA DEL DÍA']).slice(0, Math.floor(win.w / 4.2)), win.x + Math.round(win.w / 2), win.y + win.h - 10, M.canvasCream[4]);
     // open doorway with a short cloth curtain in three strips
     const d = shopDoor(ctx, { kind: 'open' });
     if (d) {
