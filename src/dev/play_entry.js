@@ -11,6 +11,8 @@
 //   script=<name>      drive the input with a recorded script (tour | enter), deterministic
 //   manual=1           do not start the real-time loop (captures: window.__azahar.at(t) advances and draws)
 //   hud=1              stats line
+//   cam=k:v,..  pl=k:v,..  gun=k:v,..   tuning overrides (DIRECTOR_TUNING / PLAYER_TUNING / WEAPON_TUNING)
+//   warm=0             skip the warm-up sweep of the street at load (game.warm)
 //
 // window.__azahar = { engine, game, info, at(t) } ; at(t) advances the simulation to time t (never backwards),
 // draws that frame and returns engine.stats. window.__ready = true after the first frame.
@@ -34,6 +36,14 @@ export const SCRIPTS = {
     right: t > 0.8 && t < 3.0, run: t > 0.8 && t < 3.0,
     jump: t > 1.75 && t < 2.05,
     shoot: t > 4.6 && t < 5.25,
+  }),
+  // the camera reel (x=560): walk, run right and jump the crates, stop (the dutch settles, the focus racks, the
+  // camera cranes down), turn round and run back with a jump (the dutch swings over), hold the trigger two seconds
+  cine: (t) => ({
+    right: t > 0.5 && t < 3.3, run: (t > 1.3 && t < 3.3) || (t > 6.0 && t < 7.4),
+    jump: (t > 1.95 && t < 2.3) || (t > 6.6 && t < 6.85),
+    left: t > 6.0 && t < 7.4,
+    shoot: t > 8.0 && t < 10.0,
   }),
   // walk to the bar's door, go in, look around (the focus racks to the back), walk to the salon ... come out
   enter: (t) => ({
@@ -104,7 +114,14 @@ function main() {
   if (info.anchors && info.anchors.alley) pois.push({ x: info.anchors.alley[0], z: info.anchors.alley[2] + 60, weight: 1.4, r: 220 });
   for (const s of front.shops) pois.push({ x: (s.x0 + s.x1) / 2, z: 38.4 + 60, weight: 1, r: 160 });
 
+  // tuning from the URL: cam=pitch:9,dutch:2 (DIRECTOR_TUNING keys), pl=run:230 (PLAYER_TUNING), gun=rate:6
+  const tuneOf = (k) => {
+    const T = {};
+    for (const kv of (params.get(k) || '').split(',')) { const [a, b] = kv.split(':'); if (a && b !== undefined && isFinite(+b)) T[a] = +b; }
+    return T;
+  };
   const game = createGame(engine, {
+    tune: { camera: tuneOf('cam'), player: tuneOf('pl'), weapon: tuneOf('gun') },
     world: { solids, x0, x1 },
     start: { x: params.get('x') === 'door' ? front.shops[0].doorX - 22 : num('x', 620) },
     shops: front.shops, makeRoom: makeTestRoom, cutaways: front.sprites, roomFloor, pois,
@@ -151,6 +168,8 @@ function main() {
   game.draw();
   const s = engine.stats;
   console.log('[play] shops', front.shops.map((q) => q.id + ' door ' + q.doorX + '+' + q.doorW).join(', '));
+  const lm = engine.renderer.lens;
+  console.log(`[play] lens margins ${lm.marginX.toFixed(2)} x ${lm.marginY.toFixed(2)} (reserved for the director)`);
   console.log(`[play] ${s.width}x${s.height} drawCalls=${s.drawCalls} sprites=${s.sprites} lonchas=${s.lonchas} lights=${s.lights} cpuMs=${s.frameMs.toFixed(2)} glError=${engine.gl.getError()}`);
   window.__ready = true;
   if (params.get('manual') !== '1') {

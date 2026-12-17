@@ -31,19 +31,22 @@ import { createRooms } from './rooms.js';
  * @param {Object[]} [o.pois]     points of interest for the focus { x, z, r, weight }
  * @param {Function} [o.roomFloor] (builtRoom) => void, adds floor / wall planes to a room
  * @param {Object} [o.input]      an input (default: keyboard + gamepad on window)
+ * @param {{camera?:Object, player?:Object, weapon?:Object}} [o.tune]  overrides of DIRECTOR_TUNING / PLAYER_TUNING /
+ *                                WEAPON_TUNING (given here, not changed later: springs and the lens reserve read them once)
  */
 export function createGame(engine, o = {}) {
   const bus = createBus();
   const input = o.input || createInput();
   const world = createWorld(o.world || {});
   const start = o.start || { x: 0 };
-  const player = createPlayer({ x: start.x, y: start.y || 0, world, bus });
+  const tune = o.tune || {};
+  const player = createPlayer({ x: start.x, y: start.y || 0, world, bus, tune: tune.player });
   player.facing = start.facing || 1;
   const avatar = createAvatar(engine);
-  const director = createDirector(engine, { pois: o.pois || [], bounds: o.bounds });
+  const director = createDirector(engine, { pois: o.pois || [], bounds: o.bounds, tune: tune.camera });
   const rooms = createRooms(engine, { shops: o.shops || [], makeRoom: o.makeRoom, sprites: o.cutaways || [], bus, director, floor: o.roomFloor });
   for (const b of rooms.built) for (const p of b.room.pois || []) director.pois.push({ x: p.x, z: 38.4 + p.zRel, weight: p.weight, r: 200 });
-  const weapon = createWeapon(engine, { bus, getWorld: () => player.world, getZ: () => rooms.z });
+  const weapon = createWeapon(engine, { bus, getWorld: () => player.world, getZ: () => rooms.z, tune: tune.weapon });
   director.reserve();
 
   bus.on('jump', () => director.punch('jump'));
@@ -66,7 +69,7 @@ export function createGame(engine, o = {}) {
       avatar.update(player, t);
       weapon.update(dt, player, avatar, input, !busy && rooms.phase !== 'entering');
       director.update(dt, t, { x: player.x, y: player.y, vx: player.vx, vy: player.vy, facing: player.facing,
-        grounded: player.grounded, running: player.running, still: player.aim < 0.8 ? 0 : player.still, z: rooms.z });
+        grounded: player.grounded, running: player.running, still: player.aim < 0.8 ? 0 : player.still, aiming: player.aim < player.tune.aimHold, z: rooms.z });
       engine.update(t, dt);
     },
     draw() { director.apply(); engine.draw(loop.t); },
