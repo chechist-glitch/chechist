@@ -11,7 +11,7 @@
 //   z 38.4            THE FRONT ROW: six kit buildings (+ two closers) as tower plinths, with a 12 .. 26 storey
 //                     shaft on each (src/art/city/towers.js); enclosed skybridges across the gaps, holograms.
 //                     Their ground storeys are rebuilt as twelve SHOP SLOTS for the interiors (storefront.js,
-//                     contract ref/interiores/CONTRATO.md), each with a placeholder room behind the glass
+//                     contract ref/interiores/CONTRATO.md), each with its walk-in room behind the glass (makeRoom)
 //   z 52 / 30 / 22 / 6  overhead cables and festoons; high cables between the towers (z 22, y 560 .. 960)
 //   z -20 .. -40      SKY LANE 1 above the pavement (y 330 .. 470), kept empty
 //   z 16 / 0          against the facades / the market plane (gameplay): props, a few stalls clear of the shops
@@ -28,7 +28,8 @@
 import { LAYER_Z, P } from './layout.js';
 import { bakePiece } from './bake.js';
 import { createPlacer } from './atlas.js';
-import { stripGround, planGround, buildGroundStorey, slotRecord, addPlaceholderRoom } from './storefront.js';
+import { stripGround, planGround, buildGroundStorey, slotRecord } from './storefront.js';
+import { makeRoom, placeRoom } from '../art/city/interiors.js';
 import { makeNewsBox, makeVendingBox, makeBikeRack, makeCardboard, makeLitter } from './clutter.js';
 import { makeBuilding } from '../art/city/buildings.js';
 import { flattenPiece, pieceFx, LIGHT, M } from '../art/city/core.js';
@@ -324,7 +325,8 @@ export function buildMarket(engine) {
     for (const q of gs.slots) {
       const rec = slotRecord(q, u, pF, d.id);
       shops.push(rec);
-      rooms.push({ id: rec.id, ...addPlaceholderRoom(scene, A, facade, rec, d.seed + q.x) });
+      const room = makeRoom(rec.kind, rec, d.seed + q.x);
+      rooms.push({ id: rec.id, room, ...placeRoom(scene, facade, room, { placer: A, tags: { room: rec.id }, maxLights: 3, shadows: 0 }) });
     }
     const tw = tower(d, b, u, d.id === 'b1' || d.id === 'b3' || d.id === 'b5' ? 1 : 0);
     front.push({ ...d, u0: u, u1: u + W, x0: u / pF, x1: (u + W) / pF, h: b.h, tower: tw });

@@ -1411,16 +1411,32 @@ export function makeRoom(kind, slot, seed = 1) {
  * one world px), its planes and its lights. The cards are drawn behind everything the facade layer carries at
  * dz <= 0, so the building's own wall around the opening covers the room.
  * @param {Object} scene  engine scene @param {Object} layer  the facade layer @param {Object} room  from makeRoom
- * @returns {{sprites: Object[], lights: Object[], grounds: Object[], walls: Object[]}}
+ * @param {{placer?: Object, tags?: Object, maxLights?: number, shadows?: number}} [o]  placer: a createPlacer()
+ *        of src/world/atlas.js (the cards go through the layer's atlas; their sprites exist after its commit());
+ *        tags: sprite tags of every card; maxLights: keep the light onto the pavement and the strongest others up
+ *        to this count; shadows: how many of the kept lights may cast shadows (default: as the room says)
+ * @returns {{sprites: Object[], lights: Object[], grounds: Object[], walls: Object[]}}  sprites: live sprites, or
+ *          the placer's handles ({ sprites } filled by commit())
  */
-export function placeRoom(scene, layer, room) {
+export function placeRoom(scene, layer, room, o = {}) {
   const p = parallax(layer.z);
   const out = { sprites: [], lights: [], grounds: [], walls: [] };
-  for (const L of room.layers) out.sprites.push(...placePiece(layer, L.piece, L.x * p, L.y * p, { dz: L.zRel - (layer.z - 38.4), scale: p, lights: false }).sprites);
+  for (const L of room.layers) {
+    const opts = { dz: L.zRel - (layer.z - 38.4), scale: p, lights: false };
+    if (o.placer) out.sprites.push(o.placer.place(layer, L.piece, L.x * p, L.y * p, { ...opts, each: o.tags ? () => ({ tags: o.tags }) : undefined }));
+    else out.sprites.push(...placePiece(layer, L.piece, L.x * p, L.y * p, { ...opts, sprite: o.tags ? { tags: o.tags } : undefined }).sprites);
+  }
   for (const g of room.planes.grounds) out.grounds.push(scene.addGround(g));
   for (const w of room.planes.walls) out.walls.push(scene.addWall(w));
-  for (const l of room.lights) {
+  let kept = room.lights;
+  if (o.maxLights !== undefined && kept.length > o.maxLights) {
+    const rest = kept.slice(1).sort((a, b) => (b.intensity || 1) * (b.radius || 80) - (a.intensity || 1) * (a.radius || 80));
+    kept = [kept[0], ...rest.slice(0, Math.max(0, o.maxLights - 1))];
+  }
+  let shadows = o.shadows === undefined ? Infinity : o.shadows;
+  for (const l of kept) {
     const spec = { ...l, z: 38.4 + l.zRel };
+    if (spec.castShadow) { if (shadows > 0) shadows--; else spec.castShadow = false; }
     delete spec.zRel;
     if (l.dir) { spec.dirX = l.dir[0]; spec.dirY = l.dir[1]; spec.dirZ = l.dir[2]; delete spec.dir; }
     const light = scene.addLight(spec);
