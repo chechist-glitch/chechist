@@ -1,0 +1,567 @@
+// AZAHAR destruction - TARGET: one destructible sprite (a slab of the city kit on its layer).
+//
+// DATA (built lazily, on the first hit or by prepare() in idle time). For the frame of the sprite (fw x fh texels):
+//   mat[t]     material id of texel t (materials.js: gloss + piece name), 0 = transparent
+//   cellOf[t]  the CELL the texel belongs to: the unit of fracture. Cells come from the material's pattern (bricks in
+//              courses, Voronoi chunks for concrete, small shards for glass, splinters for wood, strips for cloth ...),
+//              cut along material borders, so a brick wall breaks into bricks and its window into shards.
+//   cells      per cell: material, texel count, centroid, box, anchored, alive, cavity, and its texels (CSR list)
+//   edges      the BOND GRAPH: one edge per pair of touching cells, with the bond's remaining strength
+//              (min of both materials' strength x bond). Blasts wear bonds down; broken bonds split the graph.
+// SUPPORT. Cells that touch the sprite's anchored borders (bottom for things that stand, sides for facades
+//   between neighbours, top for cloth that hangs, both ends for cables) are anchors. After damage, a BFS from the
+//   anchors over live cells and unbroken bonds finds everything still held; the rest are loose components
+//   that fall (index.js turns them into debris).
+// HOLES. Removed texels are cleared in the sprite's OWN copy of its SpriteData (cloned on first hit: instances of
+//   the kit may share pixels) and uploaded with engine.updateTexture once per frame, as one dirty rectangle.
+//   Walls hollow out in two stages: a cell knocked off leaves a CAVITY (the broken core of the wall at level 0, deep
+//   behind the wall face) and only a second / stronger hit goes THROUGH, showing the layers behind (the room
+//   behind the shop window, the back street).
+//
+// Geometry (no rotation for targets): texel (tx, ty) of the frame (top-left origin) is the world point
+//   X = (sprite.x + (tx + 0.5 - ax) * k * sx) / p,  Y = (sprite.y + (fh - ty - 0.5 - ay) * k) / p,
+//   Z = layer.z + sprite.dz - level * (1 + gap) * k / p          (p = parallax(layer.z), k = sprite.scale)
+
+import { parallax } from '../constants.js';
+import { MATERIAL_LIST, MATERIALS, classifyTexel, pieceRule } from './materials.js';
+import { createSpriteData } from '../art/spritedata.js';
+
+const ANCHORS = {
+  building: { bottom: true, sides: true },
+  sign: { top: true, sides: true },
+  screen: { top: true, sides: true, bottom: true },
+  cloth: { top: true },
+  cable: { sides: true },
+  explosive: { bottom: true },
+  vehicle: { bottom: true },
+  prop: { bottom: true },
+};
+/** loose components bigger than this (cells) are held anyway (a facade does not fall over in one piece) */
+const HOLD_CELLS = 260;
+
+const hash2 = (x, y, s) => {
+  let h = (Math.imul(x | 0, 0x27d4eb2d) ^ Math.imul(y | 0, 0x165667b1) ^ Math.imul(s | 0, 0x9e3779b1)) >>> 0;
+  h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d) >>> 0; h ^= h >>> 12; h = Math.imul(h, 0x297a2d39) >>> 0; h ^= h >>> 15;
+  return (h >>> 8) / 16777216;
+};
+
+/** Pattern key of texel (x, y) for a material: texels with the same key (and material) form one cell. */
+function patternKey(m, x, y, seed) {
+  const [cw, ch] = m.cell;
+  switch (m.pattern) {
+    case 'brick': {
+      const row = Math.floor(y / ch);
+      const off = (row & 1) ? cw >> 1 : 0;
+      return row * 4096 + Math.floor((x + off) / cw) + 2048;
+    }
+    case 'splinter': {
+      const col = Math.floor(x / cw);
+      const off = Math.floor(hash2(col, 7, seed) * ch);
+      return Math.floor((y + off) / ch) * 4096 + col + 2048;
+    }
+    case 'strips': {
+      const col = Math.floor(x / cw);
+      const off = Math.floor(hash2(col, 3, seed) * ch);
+      return Math.floor((y + off) / ch) * 4096 + col + 2048;
+    }
+    case 'grid':
+      return Math.floor(y / ch) * 4096 + Math.floor(x / cw) + 2048;
+    case 'voronoi':
+    default: {
+      // jittered grid of seeds, nearest seed wins; glass shards are stretched along a random direction per seed
+      const S = cw, gx = Math.floor(x / S), gy = Math.floor(y / S);
+      let best = 1e9, bk = 0;
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+        const cx = gx + i, cy = gy + j;
+        const px = (cx + 0.15 + 0.7 * hash2(cx, cy, seed)) * S, py = (cy + 0.15 + 0.7 * hash2(cx, cy, seed + 1)) * S;
+        let dx = x + 0.5 - px, dy = y + 0.5 - py;
+        if (m.fracture === 'shatter' || m.fracture === 'pop') {
+          const a = hash2(cx, cy, seed + 2) * Math.PI, c = Math.cos(a), s = Math.sin(a);
+          const u = dx * c + dy * s, v = -dx * s + dy * c;
+          dx = u * 0.55; dy = v * 1.4;
+        }
+        const d = dx * dx + dy * dy;
+        if (d < best) { best = d; bk = (cy + 1024) * 4096 + (cx + 2048); }
+      }
+      return bk;
+    }
+  }
+}
+
+let SEQ = 1;
+
+export class Target {
+  /**
+   * @param {Object} sys   the destruction system (index.js)
+   * @param {Object} sprite  live engine sprite
+   * @param {Object} [o]  { name, kind, material, anchors: {bottom, sides, top}, hp, explosive: {radius, energy, delay},
+   *                      lights: [engine lights that belong to it], pieceName }
+   */
+  constructor(sys, sprite, o = {}) {
+    this.sys = sys;
+    this.sprite = sprite;
+    this.layer = sprite.layer;
+    this.id = SEQ++;
+    this.name = o.name || o.pieceName || (sprite.tex && sprite.tex.data && sprite.tex.data.name) || 'pieza';
+    this.rule = pieceRule(o.pieceName || this.name);
+    this.kind = o.kind || this.rule.kind || 'prop';
+    this.anchors = o.anchors || ANCHORS[this.kind] || ANCHORS.prop;
+    this.forced = o.material ? MATERIALS[o.material].id : 0;
+    this.lights = o.lights || [];
+    this.hp = o.hp !== undefined ? o.hp : (this.kind === 'explosive' ? 45 : this.kind === 'vehicle' ? 220 : Infinity);
+    this.explosive = o.explosive || (this.kind === 'explosive' ? { radius: 70, energy: 130, delay: 0.35 } : this.kind === 'vehicle' ? { radius: 115, energy: 170, delay: 2.6 } : null);
+    this.group = o.group || null;     // targets of one Piece share a group (a neon sign and its backing go dark together)
+    this.popped = false;
+    this.armed = false;
+    this.ready = false;
+    this.dirty = null;
+    this._geom();
+  }
+
+  // ------------------------------------------------------------------------------------------------ geometry
+  _geom() {
+    const s = this.sprite, tex = s.tex;
+    const frs = tex._frames;
+    const fr = frs[Math.max(0, Math.min(frs.length - 1, Math.floor(s.frame) || 0))];
+    this.fr = fr;
+    this.fw = fr.w; this.fh = fr.h;
+    this.p = parallax(this.layer.z);
+    this.k = s.scale || 1;
+    this.sx = s.flipX ? -1 : 1;
+    this.ax = s.ax !== undefined ? s.ax : fr.ax;
+    this.ay = s.ay !== undefined ? s.ay : fr.ay;
+    this.zBase = this.layer.z + s.dz;
+    const rel = tex.relief;
+    this.levelScale = rel ? rel.scale : 0;
+    this.perLevel = (1 + (s.gap || 0)) * this.k * (s.relief === undefined ? 1 : s.relief) / this.p;
+    const maxLv = rel ? rel.max : 0;
+    this.zFront = this.zBase - maxLv * this.perLevel;
+    // world box
+    const x0 = (s.x + (0 - this.ax) * this.k * this.sx) / this.p, x1 = (s.x + (this.fw - this.ax) * this.k * this.sx) / this.p;
+    this.X0 = Math.min(x0, x1); this.X1 = Math.max(x0, x1);
+    this.Y0 = (s.y - this.ay * this.k) / this.p; this.Y1 = (s.y + (this.fh - this.ay) * this.k) / this.p;
+    this.texelWorld = this.k / this.p;
+  }
+
+  /** World X, Y of the centre of texel (tx, ty) into out. */
+  texelXY(tx, ty, out) {
+    const s = this.sprite;
+    out.x = (s.x + (tx + 0.5 - this.ax) * this.k * this.sx) / this.p;
+    out.y = (s.y + (this.fh - ty - 0.5 - this.ay) * this.k) / this.p;
+    return out;
+  }
+
+  /** World X, Y -> frame texel coordinates (floats) into out. */
+  worldToTexel(X, Y, out) {
+    const s = this.sprite;
+    out.x = (X * this.p - s.x) / (this.k * this.sx) + this.ax;
+    out.y = this.fh - ((Y * this.p - s.y) / this.k + this.ay);
+    return out;
+  }
+
+  /** Depth (world Z) of a texel of height code A (normal.A). */
+  zOfCode(A) { return this.zBase - A * this.levelScale * this.perLevel; }
+
+  /** Index into the SpriteData buffers (x 4) of frame texel (tx, ty). */
+  sheetIndex(tx, ty) { return ((this.fr.y + ty) * this.sd.w + this.fr.x + tx) * 4; }
+
+  /** Opaque texel at world (X, Y)? Returns its height code + 1, or 0. */
+  solidAt(X, Y) {
+    const t = this.worldToTexel(X, Y, this._tmp || (this._tmp = { x: 0, y: 0 }));
+    const tx = Math.floor(t.x), ty = Math.floor(t.y);
+    if (tx < 0 || ty < 0 || tx >= this.fw || ty >= this.fh) return 0;
+    const sd = this.sprite.tex.data, i = ((this.fr.y + ty) * sd.w + this.fr.x + tx) * 4;
+    return sd.albedo[i + 3] ? sd.normal[i + 3] + 1 : 0;
+  }
+
+  // ------------------------------------------------------------------------------------------------ preparation
+  /** Own the pixels (clone the SpriteData on first use) and build the material map, the cells and the bonds. */
+  prepare() {
+    if (this.ready) return;
+    this.ready = true;
+    const engine = this.sys.engine, s = this.sprite;
+    let tex = s.tex;
+    if (!this.sys._owned.has(tex)) {
+      const src = tex.data;
+      const sd = createSpriteData(src.w, src.h);
+      sd.albedo.set(src.albedo); sd.normal.set(src.normal); sd.emissive.set(src.emissive);
+      if (src.frames) sd.frames = src.frames;
+      if (src.meta) sd.meta = src.meta;
+      if (src.relief) sd.relief = { ...src.relief };
+      tex = engine.createTexture(sd);
+      this.sys._owned.add(tex);
+      s.tex = tex;
+    }
+    this.tex = tex;
+    this.sd = tex.data;
+    this._geom();
+    const { fw, fh } = this, n = fw * fh;
+    const A = this.sd.albedo, N = this.sd.normal, E = this.sd.emissive;
+    const mat = this.mat = new Uint8Array(n);
+    const cellOf = this.cellOf = new Int32Array(n).fill(-1);
+    const keyMap = new Map();
+    const seed = this.id * 31 + 7;
+    let nc = 0;
+    const cMatL = [];
+    for (let ty = 0; ty < fh; ty++) {
+      let i = this.sheetIndex(0, ty);
+      for (let tx = 0; tx < fw; tx++, i += 4) {
+        if (A[i + 3] === 0) continue;
+        const t = ty * fw + tx;
+        const g = Math.max(E[i], E[i + 1], E[i + 2]);
+        const m = classifyTexel(N[i + 2], g, this.rule, this.forced, A[i], A[i + 1]);
+        mat[t] = m;
+        const key = m * 16777216 + patternKey(MATERIAL_LIST[m], tx, ty, seed);
+        let c = keyMap.get(key);
+        if (c === undefined) { c = nc++; keyMap.set(key, c); cMatL.push(m); }
+        cellOf[t] = c;
+      }
+    }
+    this.nc = nc;
+    const cMat = this.cMat = Uint8Array.from(cMatL);
+    const cN = this.cN = new Int32Array(nc);
+    const cSx = new Float32Array(nc), cSy = new Float32Array(nc);
+    const cBox = this.cBox = new Int16Array(nc * 4);
+    for (let c = 0; c < nc; c++) { cBox[c * 4] = 32767; cBox[c * 4 + 1] = 32767; cBox[c * 4 + 2] = -1; cBox[c * 4 + 3] = -1; }
+    const anchor = this.cAnchor = new Uint8Array(nc);
+    const an = this.anchors;
+    for (let ty = 0; ty < fh; ty++) for (let tx = 0; tx < fw; tx++) {
+      const c = cellOf[ty * fw + tx];
+      if (c < 0) continue;
+      cN[c]++; cSx[c] += tx + 0.5; cSy[c] += ty + 0.5;
+      const o = c * 4;
+      if (tx < cBox[o]) cBox[o] = tx; if (ty < cBox[o + 1]) cBox[o + 1] = ty;
+      if (tx > cBox[o + 2]) cBox[o + 2] = tx; if (ty > cBox[o + 3]) cBox[o + 3] = ty;
+      if ((an.bottom && ty === fh - 1) || (an.top && ty === 0) || (an.sides && (tx === 0 || tx === fw - 1))) anchor[c] = 1;
+    }
+    this.cCx = new Float32Array(nc); this.cCy = new Float32Array(nc);
+    for (let c = 0; c < nc; c++) { this.cCx[c] = cSx[c] / cN[c]; this.cCy[c] = cSy[c] / cN[c]; }
+    // texel lists (CSR)
+    const start = this.cStart = new Int32Array(nc + 1);
+    for (let c = 0; c < nc; c++) start[c + 1] = start[c] + cN[c];
+    const fill = new Int32Array(nc);
+    const list = this.cTexels = new Int32Array(start[nc]);
+    for (let t = 0; t < n; t++) { const c = cellOf[t]; if (c >= 0) list[start[c] + fill[c]++] = t; }
+    this.cAlive = new Uint8Array(nc).fill(1);
+    this.cQueued = new Uint8Array(nc);      // waiting to be spawned as a piece: holds nothing any more
+    this.cCavity = new Uint8Array(nc);
+    this.cDmg = new Float32Array(nc);
+    this.cStamp = new Int32Array(nc);
+    // bonds: touching cells (4-neighbourhood), counted
+    const eMap = new Map();
+    const link = (a, b) => {
+      if (a === b || a < 0 || b < 0) return;
+      const key = a < b ? a * nc + b : b * nc + a;
+      eMap.set(key, (eMap.get(key) || 0) + 1);
+    };
+    for (let ty = 0; ty < fh; ty++) for (let tx = 0; tx < fw; tx++) {
+      const t = ty * fw + tx, c = cellOf[t];
+      if (c < 0) continue;
+      if (tx + 1 < fw) link(c, cellOf[t + 1]);
+      if (ty + 1 < fh) link(c, cellOf[t + fw]);
+    }
+    const ne = this.ne = eMap.size;
+    const eA = this.eA = new Int32Array(ne), eB = this.eB = new Int32Array(ne), eHp = this.eHp = new Float32Array(ne);
+    this.eStamp = new Int32Array(ne);
+    const deg = new Int32Array(nc + 1);
+    let e = 0;
+    for (const [key, cnt] of eMap) {
+      const a = Math.floor(key / nc), b = key - a * nc;
+      eA[e] = a; eB[e] = b;
+      const ma = MATERIAL_LIST[cMat[a]], mb = MATERIAL_LIST[cMat[b]];
+      // a joint is as strong as the weaker side; long joints hold a little better
+      eHp[e] = Math.min(ma.strength * ma.bond, mb.strength * mb.bond) * (0.75 + 0.25 * Math.min(2, Math.sqrt(cnt / 3)));
+      deg[a + 1]++; deg[b + 1]++;
+      e++;
+    }
+    for (let c = 0; c < nc; c++) deg[c + 1] += deg[c];
+    this.adjStart = deg;
+    const adjE = this.adjE = new Int32Array(ne * 2);
+    const f2 = new Int32Array(nc);
+    for (let k = 0; k < ne; k++) { adjE[deg[eA[k]] + f2[eA[k]]++] = k; adjE[deg[eB[k]] + f2[eB[k]]++] = k; }
+    this._queue = new Int32Array(nc);
+    this._seen = new Int32Array(nc);
+    this._seenStamp = 0;
+    this.materialCount = new Int32Array(MATERIAL_LIST.length);
+    for (let c = 0; c < nc; c++) this.materialCount[cMat[c]] += cN[c];
+  }
+
+  /** World position of a cell's centroid (face depth) into out. */
+  cellWorld(c, out) {
+    this.texelXY(this.cCx[c] - 0.5, this.cCy[c] - 0.5, out);
+    const t = this.cTexels[this.cStart[c]];
+    const i = this.sheetIndex(t % this.fw, (t / this.fw) | 0);
+    out.z = this.zOfCode(this.sd.normal[i + 3]);
+    return out;
+  }
+
+  /** Mark the frame rectangle (tx0, ty0) .. (tx1, ty1) inclusive as dirty. */
+  touch(tx0, ty0, tx1, ty1) {
+    const d = this.dirty;
+    if (!d) { this.dirty = { x0: tx0, y0: ty0, x1: tx1, y1: ty1 }; this.sys._dirty.add(this); return; }
+    if (tx0 < d.x0) d.x0 = tx0; if (ty0 < d.y0) d.y0 = ty0; if (tx1 > d.x1) d.x1 = tx1; if (ty1 > d.y1) d.y1 = ty1;
+  }
+
+  /** Upload the dirty rectangle (called once per frame by the system). */
+  flush() {
+    const d = this.dirty;
+    if (!d) return;
+    this.dirty = null;
+    this.sys.engine.updateTexture(this.tex, this.sd, { x: this.fr.x + d.x0, y: this.fr.y + d.y0, w: d.x1 - d.x0 + 1, h: d.y1 - d.y0 + 1 });
+    this.sys.stats.uploads++;
+  }
+
+  // ------------------------------------------------------------------------------------------------ editing
+  /**
+   * Take a cell out of the sprite. cavity = leave the broken core of the wall at level 0 (a hollow, not a hole).
+   */
+  removeCell(c, cavity) {
+    if (!this.cAlive[c]) return;
+    const A = this.sd.albedo, N = this.sd.normal, E = this.sd.emissive;
+    const m = MATERIAL_LIST[this.cMat[c]];
+    const fw = this.fw;
+    const keep = cavity && !this.cCavity[c] && m.core && (m.fracture === 'crumble' || m.fracture === 'splinter');
+    for (let k = this.cStart[c]; k < this.cStart[c + 1]; k++) {
+      const t = this.cTexels[k], tx = t % fw, ty = (t / fw) | 0;
+      const i = this.sheetIndex(tx, ty);
+      if (keep) {
+        // broken core: the material's inside, rough (two tones), flat at the back of the slab
+        const r = hash2(tx, ty, 99) < 0.35 ? 0.62 : hash2(tx >> 1, ty >> 1, 5) < 0.5 ? 0.8 : 0.95;
+        A[i] = m.core[0] * r; A[i + 1] = m.core[1] * r; A[i + 2] = m.core[2] * r;
+        N[i] = 128; N[i + 1] = 128; N[i + 2] = 10; N[i + 3] = 0;
+        E[i] = 0; E[i + 1] = 0; E[i + 2] = 0;
+      } else {
+        A[i] = 0; A[i + 1] = 0; A[i + 2] = 0; A[i + 3] = 0;
+        N[i + 3] = 0; E[i] = 0; E[i + 1] = 0; E[i + 2] = 0;
+        this.mat[t] = 0;
+      }
+    }
+    const b = c * 4;
+    this.touch(this.cBox[b], this.cBox[b + 1], this.cBox[b + 2], this.cBox[b + 3]);
+    if (keep) {
+      // the hollow stays: anchored to the back of the wall, no longer bonded to anything, cheap to knock through
+      this.cCavity[c] = 1;
+      this.cAnchor[c] = 1;
+      for (let k = this.adjStart[c]; k < this.adjStart[c + 1]; k++) this.eHp[this.adjE[k]] = 0;
+    } else {
+      this.cAlive[c] = 0;
+      this.materialCount[this.cMat[c]] -= this.cN[c];
+    }
+    this._needSupport = true;
+  }
+
+  /** Sink the texels of a cell by `levels` and darken them (dents in metal, craters in masonry). */
+  dentCell(c, levels, shade) {
+    const A = this.sd.albedo, N = this.sd.normal, fw = this.fw, sc = this.levelScale;
+    const dA = sc > 0 ? Math.round(levels / sc) : 0;
+    for (let k = this.cStart[c]; k < this.cStart[c + 1]; k++) {
+      const t = this.cTexels[k], tx = t % fw, ty = (t / fw) | 0;
+      const i = this.sheetIndex(tx, ty);
+      if (!A[i + 3]) continue;
+      const j = 0.85 + 0.3 * hash2(tx, ty, c);
+      A[i] *= shade * j; A[i + 1] *= shade * j; A[i + 2] *= shade * j;
+      if (dA) N[i + 3] = Math.max(0, N[i + 3] - dA);
+      N[i + 2] = N[i + 2] * 0.8;
+    }
+    const b = c * 4;
+    this.touch(this.cBox[b], this.cBox[b + 1], this.cBox[b + 2], this.cBox[b + 3]);
+  }
+
+  /** Darken the texels around (cx, cy) (scorch of a blast): f = strength 0..1 at the centre, r in texels. */
+  scorch(cx, cy, r, f) {
+    const A = this.sd.albedo, E = this.sd.emissive, fw = this.fw, fh = this.fh;
+    const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(fw - 1, Math.ceil(cx + r));
+    const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(fh - 1, Math.ceil(cy + r));
+    if (x0 > x1 || y0 > y1) return;
+    const r2 = r * r;
+    for (let ty = y0; ty <= y1; ty++) {
+      let i = this.sheetIndex(x0, ty);
+      for (let tx = x0; tx <= x1; tx++, i += 4) {
+        if (!A[i + 3]) continue;
+        const dx = tx + 0.5 - cx, dy = ty + 0.5 - cy, d2 = dx * dx + dy * dy;
+        if (d2 > r2) continue;
+        const q = 1 - Math.sqrt(d2) / r;
+        const hq = Math.imul((tx >> 1) * 73856093 ^ (ty >> 1) * 19349663, 0x27d4eb2d) >>> 24;
+        const noise = hq / 255;
+        const k = 1 - f * q * (0.55 + 0.45 * noise);
+        A[i] *= k; A[i + 1] *= k * 0.96; A[i + 2] *= k * 0.92;
+        if (q > 0.5) { E[i] *= k; E[i + 1] *= k; E[i + 2] *= k; }
+      }
+    }
+    this.touch(x0, y0, x1, y1);
+  }
+
+  // ------------------------------------------------------------------------------------------------ damage
+  /**
+   * A blast centred on frame texel (cx, cy) with radius r (texels) and energy at the centre. Fills `out`:
+   *   out.loose[]   cells torn off: [cell, ratio] pairs (ratio = damage / strength, for their speed)
+   *   out.dust[]    cells pulverised (removed, dust only)
+   *   out.dent[]    cells dented (metal) - sparks
+   *   out.peak      the highest damage dealt to any cell (for chain reactions)
+   * Bonds near the blast are worn down; support is re-checked by the caller (support()).
+   * @param {number} cx @param {number} cy @param {number} r @param {number} energy
+   * @param {{loose: number[], dust: number[], dent: number[], peak: number}} out
+   * @param {{through?: number, rnd: () => number, pierce?: boolean}} o  through = damage ratio above which walls
+   *        are knocked through (default 2.2); pierce = small hits (bullets): no scorch, cavities first
+   */
+  blast(cx, cy, r, energy, out, o) {
+    this.prepare();
+    const stamp = ++this.sys._stamp;
+    const { cCx, cCy, cMat, cAlive, cDmg, cStamp, cBox } = this;
+    const rnd = o.rnd;
+    const through = o.through || 2.2;
+    const hit = this._hit || (this._hit = []);
+    hit.length = 0;
+    const r2 = (r + 6) * (r + 6);
+    for (let c = 0; c < this.nc; c++) {
+      if (!cAlive[c]) continue;
+      const dx = cCx[c] - cx, dy = cCy[c] - cy;
+      if (dx * dx + dy * dy > r2) continue;
+      // distance from the blast centre to the cell's box (a big cell touched at its edge still takes the hit)
+      const b = c * 4;
+      const qx = Math.max(cBox[b] - cx, 0, cx - cBox[b + 2] - 1), qy = Math.max(cBox[b + 1] - cy, 0, cy - cBox[b + 3] - 1);
+      const d = Math.sqrt(qx * qx + qy * qy);
+      if (d >= r) continue;
+      const f = 1 - d / r;
+      const dmg = energy * f * Math.sqrt(f) * (0.75 + 0.5 * rnd());
+      cDmg[c] = dmg; cStamp[c] = stamp;
+      hit.push(c);
+      if (dmg > out.peak) out.peak = dmg;
+    }
+    // bonds of the cells that were hit
+    for (let h = 0; h < hit.length; h++) {
+      const c = hit[h];
+      for (let k = this.adjStart[c]; k < this.adjStart[c + 1]; k++) {
+        const e = this.adjE[k];
+        if (this.eStamp[e] === stamp || this.eHp[e] <= 0) continue;
+        this.eStamp[e] = stamp;
+        const a = this.eA[e], b = this.eB[e];
+        const da = cStamp[a] === stamp ? cDmg[a] : 0, db = cStamp[b] === stamp ? cDmg[b] : 0;
+        this.eHp[e] -= (da + db) * 0.5;
+        if (this.eHp[e] <= 0) this._needSupport = true;
+      }
+    }
+    for (let h = 0; h < hit.length; h++) {
+      const c = hit[h], dmg = cDmg[c];
+      const m = MATERIAL_LIST[cMat[c]];
+      const ratio = dmg / m.strength;
+      if (m.fracture === 'bend') {
+        if (ratio < 1) { if (ratio > 0.25) { this.dentCell(c, ratio > 0.6 ? 2 : 1, 1 - 0.35 * ratio); out.dent.push(c); } continue; }
+        if (ratio > through * 1.5) { this.removeCell(c, false); out.dust.push(c); } else out.loose.push(c, ratio);
+        continue;
+      }
+      if (ratio < 1) {
+        if (ratio > 0.35 && !o.pierce && (m.fracture === 'crumble' || m.fracture === 'splinter') && !this.cCavity[c]) this.dentCell(c, 1, 1 - 0.3 * ratio);
+        continue;
+      }
+      if (this.cCavity[c]) {
+        // knocking through the hollow of a wall
+        if (ratio > 1.2) { this.removeCell(c, false); out.dust.push(c); }
+        continue;
+      }
+      if (ratio > through * (o.pierce ? 3 : 1)) { this.removeCell(c, false); out.dust.push(c); continue; }
+      out.loose.push(c, ratio);
+    }
+    if (!o.pierce && energy > 25) this.scorch(cx, cy, r * 1.1, Math.min(0.75, energy / 220));
+    return out;
+  }
+
+  /**
+   * Every live cell connected to cell c through bonds of the same material (a whole pane of glass), at most max.
+   * @returns {number[]}
+   */
+  region(c, max, radius = 1e9) {
+    this.prepare();
+    const x0 = this.cCx[c], y0 = this.cCy[c], r2 = radius * radius;
+    const m = this.cMat[c], seen = this._seen, q = this._queue;
+    const s = ++this._seenStamp;
+    let head = 0, tail = 0;
+    q[tail++] = c; seen[c] = s;
+    const out = [];
+    while (head < tail && out.length < max) {
+      const a = q[head++];
+      out.push(a);
+      for (let k = this.adjStart[a]; k < this.adjStart[a + 1]; k++) {
+        const e = this.adjE[k];
+        const b = this.eA[e] === a ? this.eB[e] : this.eA[e];
+        if (seen[b] === s || !this.cAlive[b] || this.cMat[b] !== m || this.cCavity[b]) continue;
+        seen[b] = s;
+        const dx = this.cCx[b] - x0, dy = this.cCy[b] - y0;
+        if (dx * dx + dy * dy > r2) continue;
+        q[tail++] = b;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Re-check support: BFS from the anchored cells over live cells and unbroken bonds. Returns the loose
+   * components (arrays of cells) that are no longer held, smallest first; huge ones are held anyway.
+   * @param {number[]} [exclude]  cells about to be removed (they hold nothing)
+   * @returns {number[][]}
+   */
+  support(exclude) {
+    if (!this.ready || !this._needSupport) return [];
+    this._needSupport = false;
+    const nc = this.nc, seen = this._seen, q = this._queue, alive = this.cAlive;
+    const s = ++this._seenStamp;
+    if (exclude) for (let i = 0; i < exclude.length; i++) seen[exclude[i]] = s;
+    let tail = 0;
+    const queued = this.cQueued;
+    for (let c = 0; c < nc; c++) if (queued[c]) seen[c] = s;
+    for (let c = 0; c < nc; c++) if (alive[c] && this.cAnchor[c] && seen[c] !== s) { seen[c] = s; q[tail++] = c; }
+    let head = 0;
+    const { adjStart, adjE, eA, eB, eHp } = this;
+    while (head < tail) {
+      const a = q[head++];
+      for (let k = adjStart[a]; k < adjStart[a + 1]; k++) {
+        const e = adjE[k];
+        if (eHp[e] <= 0) continue;
+        const b = eA[e] === a ? eB[e] : eA[e];
+        if (seen[b] === s || !alive[b]) continue;
+        seen[b] = s; q[tail++] = b;
+      }
+    }
+    // the rest: group into components
+    const comps = [];
+    for (let c = 0; c < nc; c++) {
+      if (!alive[c] || seen[c] === s) continue;
+      const comp = [];
+      seen[c] = s; q[0] = c; let h = 0, t = 1;
+      while (h < t) {
+        const a = q[h++];
+        comp.push(a);
+        for (let k = adjStart[a]; k < adjStart[a + 1]; k++) {
+          const e = adjE[k];
+          if (eHp[e] <= 0) continue;
+          const b = eA[e] === a ? eB[e] : eA[e];
+          if (seen[b] === s || !alive[b]) continue;
+          seen[b] = s; q[t++] = b;
+        }
+      }
+      if (comp.length <= HOLD_CELLS) comps.push(comp);
+    }
+    comps.sort((a, b) => a.length - b.length);
+    return comps;
+  }
+
+  /** Cut along the frame segment (x0, y0) - (x1, y1) (texels) of half width w: cells on it are removed. */
+  cutCells(x0, y0, x1, y1, w, out) {
+    this.prepare();
+    const dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy || 1;
+    for (let c = 0; c < this.nc; c++) {
+      if (!this.cAlive[c]) continue;
+      const px = this.cCx[c] - x0, py = this.cCy[c] - y0;
+      const t = Math.max(0, Math.min(1, (px * dx + py * dy) / L2));
+      const ex = px - t * dx, ey = py - t * dy;
+      const b = c * 4;
+      const half = Math.max(this.cBox[b + 2] - this.cBox[b], this.cBox[b + 3] - this.cBox[b + 1]) * 0.5;
+      if (ex * ex + ey * ey > (w + half) * (w + half)) continue;
+      this.removeCell(c, false);
+      out.dust.push(c);
+      for (let k = this.adjStart[c]; k < this.adjStart[c + 1]; k++) this.eHp[this.adjE[k]] = 0;
+    }
+    this._needSupport = true;
+    return out;
+  }
+}

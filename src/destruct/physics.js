@@ -1,0 +1,265 @@
+// AZAHAR destruction - PHYSICS of loose pieces: 2.5D rigid bodies at their real depth.
+//
+// A body is (x, y, z, angle) + velocities, with a half size (hw, hh) in world px and a material (restitution,
+// friction, drag). Fixed step (1/120 s, at most 6 steps per update), gravity 9.8 m/s2 = 412 px/s2 (1 m = 42 px).
+// Contacts, all cheap and local:
+//   ground   world height of the street at (x, z) (sidewalk 0, road -6 by default, configurable) PLUS the PILES:
+//            a coarse grid (6 x 6 world px over x, z) that every piece raises by its thickness when it goes to sleep,
+//            so later pieces land on top of earlier ones - the simplified piece-against-piece contact
+//   walls    every destructible facade is a wall at its wall face: a piece moving into it bounces where the texel
+//            in front is solid, and flies into the building where it was knocked through
+// Pieces that stop (slow, on the ground, for 0.3 s) SLEEP: no cost until a blast wakes them. Rotation settles to the
+// nearest side on the ground (a brick lies flat).
+// Pool: at most `max` bodies (default 2000) awake or asleep; when full the oldest sleeper makes room.
+// Drawing: every body is a sprite of the debris atlas on a DEBRIS LAYER: one per lit layer of the scene, placed a
+// hair in front of it (z - 0.02), so a piece at depth Z is drawn right after everything farther than Z
+// (the engine paints far to near, layer by layer). sprite.x / y = world x / y times p of that layer, dz = z - layer
+// z, scale = p(layer) / p(source) (a texel keeps its world size), rot = angle. LOD: pieces that are less than ~3
+// target px on screen are drawn flat (sprite.relief = 0, one instance instead of a stack).
+
+import { parallax } from '../constants.js';
+import { MATERIAL_LIST } from './materials.js';
+
+const G = 412;
+const STEP = 1 / 120;
+const PILE = 6;
+
+export function createPhysics(sys, o = {}) {
+  const MAX = o.max || 2000;
+  const f32 = () => new Float32Array(MAX);
+  const x = f32(), y = f32(), z = f32(), vx = f32(), vy = f32(), vz = f32(), a = f32(), va = f32();
+  const grow = f32(), life0 = f32(), hw = f32(), hh = f32(), still = f32(), fuse = f32(), born = f32(), pileH = f32(), scale0 = f32(), drag = f32();
+  const mat = new Uint8Array(MAX), state = new Uint8Array(MAX), kind = new Uint8Array(MAX), bucketOf = new Int8Array(MAX).fill(-1);
+  const cell = new Int32Array(MAX).fill(-1), pileKey = new Int32Array(MAX);
+  const sprites = new Array(MAX).fill(null);
+  const onDone = new Array(MAX).fill(null);
+  const free = [];
+  for (let i = MAX - 1; i >= 0; i--) free.push(i);
+  const piles = new Map();
+  let acc = 0, time = 0, awake = 0, asleep = 0;
+  let buckets = null;
+
+  // ---- debris layers
+  function makeBuckets() {
+    const scene = sys.engine.scene;
+    const lit = scene.layers.filter((l) => l.lit && !l._debris && l.z > -112).map((l) => l.z);
+    const zs = [...new Set(lit)].sort((p, q) => q - p);
+    if (!zs.length) zs.push(0);
+    buckets = zs.map((Z) => {
+      const layer = scene.addLayer({ name: 'escombros@' + Z, z: Z - 0.02, lit: true });
+      layer._debris = true;
+      return { base: Z, layer, p: parallax(layer.z) };
+    });
+  }
+  /** index of the bucket for depth Z: the nearest layer at or behind Z */
+  function bucketFor(Z) {
+    let best = 0;
+    for (let i = 0; i < buckets.length; i++) if (buckets[i].base >= Z - 0.01) best = i;
+    return best;
+  }
+
+  const pileAt = (X, Z) => piles.get(Math.floor(X / PILE) * 65536 + Math.floor(Z / PILE)) || 0;
+
+  /**
+   * Add a body. b = { x, y, z, vx, vy, vz, a, va, hw, hh, mat, cell (atlas cell), pScale (p of the source layer /
+   * source sprite scale), kind (0 debris, 1 grenade), fuse, onDone(i) }
+   * @returns {number} body index or -1
+   */
+  function add(b) {
+    if (!buckets) makeBuckets();
+    let i = free.pop();
+    if (i === undefined) {
+      // recycle the oldest sleeper
+      let old = -1, t = Infinity;
+      for (let k = 0; k < MAX; k++) if (state[k] === 2 && born[k] < t) { t = born[k]; old = k; }
+      if (old < 0) return -1;
+      remove(old);
+      i = free.pop();
+    }
+    x[i] = b.x; y[i] = b.y; z[i] = b.z; vx[i] = b.vx || 0; vy[i] = b.vy || 0; vz[i] = b.vz || 0;
+    a[i] = b.a || 0; va[i] = b.va || 0; hw[i] = b.hw; hh[i] = b.hh; mat[i] = b.mat || 0;
+    kind[i] = b.kind || 0; fuse[i] = b.fuse || 0; life0[i] = b.fuse || 1; grow[i] = b.grow || 0; cell[i] = b.cell; born[i] = time; still[i] = 0; pileH[i] = 0;
+    scale0[i] = b.texelWorld;              // world px per texel of the piece
+    const m = MATERIAL_LIST[mat[i]];
+    drag[i] = b.drag !== undefined ? b.drag : m.drag;
+    onDone[i] = b.onDone || null;
+    state[i] = 1; awake++;
+    const k = bucketFor(z[i]), L = buckets[k];
+    bucketOf[i] = k;
+    sprites[i] = L.layer.add(sys.atlas.tex, { frame: b.cell, x: x[i] * L.p, y: y[i] * L.p, dz: z[i] - L.layer.z, rot: a[i], scale: scale0[i] * L.p, caster: -1 });
+    return i;
+  }
+
+  function remove(i) {
+    if (state[i] === 0) return;
+    if (state[i] === 1) awake--; else asleep--;
+    unpile(i);
+    state[i] = 0;
+    const s = sprites[i];
+    if (s) s.layer.remove(s);
+    sprites[i] = null;
+    if (kind[i] === 0) sys.atlas.free(cell[i]);   // grenades and smoke use reserved cells
+    cell[i] = -1;
+    onDone[i] = null;
+    free.push(i);
+  }
+
+  function unpile(i) {
+    if (pileH[i] > 0) {
+      const v = (piles.get(pileKey[i]) || 0) - pileH[i];
+      if (v > 0.01) piles.set(pileKey[i], v); else piles.delete(pileKey[i]);
+      pileH[i] = 0;
+    }
+  }
+
+  function sleep(i) {
+    state[i] = 2; awake--; asleep++;
+    vx[i] = vy[i] = vz[i] = va[i] = 0;
+    // raise the pile under it by its thickness (so the next pieces land on top)
+    const key = Math.floor(x[i] / PILE) * 65536 + Math.floor(z[i] / PILE);
+    // a pile only grows where pieces really stack: a thin layer per piece, and never taller than ~1/4 m
+    const h = Math.min(hh[i], hw[i], 3) * 0.45;
+    const cur = piles.get(key) || 0;
+    const add = Math.max(0, Math.min(10, cur + h) - cur);
+    piles.set(key, cur + add);
+    pileKey[i] = key; pileH[i] = add;
+    sync(i);
+  }
+
+  function wake(i) {
+    if (state[i] !== 2) return;
+    state[i] = 1; asleep--; awake++;
+    unpile(i);
+    still[i] = 0;
+  }
+
+  /** Push every body within radius r of (X, Y, Z) away (blast): wakes sleepers. */
+  function blast(X, Y, Z, r, power) {
+    const r2 = r * r;
+    for (let i = 0; i < MAX; i++) {
+      if (!state[i]) continue;
+      const dx = x[i] - X, dy = y[i] - Y + 4, dz = z[i] - Z, d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > r2) continue;
+      wake(i);
+      const d = Math.sqrt(d2) + 1, f = (1 - d / r) * power / Math.max(0.6, MATERIAL_LIST[mat[i]].density * 0.5 + 0.5);
+      vx[i] += dx / d * f; vy[i] += Math.abs(dy / d) * f * 0.8 + f * 0.3; vz[i] += dz / d * f;
+      va[i] += (sys.rnd() - 0.5) * f * 0.12;
+    }
+  }
+
+  function stepAll(h) {
+    const walls = sys.walls;
+    for (let i = 0; i < MAX; i++) {
+      if (state[i] !== 1) continue;
+      if (kind[i] === 2) {
+        // a voxel puff of smoke: rises, slows, swells; at the end of its life it hands over to a soft particle
+        const k = Math.exp(-1.6 * h);
+        vx[i] *= k; vz[i] *= k; vy[i] = vy[i] * k + 26 * h;
+        x[i] += vx[i] * h; y[i] += vy[i] * h; z[i] += vz[i] * h; a[i] += va[i] * h;
+        fuse[i] -= h;
+        if (fuse[i] <= 0) { const cb = onDone[i]; const X = x[i], Y = y[i], Z = z[i], S = hw[i] * (1 + grow[i]); remove(i); if (cb) cb(X, Y, Z, S); }
+        continue;
+      }
+      const m = MATERIAL_LIST[mat[i]];
+      vy[i] -= G * h;
+      if (drag[i] > 0) { const k = Math.exp(-drag[i] * h); vx[i] *= k; vy[i] *= k; vz[i] *= k; va[i] *= Math.exp(-drag[i] * 0.5 * h); }
+      if (drag[i] > 1) {
+        // cloth and leaves flutter on the way down
+        const ph = born[i] * 13.1 + i;
+        vx[i] += Math.sin(time * 5.3 + ph) * 90 * h;
+        va[i] += Math.sin(time * 4.1 + ph * 1.7) * 6 * h;
+      }
+      const pz = z[i];
+      x[i] += vx[i] * h; y[i] += vy[i] * h; z[i] += vz[i] * h; a[i] += va[i] * h;
+      // walls: a facade's wall face
+      for (let w = 0; w < walls.length; w++) {
+        const W = walls[w];
+        if (pz <= W.z && z[i] > W.z && x[i] >= W.x0 && x[i] <= W.x1 && y[i] >= W.y0 && y[i] <= W.y1) {
+          if (W.target.solidAt(x[i], y[i])) {
+            z[i] = W.z - 0.2;
+            vz[i] = -vz[i] * m.restitution;
+            vx[i] *= 1 - m.friction * 0.5; vy[i] *= 1 - m.friction * 0.3;
+            va[i] = va[i] * 0.6 + (sys.rnd() - 0.5) * 4;
+            if (kind[i] === 1) sys._bounce(i);
+          }
+        }
+      }
+      // ground (+ piles)
+      const ext = Math.abs(hw[i] * Math.sin(a[i])) + Math.abs(hh[i] * Math.cos(a[i]));
+      const gy = sys.groundAt(x[i], z[i]) + pileAt(x[i], z[i]);
+      if (y[i] - ext <= gy) {
+        y[i] = gy + ext;
+        if (vy[i] < 0) {
+          const impact = -vy[i];
+          vy[i] = impact > 30 ? impact * m.restitution : 0;
+          const fr = m.friction;
+          vx[i] *= 1 - fr * 0.6; vz[i] *= 1 - fr * 0.6;
+          // a bounce turns some of the slide into spin
+          va[i] = va[i] * (1 - fr * 0.5) + (sys.rnd() - 0.5) * impact * 0.04 * (1 - fr * 0.5);
+          if (impact > 90 && kind[i] === 1) sys._bounce(i);
+          if (kind[i] === 1 && fuse[i] <= 0) continue;
+          if (impact > 140 && m.spark && sys.rnd() < 0.3) sys._clink(x[i], gy, z[i], m);
+        }
+        // sliding friction while in contact; settle on a side
+        const k = Math.exp(-m.friction * 10 * h);
+        vx[i] *= k; vz[i] *= k;
+        // settle on its long side: of the two nearest quarter turns, the one that lies flatter
+        let side = Math.round(a[i] / (Math.PI / 2)) * (Math.PI / 2);
+        if (hw[i] < hh[i] * 0.8 && (Math.round(side / (Math.PI / 2)) & 1) === 0) side += (a[i] > side ? 1 : -1) * Math.PI / 2;
+        else if (hh[i] < hw[i] * 0.8 && (Math.round(side / (Math.PI / 2)) & 1) === 1) side += (a[i] > side ? 1 : -1) * Math.PI / 2;
+        va[i] = va[i] * Math.exp(-6 * h) + (side - a[i]) * 40 * h;
+        const sp = vx[i] * vx[i] + vy[i] * vy[i] + vz[i] * vz[i];
+        if (sp < 400 && Math.abs(va[i]) < 1.2) still[i] += h; else still[i] = 0;
+      } else still[i] = 0;
+      if (kind[i] === 1) {
+        fuse[i] -= h;
+        if (fuse[i] <= 0) { const cb = onDone[i]; const X = x[i], Y = y[i], Z = z[i]; remove(i); if (cb) cb(X, Y, Z); continue; }
+      } else if (still[i] > 0.3) {
+        let q = Math.round(a[i] / (Math.PI / 2));
+        if ((hw[i] < hh[i] * 0.8 && (q & 1) === 0) || (hh[i] < hw[i] * 0.8 && (q & 1) === 1)) q += 1;
+        a[i] = q * (Math.PI / 2);
+        y[i] = sys.groundAt(x[i], z[i]) + pileAt(x[i], z[i]) + ((q & 1) ? hw[i] : hh[i]);
+        sleep(i); continue;
+      }
+      if (y[i] < -300 || z[i] < -110 || z[i] > 3000) remove(i);
+    }
+  }
+
+  function sync(i) {
+    const s = sprites[i];
+    if (!s) return;
+    let k = bucketFor(z[i]);
+    if (k !== bucketOf[i]) {
+      s.layer.remove(s);
+      const L = buckets[k];
+      sprites[i] = L.layer.add(sys.atlas.tex, { frame: cell[i], caster: -1 });
+      bucketOf[i] = k;
+    }
+    const L = buckets[k], sp = sprites[i];
+    sp.x = x[i] * L.p; sp.y = y[i] * L.p; sp.dz = z[i] - L.layer.z; sp.rot = a[i];
+    const sw = kind[i] === 2 ? 1 + grow[i] * (1 - fuse[i] / life0[i]) : 1;
+    sp.scale = scale0[i] * L.p * sw;
+    // LOD: tiny on screen -> one flat instance
+    const px = Math.max(hw[i], hh[i]) * 2 * parallax(z[i]) * sys.pxPerRef();
+    sp.relief = kind[i] === 2 ? 1 : px < 3 || (asleep > 1400 && state[i] === 2) ? 0 : 1;
+  }
+
+  return {
+    add, remove, blast, wake,
+    get awake() { return awake; }, get asleep() { return asleep; }, get max() { return MAX; },
+    /** advance by dt seconds (fixed steps) and move the sprites */
+    update(dt) {
+      acc = Math.min(acc + dt, STEP * 6);
+      let n = 0;
+      while (acc >= STEP) { acc -= STEP; time += STEP; stepAll(STEP); n++; }
+      if (n) for (let i = 0; i < MAX; i++) if (state[i] === 1) sync(i);
+      return n;
+    },
+    /** state of body i: { x, y, z } (null if free) */
+    pos(i) { return state[i] ? { x: x[i], y: y[i], z: z[i] } : null; },
+    vel(i, X, Y, Z) { vx[i] = X; vy[i] = Y; vz[i] = Z; },
+    /** set the fuse of a grenade body (0 = goes off on the next step) */
+    setFuse(i, v) { if (state[i] && kind[i] === 1) fuse[i] = v; },
+    get time() { return time; },
+  };
+}
