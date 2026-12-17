@@ -84,7 +84,7 @@ export function installTraffic(engine, info, opts = {}) {
   const zR = lanes.road.z, laneR = band('trf_laneR', zR), laneL = band('trf_laneL', zR - 32);
   // (the truck and the ambulance are big: they come by half as often as the cars)
   [
-    ['boxy', 150, 0, 0, true], ['truck', 135, 900, 4, true], ['wedge', 190, 1700, 6, false], ['moto', 230, 2300, 1, false],
+    ['boxy', 150, 0, 0, true], ['truck', 135, 3900, 4, true], ['wedge', 190, 1700, 6, false], ['moto', 230, 2300, 1, false],
     ['classic', 135, 3000, 2, true], ['ambulance', 210, 5200, 5, false],
   ].forEach(([kind, speed, phase, paint, ex], i) => addSheetVehicle({ kind, layer: laneR, dir: 1, speed, phase, dz: -i * 1.5, every: kind === 'truck' || kind === 'ambulance' ? 2 : 1,
     tint: kind === 'truck' ? [0.95, 0.95, 0.98] : PAINTS[paint], exhaust: ex }));
@@ -97,10 +97,13 @@ export function installTraffic(engine, info, opts = {}) {
 
   // ------------------------------------------------------------------------------------------- the air
   const [s1, s2] = lanes.sky;
-  const air1 = band('trf_air1', (s1.z0 + s1.z1) / 2), air2 = band('trf_air2', (s2.z0 + s2.z1) / 2, false), air3 = band('trf_air3', 1500, false);
+  // (the near lane at its far edge: just inside the zone the lens keeps sharp, focusNear -22 of the market)
+  const air1 = band('trf_air1', s1.z1 - 1), air2 = band('trf_air2', (s2.z0 + s2.z1) / 2, false), air3 = band('trf_air3', 1500, false);
   const y1 = (k) => s1.y0 + (s1.y1 - s1.y0) * k, y2 = (k) => s2.y0 + (s2.y1 - s2.y0) * k;
-  [[air1, 'flyer', 1, 120, 0, y1(0.2), 1], [air1, 'flyer', -1, 150, 1800, y1(0.55), 6], [air1, 'hauler', 1, 70, 900, y1(0.85), 4],
-    [air1, 'flyer', 1, 165, 2600, y1(0.4), 3], [air1, 'flyer', -1, 135, 3400, y1(0.1), 9],
+  // (three of the near ones fly a little under the lane, in front of the cables: the shots of the street look up
+  //  to about y 330 only)
+  [[air1, 'flyer', 1, 120, 0, 268, 1], [air1, 'flyer', -1, 150, 1800, 300, 6], [air1, 'hauler', 1, 70, 900, y1(0.85), 4],
+    [air1, 'flyer', 1, 165, 2600, y1(0.2), 3], [air1, 'flyer', -1, 135, 3400, 285, 9],
     [air2, 'flyer', -1, 160, 400, y2(0.05), 7], [air2, 'flyer', 1, 140, 2200, y2(0.3), 2], [air2, 'hauler', 1, 80, 3000, y2(0.55), 4],
     [air2, 'flyer', -1, 190, 1200, y2(0.8), 0], [air2, 'flyer', 1, 210, 3600, y2(0.95), 6], [air2, 'flyer', -1, 175, 5200, y2(0.45), 1],
     [air3, 'flyer', 1, 220, 600, 820, 0], [air3, 'flyer', -1, 260, 1600, 900, 5], [air3, 'flyer', 1, 200, 2900, 1000, 1],
