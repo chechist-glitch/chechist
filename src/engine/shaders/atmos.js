@@ -725,9 +725,11 @@ void main() {
  *           u_ls = (shiftY of the output view, shiftY of the internal view, CAM_D, 1 = lens on)
  *           u_li = (1 / internal width, 1 / internal height in frame units, internal width, height in px)
  *           u_fin = (vignette, grain, chroma in internal px at the corners, noise seed)
+ *           u_ly = (cos yaw, sin yaw, -, -)  (yaw: the turn about the vertical axis, lens.js; (1, 0) = none)
  */
 export const LENS_FS = `
 uniform sampler2D u_src;
+uniform vec4 u_ly;
 uniform vec4 u_lq;
 uniform vec4 u_lr;
 uniform vec4 u_ls;
@@ -745,8 +747,9 @@ vec2 lensUV(vec2 uv) {
   q *= u_lq.z * (1.0 + u_lq.w * dot(q, q));
   q = vec2(u_lr.x * q.x - u_lr.y * q.y, u_lr.y * q.x + u_lr.x * q.y);
   float dy0 = q.y + u_ls.x;
-  float dy = dy0 * u_lr.z + u_ls.z * u_lr.w, dz = -dy0 * u_lr.w + u_ls.z * u_lr.z;
-  vec2 P = u_ls.z * vec2(q.x, dy) / max(dz, 1e-3);
+  float dy = dy0 * u_lr.z + u_ls.z * u_lr.w, dz1 = -dy0 * u_lr.w + u_ls.z * u_lr.z;
+  float dx = q.x * u_ly.x + dz1 * u_ly.y, dz = -q.x * u_ly.y + dz1 * u_ly.x;
+  vec2 P = u_ls.z * vec2(dx, dy) / max(dz, 1e-3);
   return vec2(P.x, P.y - u_ls.y) * u_li.xy + 0.5;
 }
 vec3 catmullRom(vec2 uv) {

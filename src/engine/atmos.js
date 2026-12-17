@@ -672,6 +672,7 @@ export function installAtmosphere(engine) {
     glx.bindTex(0, T.graded.tex[0]);
     p.f4('u_lq', w0, h0, L ? L.fit : 1, L ? L.k2 : 0);
     p.f4('u_lr', L ? L.cr : 1, L ? L.sr : 0, L ? L.cp : 1, L ? L.sp : 0);
+    p.f4('u_ly', L && L.cy !== undefined ? L.cy : 1, L && L.sy !== undefined ? L.sy : 0, 0, 0);
     p.f4('u_ls', L ? L.shiftOut : F.shiftY, F.shiftY, CAM_D, L && L.on ? 1 : 0);
     p.f4('u_li', 1 / (2 * F.halfW), 1 / (2 * F.halfH), F.w, F.h);
     p.f4('u_fin', post.vignette, post.grain, post.chroma * F.pxPerRef, (F.time * 7.31) % 1);
