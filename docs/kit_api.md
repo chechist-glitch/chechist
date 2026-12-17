@@ -104,3 +104,25 @@ dz constants assume the facade plane (off by up to ~10 % elsewhere); only 6 adve
 tickers in shop windows show few letters; vehicle backing slabs cost 13 slices each; 'frame' towers are wide; near-
 class lit windows are bright; tree crowns use a speckle texture; bus-shelter glass is a dither; the asphalt tile
 repeat is visible; the tactile tile is a large muted yellow area; the 'night' sheet panels over-light walls.
+
+## 7. Lettering: Japanese and the invented glyphs (src/art/font.js, art in src/art/font_jp.js)
+Since 17 Dec all signage is in Japanese (katakana + kanji) or in an invented futuristic script; no Spanish on signs.
+Nothing changes in the drawing calls: `s.text(str, x, y, { font })`, `neonText`, `ledMatrix`, `drawText2D`,
+`measureText` and `textSize` take Japanese strings as they are.
+- Katakana, complete (voiced / half-voiced, small ァィゥェォャュョッ, ー, ・): FONT_SMALL (7 px), FONT_BOLD, FONT_TALL
+  (11 px, the master size) and FONT_DISPLAY. `JP_KANA` lists them.
+- Kanji (`JP_KANJI`, 90): FONT_BOLD, FONT_TALL, FONT_DISPLAY:
+  一二三十大小上下中日月本円入口出人分生子工区号市時間営業酒屋店食堂肉丼茶薬局電気修理質金両替洗湯宿空室満医院新安特売地会員制
+  夜星光雨竜花東車場次占品部映画華焼鳥割引無料休古充閉非常. FONT_SMALL draws only `JP_KANJI_SMALL`
+  (一二三十大小上下中日月本円入口出人分生子工区市) at 7 px and borrows the others at 11 px (2 rows above and below its capitals).
+- FONT_TINY (5 px) has no Japanese: it borrows FONT_SMALL's (1 row above and below). Use digits, ¥ or glyphs there.
+- Sizes: BOLD draws the 11 px set with 2 px stems, 1 row above and below its 9 px capitals; DISPLAY draws it with 2 px
+  stems centred in its 14 px capitals. Voiced marks go in the top-right corner, or just above the glyph like an accent.
+- Vertical text (`vertical: true`, blade signs) turns ー into a vertical stroke (`vertChar`).
+- Invented script: `toGlyphs('VUELA')` -> one glyph per Latin letter (accents dropped; digits, spaces and Japanese
+  stay as they are), in every font. Code points U+E041..U+E05A (`GLYPH_BASE` + letter code).
+- ¥ in every font; Japanese punctuation 、。！？～ and the ideographic space fall back to ASCII.
+- A character outside these sets draws as '?'. To check a list of strings in node:
+  `glyphOf(font, ch) === font.glyphs['?']` means missing.
+- Still in Spanish, outside the kit: `src/art/city/vehicles.js` (BOX_WORDS and liveries, for «Vida y ambiente») and
+  the defaults of `src/world/clutter.js` (GRATIS, DIARIO, NOTICIAS, SUERTE, CARGA, 1 €).

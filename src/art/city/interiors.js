@@ -26,7 +26,7 @@
 
 import { mix } from '../pix.js';
 import { PAL, GLOSS } from '../palette.js';
-import { FONT_TINY } from '../font.js';
+import { FONT_TINY, toGlyphs } from '../font.js';
 import { M, LIGHT, GLOWS, Rng, Slab, dim, revolve, ball, neonText, placePiece } from './core.js';
 import { makeGroundTile } from './ground.js';
 import { parallax } from '../../constants.js';
@@ -253,7 +253,7 @@ const KINDS = {
       sh.r(-4, y - 2, Math.round(w * 0.16) + 4, 2, lit(M.wood[1], 0.22, 2, GLOSS.wood)).r(-4, y - 3, Math.round(w * 0.16) + 3, 1, { c: MG[1], e: MG[2], h: 2 });
       for (let x = -2; x < Math.round(w * 0.16) - 1; x += 3) bottle(sh, x, y, rnd.pick([PAL.winAmber[1], PAL.leaf[0], PAL.wood[1]]), MG[2], rnd);
     }
-    priceBoard(sh, Math.round(w * 0.78) - 8, 46, 26, 22, ['CAÑA 2,5', 'VINO 3', 'TAPA 4,5'], lit('#24302a', 0.08, 1), { c: PAL.paper[3], e: dim(PAL.paper[2], 0.35), h: 2 }, lit(M.wood[1], 0.2, 1));
+    priceBoard(sh, Math.round(w * 0.78) - 8, 46, 26, 22, [toGlyphs('NAMA') + '5', toGlyphs('SAKE') + '6', toGlyphs('YAKI') + '4'], lit('#24302a', 0.08, 1), { c: PAL.paper[3], e: dim(PAL.paper[2], 0.35), h: 2 }, lit(M.wood[1], 0.2, 1));
     const tvx = w - 20;
     sh.r(tvx + 6, 70, 2, 8, lit(IR[1], 0.1, 1)).r(tvx - 2, 68, 18, 2, lit(IR[1], 0.1, 2));
     sh.r(tvx - 3, 70, 20, 14, lit(PAL.coat[1], 0.12, 3)).r(tvx - 1, 72, 13, 10, { c: PAL.winCool[1], e: PAL.winCool[2], h: 4, g: GLOSS.glass });
@@ -333,8 +333,8 @@ const KINDS = {
     for (let i = 0; i < 5; i++) bk.r(rnd.int(0, Math.round(w * 0.4)), rnd.int(30, 60), rnd.int(4, 12), rnd.int(6, 20), { sh: -0.6, atop: true });
     // menu boards high on the wall
     const mw = Math.min(40, Math.round(w * 0.3));
-    priceBoard(bk, Math.round(w * 0.5) - mw - 1, 64, mw, 16, ['RAMEN 8', 'UDON 7', 'GYOZA 6'], lit(PAL.paper[3], 0.3, 1), { c: R[0], e: dim(R[0], 0.4), h: 2 }, lit(M.wood[0], 0.2, 1));
-    priceBoard(bk, Math.round(w * 0.5) + 1, 64, mw, 16, ['SOPA 6', 'ARROZ 5', 'TÉ 2'], lit(PAL.paper[3], 0.3, 1), { c: R[0], e: dim(R[0], 0.4), h: 2 }, lit(M.wood[0], 0.2, 1));
+    priceBoard(bk, Math.round(w * 0.5) - mw - 1, 64, mw, 16, [toGlyphs('RAMEN') + ' 8', toGlyphs('UDON') + ' 7', toGlyphs('GYOZA') + ' 6'], lit(PAL.paper[3], 0.3, 1), { c: R[0], e: dim(R[0], 0.4), h: 2 }, lit(M.wood[0], 0.2, 1));
+    priceBoard(bk, Math.round(w * 0.5) + 1, 64, mw, 16, [toGlyphs('SOPA') + ' 6', toGlyphs('ARROZ') + ' 5', toGlyphs('TE') + ' 2'], lit(PAL.paper[3], 0.3, 1), { c: R[0], e: dim(R[0], 0.4), h: 2 }, lit(M.wood[0], 0.2, 1));
     // the shrine: a red box with a tiny flame
     const shx = Math.round(w * 0.66);
     bk.r(shx, 44, 12, 14, lit(R[0], 0.35, 1)).r(shx + 2, 46, 8, 9, lit(mix(R[0], R[1], 0.5), 0.6, 1)).p(shx + 5, 49, { c: PAL.paper[4], e: PAL.neonAmber[3], h: 2 }).p(shx + 6, 49, { c: PAL.paper[4], e: R[2], h: 2 });
@@ -363,7 +363,7 @@ const KINDS = {
         else for (let k = 0; k < rnd.int(2, 4); k++) sh.r(x, y + k * 2, 6, 2, lit(k & 1 ? PAL.paper[3] : PAL.paper[4], 0.35, 3));
       }
     }
-    neonText(sh.s, 'ABIERTO', sh.X(Math.round(w * 0.82)), sh.Y(70), { color: 'magenta', level: 4, align: 'center' });
+    neonText(sh.s, '営業中', sh.X(Math.round(w * 0.82)), sh.Y(70), { color: 'magenta', level: 4, align: 'center' });
     // bowls on a wall bracket at the right
     const rx = w - Math.round(w * 0.14);
     sh.r(rx, 54, Math.round(w * 0.14) + 4, 2, lit(ST[2], 0.3, 2));
@@ -499,7 +499,7 @@ const KINDS = {
     ct.r(4, 0, Math.round(w * 0.25), 34, lit(PAL.coat[2], 0.08, 2));
     for (let y = 4; y < 32; y += 8) ct.hl(5, y + 6, Math.round(w * 0.25) - 2, lit(PAL.coat[3], 0.1, 3)).r(Math.round(w * 0.12), y + 3, 4, 1, lit(M.metalPale[3], 0.2, 3));
     ct.vl(Math.round(w * 0.3), 0, 34, lit(PAL.coat[1], 0.06, 2)).vl(w - 6, 0, 34, lit(PAL.coat[1], 0.06, 2));
-    const labels = ['RESIST', 'CONDEN', 'TRANSI'];
+    const labels = [toGlyphs('RESIST'), toGlyphs('CONDEN'), toGlyphs('TRANSI')];
     const bw = Math.round((w * 0.6) / 3) - 2;
     for (let i = 0; i < 3; i++) for (const y of [18, 6]) {
       const x = Math.round(w * 0.34) + i * (bw + 2);
@@ -512,7 +512,7 @@ const KINDS = {
     const fr = new Card('taller-cajas', w, 0);
     fr.shell(wingM(0.08), ceilM, floorM);
     fr.r(Math.round(w * 0.5), 0, 22, 12, lit(mix(PAL.glass[2], PAL.paper[2], 0.4), 0.12, 3, GLOSS.plastic)).r(Math.round(w * 0.5) + 3, 4, 16, 4, lit(PAL.paper[3], 0.2, 4));
-    fr.text('PANT', Math.round(w * 0.5) + 11, 7, { c: PAL.coat[0], e: 0, h: 4 });
+    fr.text(toGlyphs('PANT'), Math.round(w * 0.5) + 11, 7, { c: PAL.coat[0], e: 0, h: 4 });
     fr.r(Math.round(w * 0.5) + 3, 12, 14, 3, { c: GR[0], e: dim(GR[1], 0.5), h: 4 });
     fr.r(Math.round(w * 0.76), 0, 20, 11, lit(mix(PAL.glass[2], PAL.paper[2], 0.4), 0.12, 3, GLOSS.plastic)).r(Math.round(w * 0.76) + 4, 4, 12, 4, lit(PAL.paper[3], 0.2, 4));
     fr.r(6, 0, 16, 9, lit(M.woodPale[1], 0.14, 3));
@@ -556,7 +556,7 @@ const KINDS = {
     floorPattern(bk);
     const bw = Math.min(56, Math.round(w * 0.5));
     bk.r(Math.round(w / 2 - bw / 2), 58, bw, 12, lit(PAL.plasticYellow[1], 0.4, 1)).r(Math.round(w / 2 - bw / 2) - 1, 57, bw + 2, 1, lit(PAL.coat[0], 0.05, 1));
-    bk.text('RECREATIVOS'.slice(0, Math.floor(bw / 4.4)), w / 2, 67, { c: PAL.coat[0], e: 0, h: 2 });
+    bk.text(toGlyphs('RECREATIVOS').slice(0, Math.floor(bw / 4.4)), w / 2, 67, { c: PAL.coat[0], e: 0, h: 2 });
     for (let i = 0; i < 4; i++) poster(bk, rnd.int(-bk.mx + 4, w + bk.mx - 16), rnd.int(30, 60), rnd.int(9, 13), rnd.int(12, 17), rnd, PU[1], 0.3);
     bk.r(Math.round(w * 0.5) - 14, 0, 28, 26, lit(PAL.coat[2], 0.12, 2)).r(Math.round(w * 0.5) - 14, 26, 28, 2, lit(M.metalPale[2], 0.2, 3));
     person(bk, Math.round(w * 0.5), 0, 46, sil(CY[1], 0.25, 1), { seated: true });

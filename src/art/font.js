@@ -7,7 +7,17 @@
 //   FONT_TALL   5x11 narrow tall capitals + digits, for vertical and neon signs
 //   FONT_DISPLAY 10x14 elegant heavy capitals + digits (3 px stems), for the big shop signs and the game title
 //
-// Every font has the Spanish extras: Á É Í Ó Ú Ü Ñ ¿ ¡ º ª € (FONT_SMALL also has á é í ó ú ü ñ).
+// Every font has the Spanish extras: Á É Í Ó Ú Ü Ñ ¿ ¡ º ª € (FONT_SMALL also has á é í ó ú ü ñ) and ¥.
+//
+// JAPANESE AND GLYPHS (the signs of the game are in Japanese and in an invented script; art in font_jp.js):
+//   - katakana, full set with voiced / half-voiced kana, small kana, ー and ・: FONT_SMALL, BOLD, TALL, DISPLAY;
+//   - kanji (JP_KANJI, about 90 for the sign words): FONT_BOLD, TALL, DISPLAY; FONT_SMALL has only the simplest
+//     ones (JP_KANJI_SMALL) and borrows the rest from FONT_TALL, 2 rows taller than its capitals;
+//   - FONT_TINY has no Japanese (it borrows from FONT_SMALL, 1 row taller): use digits, ¥ or glyphs there;
+//   - the invented script: every font, one glyph per Latin letter, written with toGlyphs('TEXT');
+//   - vertical text draws ー as a vertical stroke.
+// The 11 px set is the master (FONT_TALL); BOLD (1 row above and below its capitals) and DISPLAY (centred in its
+// 14 px capitals) use it with 2 px stems.
 // Fonts without lowercase draw lowercase input with their capitals; a missing accented glyph falls back to
 // its base letter and anything unknown is drawn as '?', so any string is safe to draw.
 //
@@ -41,11 +51,14 @@
  * @property {Object<string, Glyph>} glyphs  glyph table by character
  */
 
+import { KANA11, KANA7, SMALL5, KANJI11, KANJI7, GLYPHS, YEN } from './font_jp.js';
+
 /** Characters that are drawn with another glyph when the font lacks them. */
 const ALIAS = {
   '\u2019': "'", '\u2018': "'", '\u201c': '"', '\u201d': '"', '\u00b4': "'", '\u2013': '-', '\u2014': '-',
   '\u2212': '-', '\u00a0': ' ', '\t': ' ', '\u00ab': '"', '\u00bb': '"', '\u2026': '.', '\u00b7': '.',
-  '\u00d7': 'x', '\u00b0': '\u00ba',
+  '\u00d7': 'x', '\u00b0': '\u00ba', '\u3000': ' ', '\u3001': ',', '\u3002': '.', '\uff01': '!', '\uff1f': '?',
+  '\u301c': '-', '\uff5e': '-', '\uff0d': '-', '\u2010': '-',
 };
 
 /**
@@ -86,6 +99,30 @@ function stack(chars, top, art) {
  * @returns {Font}
  */
 function makeFont(m, sheets) {
+  const glyphs = parseGlyphs(m.name, sheets);
+  glyphs[' '] = { w: m.space, y0: 0, rows: [0] };
+  return {
+    name: m.name,
+    cap: m.cap,
+    xHeight: m.xHeight || m.cap,
+    ascent: m.ascent,
+    descent: m.descent,
+    lineHeight: m.lineHeight,
+    tracking: m.tracking === undefined ? 1 : m.tracking,
+    upperOnly: !!m.upperOnly,
+    glyphs,
+    _fallback: Object.create(null),
+  };
+}
+
+/**
+ * Parse glyph sheets into a glyph table. Throws a descriptive Error if a sheet is malformed.
+ * @param {string} name  font name (for the messages)
+ * @param {Array<{chars:string[], top:number, lines:string[][]}>} sheets
+ * @returns {Object<string, Glyph>}
+ */
+function parseGlyphs(name, sheets) {
+  const m = { name };
   /** @type {Object<string, Glyph>} */
   const glyphs = Object.create(null);
   for (const sh of sheets) {
@@ -116,19 +153,7 @@ function makeFont(m, sheets) {
       glyphs[ch] = { w, y0, rows };
     });
   }
-  glyphs[' '] = { w: m.space, y0: 0, rows: [0] };
-  return {
-    name: m.name,
-    cap: m.cap,
-    xHeight: m.xHeight || m.cap,
-    ascent: m.ascent,
-    descent: m.descent,
-    lineHeight: m.lineHeight,
-    tracking: m.tracking === undefined ? 1 : m.tracking,
-    upperOnly: !!m.upperOnly,
-    glyphs,
-    _fallback: Object.create(null),
-  };
+  return glyphs;
 }
 
 /**
@@ -143,6 +168,11 @@ export function glyphOf(font, ch) {
   const fb = font._fallback[ch];
   if (fb) return fb;
   let found = null;
+  if (font.borrow && ch.charCodeAt(0) >= 0x3000) {
+    // Japanese / glyphs this font lacks: the glyph of a bigger font, centred on these capitals
+    const b = glyphOf(font.borrow, ch);
+    if (b !== font.borrow.glyphs['?'] && b !== font.borrow.glyphs[' ']) found = { w: b.w, y0: b.y0 + font.borrowDy, rows: b.rows };
+  }
   const tryChar = (c) => { if (!found && c && font.glyphs[c]) found = font.glyphs[c]; };
   tryChar(ALIAS[ch]);
   const up = ch.toUpperCase();
@@ -185,6 +215,11 @@ export function measureText(str, font = FONT_SMALL, tracking, lineHeight) {
   return { w, h: font.cap + (lines - 1) * lh, lines };
 }
 
+/** The character drawn for ch in VERTICAL text (the long vowel mark ー turns into a vertical stroke). */
+export function vertChar(ch) {
+  return ch === '\u30fc' ? '\ufe31' : ch;
+}
+
 /**
  * Walk the ink pixels of a string. Low-level helper shared by Surface.text() and drawText2D(); most code
  * should use those instead.
@@ -208,7 +243,7 @@ export function layoutText(str, font, x, y, o, emit) {
     const gap = o.spacing === undefined ? 2 : o.spacing;
     let colX = x;
     for (const line of lines) {
-      const gl = Array.from(line).map((ch) => glyphOf(font, ch));
+      const gl = Array.from(line).map((ch) => glyphOf(font, vertChar(ch)));
       let colW = 0;
       for (const g of gl) if (g.w > colW) colW = g.w;
       const left = align === 'center' ? colX - Math.floor(colW / 2) : align === 'right' ? colX - colW : colX;
@@ -1447,3 +1482,147 @@ ${D_U}
 
 /** All fonts by name, for tools and galleries. */
 export const FONTS = { tiny: FONT_TINY, small: FONT_SMALL, bold: FONT_BOLD, tall: FONT_TALL, display: FONT_DISPLAY };
+
+// ---------------------------------------------------------------------------------------------------------
+// Japanese and the invented glyphs (art in font_jp.js), merged into the fonts above
+// ---------------------------------------------------------------------------------------------------------
+
+/** Every kana the fonts know: katakana with voiced and small forms, ー and ・. */
+export const JP_KANA = KANA11[0].replace('\ufe31', '') + 'ガギグゲゴザジズゼゾダヂヅデドバビブベボヴパピプペポ' + SMALL5[0];
+/** The kanji of FONT_BOLD, FONT_TALL and FONT_DISPLAY. */
+export const JP_KANJI = KANJI11[0];
+/** The kanji FONT_SMALL draws at its own size (the others it borrows from FONT_TALL). */
+export const JP_KANJI_SMALL = KANJI7[0];
+/** First code point of the invented script: the glyph of Latin letter L is String.fromCharCode(GLYPH_BASE + code of L). */
+export const GLYPH_BASE = 0xe000;
+
+/**
+ * Write a text in the invented futuristic script: every Latin letter (accents dropped) becomes its glyph, the rest
+ * (digits, spaces, punctuation, Japanese) stays as it is. Example: toGlyphs('Neo 24') -> three glyphs, a space, 24.
+ * @param {string} str @returns {string}
+ */
+export function toGlyphs(str) {
+  let out = '';
+  for (const ch of String(str)) {
+    const b = ch.normalize('NFD').charAt(0).toUpperCase();
+    out += b.length === 1 && b >= 'A' && b <= 'Z' ? String.fromCharCode(GLYPH_BASE + b.charCodeAt(0)) : ch;
+  }
+  return out;
+}
+
+/** a glyph moved dy rows down */
+const shifted = (g, dy) => ({ w: g.w, y0: g.y0 + dy, rows: g.rows.slice() });
+
+/** 2 px vertical stems: ink spreads one column to the right unless that would close a 1 px gap */
+function emboldened(g) {
+  return { w: g.w + 1, y0: g.y0, rows: g.rows.map((b) => b | ((b << 1) & ~(b >> 1))) };
+}
+
+/** the ink of a glyph as a set of 'x,y' (y relative to the cap line) */
+function inkOf(g) {
+  const ink = new Set();
+  g.rows.forEach((b, r) => { for (let c = 0; c < g.w; c++) if (b & (1 << c)) ink.add(c + ',' + (g.y0 + r)); });
+  return ink;
+}
+
+/** a glyph from a set of 'x,y' ink pixels */
+function fromInk(ink, w) {
+  let y0 = Infinity, y1 = -Infinity;
+  for (const k of ink) { const y = +k.split(',')[1]; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  const rows = new Array(y1 - y0 + 1).fill(0);
+  for (const k of ink) { const [x, y] = k.split(',').map(Number); rows[y - y0] |= 1 << x; }
+  return { w, y0, rows };
+}
+
+/**
+ * A voiced (゛) or half-voiced (゜) kana: the marks go in the top-right corner of the base glyph when that corner
+ * is free, otherwise just above it (like an accent).
+ * @param {Glyph} base @param {boolean} half @param {number} cap  cap height of the set (7 or 11)
+ */
+function withMarks(base, half, cap) {
+  const ink = inkOf(base);
+  const w = base.w + 1, x = w - 1;
+  const marks = half ? [[x - 1, 0], [x - 2, 1], [x, 1], [x - 1, 2]] : cap > 8 ? [[x - 2, 0], [x - 2, 1], [x, 0], [x, 1]] : [[x - 2, 0], [x, 0]];
+  const h = Math.max(...marks.map((m) => m[1])) + 1;
+  const free = (dy) => {
+    for (let yy = dy - 1; yy <= dy + h; yy++) for (let xx = x - 3; xx <= x; xx++) if (ink.has(xx + ',' + yy)) return false;
+    return true;
+  };
+  const dy = free(0) ? 0 : -h - 1;
+  for (const [mx, my] of marks) ink.add(mx + ',' + (my + dy));
+  return fromInk(ink, w);
+}
+
+/** the glyph table of the Japanese set at one size */
+function jpSet(name, kana, kanji, small, smallDy) {
+  const g = parseGlyphs(name, [stack(kana[0], 0, kana[1]), stack(kanji[0], 0, kanji[1])]);
+  const sm = parseGlyphs(name, [stack(small[0], 0, small[1])]);
+  const cap = g['\u30a2'].rows.length;
+  const SMALL_OF = small[0].length === 9 && small[0][0] === '\u30a1' ? null : 'アイウエオヤユヨツ';
+  'ァィゥェォャュョッ'.split('').forEach((ch, i) => { g[ch] = shifted(sm[SMALL_OF ? SMALL_OF[i] : ch], smallDy); });
+  const VOICED = { ガ: 'カ', ギ: 'キ', グ: 'ク', ゲ: 'ケ', ゴ: 'コ', ザ: 'サ', ジ: 'シ', ズ: 'ス', ゼ: 'セ', ゾ: 'ソ', ダ: 'タ', ヂ: 'チ',
+    ヅ: 'ツ', デ: 'テ', ド: 'ト', バ: 'ハ', ビ: 'ヒ', ブ: 'フ', ベ: 'ヘ', ボ: 'ホ', ヴ: 'ウ' };
+  for (const [v, b] of Object.entries(VOICED)) g[v] = withMarks(g[b], false, cap);
+  for (const [v, b] of Object.entries({ パ: 'ハ', ピ: 'ヒ', プ: 'フ', ペ: 'ヘ', ポ: 'ホ' })) g[v] = withMarks(g[b], true, cap);
+  return g;
+}
+
+/**
+ * The invented script at one size: every 3 x 5 cell of font_jp.js becomes strokes between its ink cells (4-
+ * neighbours, and diagonals where there is no square path), redrawn in a w x h box and thickened by bx / by px.
+ * @param {Object<string, Glyph>} cells @param {number} w @param {number} h @param {number} bx @param {number} by
+ */
+function glyphSet(cells, w, h, bx, by) {
+  const out = Object.create(null);
+  for (const [ch, cell] of Object.entries(cells)) {
+    const n = cell.rows.length;
+    const on = (c, r) => c >= 0 && c < 3 && r >= 0 && r < n && !!(cell.rows[r] & (1 << c));
+    const X = (c) => Math.round((c * (w - 1)) / 2), Y = (r) => cell.y0 + Math.round((r * (h - 1)) / 4);
+    const ink = new Set();
+    const line = (x0, y0, x1, y1) => {
+      const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+      let err = dx + dy;
+      for (;;) {
+        ink.add(x0 + ',' + y0);
+        if (x0 === x1 && y0 === y1) break;
+        const e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+      }
+    };
+    for (let r = 0; r < n; r++) for (let c = 0; c < 3; c++) {
+      if (!on(c, r)) continue;
+      ink.add(X(c) + ',' + Y(r));
+      if (on(c + 1, r)) line(X(c), Y(r), X(c + 1), Y(r));
+      if (on(c, r + 1)) line(X(c), Y(r), X(c), Y(r + 1));
+      if (on(c + 1, r + 1) && !on(c + 1, r) && !on(c, r + 1)) line(X(c), Y(r), X(c + 1), Y(r + 1));
+      if (on(c - 1, r + 1) && !on(c - 1, r) && !on(c, r + 1)) line(X(c), Y(r), X(c - 1), Y(r + 1));
+    }
+    const grown = new Set();
+    for (const k of ink) {
+      const [x, y] = k.split(',').map(Number);
+      for (let j = 0; j <= by; j++) for (let i = 0; i <= bx; i++) grown.add((x + i) + ',' + (y + j));
+    }
+    out[String.fromCharCode(GLYPH_BASE + ch.charCodeAt(0))] = fromInk(grown, w + bx);
+  }
+  return out;
+}
+
+{
+  const J11 = jpSet('jp11', KANA11, KANJI11, KANA7, 4);
+  const J7 = jpSet('jp7', KANA7, KANJI7, SMALL5, 2);
+  const cells = parseGlyphs('glyphs', [stack(GLYPHS[0], 0, GLYPHS[1])]);
+  const add = (font, table, map = (g) => g) => { for (const [ch, g] of Object.entries(table)) if (!font.glyphs[ch]) font.glyphs[ch] = map(g); };
+  add(FONT_TALL, J11);
+  add(FONT_BOLD, J11, (g) => shifted(emboldened(g), -1));
+  add(FONT_DISPLAY, J11, (g) => shifted(emboldened(g), 2));
+  add(FONT_SMALL, J7);
+  FONT_SMALL.borrow = FONT_TALL; FONT_SMALL.borrowDy = -2;
+  FONT_TINY.borrow = FONT_SMALL; FONT_TINY.borrowDy = -1;
+  add(FONT_TINY, glyphSet(cells, 3, 5, 0, 0));
+  add(FONT_SMALL, glyphSet(cells, 5, 7, 0, 0));
+  add(FONT_BOLD, glyphSet(cells, 5, 8, 1, 1));
+  add(FONT_TALL, glyphSet(cells, 5, 11, 0, 0));
+  add(FONT_DISPLAY, glyphSet(cells, 7, 13, 2, 1));
+  for (const [name, top, art] of YEN) add(FONTS[name], parseGlyphs(name, [stack('\u00a5', top, art)]));
+}

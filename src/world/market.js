@@ -58,12 +58,12 @@ import { makeStreetGround, makeGroundTile } from '../art/city/ground.js';
 const FRONT = [
   {
     id: 'b0', seed: 401, style: 'tenement', w: 446, floors: 4, pier: 'concDark',
-    slots: [{ kind: 'super', size: 'ancho', type: 'grocer', door: 'right', text: 'SÚPER 24H' }, { kind: 'kiosco', size: 'kiosco', type: 'food', door: 'left', text: 'KIOSCO' }],
+    slots: [{ kind: 'super', size: 'ancho', type: 'grocer', door: 'right', text: 'スーパー 24H' }, { kind: 'kiosco', size: 'kiosco', type: 'food', door: 'left', text: 'スマホ' }],
     tower: { x0: 28, x1: 330, floors: 18, dz: 12, styles: ['loggia', 'ribbon'] },
   },
   {
     id: 'b1', seed: 519, style: 'tile', w: 336, floors: 5, pier: 'tileBlack',
-    slots: [{ kind: 'capsulas', size: 'doble', type: 'hotel', door: 'centre', text: 'CÁPSULAS' }, { kind: 'farmacia', size: 'pequeno', type: 'pharmacy', door: 'right' }],
+    slots: [{ kind: 'capsulas', size: 'doble', type: 'hotel', door: 'centre', text: 'カプセル' }, { kind: 'farmacia', size: 'pequeno', type: 'pharmacy', door: 'right' }],
     tower: { x0: 30, x1: 318, floors: 26, dz: 10, styles: ['tile', 'curtain', 'panel'] },
   },
   {
@@ -73,22 +73,22 @@ const FRONT = [
   },
   {
     id: 'b3', seed: 587, style: 'galeria', w: 362, floors: 5, pier: 'stone', alley: 42,
-    slots: [{ kind: 'fideos', size: 'mediano', type: 'noodle', door: 'right' }, { kind: 'clinica', size: 'pequeno', type: 'pharmacy', door: 'left', text: 'CLÍNICA' }],
+    slots: [{ kind: 'fideos', size: 'mediano', type: 'noodle', door: 'right' }, { kind: 'clinica', size: 'pequeno', type: 'pharmacy', door: 'left', text: '医院' }],
     tower: { x0: 44, x1: 352, floors: 22, dz: 12, styles: ['ribbon', 'tile', 'curtain'] },
   },
   {
     id: 'b4', seed: 452, style: 'plaster', w: 320, floors: 3, pier: 'concDark',
-    slots: [{ kind: 'bar', size: 'mediano', type: 'bar', door: 'left' }, { kind: 'club', size: 'pequeno', w: 92, type: 'hotel', door: 'centre', text: 'CLUB LUNA' }],
+    slots: [{ kind: 'bar', size: 'mediano', type: 'bar', door: 'left' }, { kind: 'club', size: 'pequeno', w: 92, type: 'hotel', door: 'centre', text: 'クラブ月' }],
     tower: { x0: 50, x1: 286, floors: 16, dz: 14, styles: ['curtain', 'panel'] },
   },
   {
     id: 'b5', seed: 570, style: 'glass', w: 300, floors: 5, pier: 'metal',
-    slots: [{ kind: 'salon', size: 'doble', w: 132, type: 'arcade', door: 'centre', text: 'SALÓN' }, { kind: 'lavanderia', size: 'pequeno', type: 'laundromat', door: 'right' }],
+    slots: [{ kind: 'salon', size: 'doble', w: 132, type: 'arcade', door: 'centre', text: 'スロット' }, { kind: 'lavanderia', size: 'pequeno', type: 'laundromat', door: 'right' }],
     tower: { x0: 22, x1: 280, floors: 22, dz: 10, styles: ['panel', 'loggia', 'ribbon'] },
   },
   {
     id: 'b6', seed: 888, style: 'tenement', w: 440, floors: 4, pier: 'stone',
-    slots: [{ kind: 'recreativos', size: 'ancho', type: 'arcade', door: 'centre', text: 'RECREATIVOS' }],
+    slots: [{ kind: 'recreativos', size: 'ancho', type: 'arcade', door: 'centre', text: 'ゲームセンター' }],
     tower: { x0: 70, x1: 400, floors: 16, dz: 12, styles: ['tile', 'panel'] },
   },
 ];
@@ -396,7 +396,7 @@ export function buildMarket(engine) {
   prop(makePallet(9, { load: 'boxes' }), 2000, flat);
   prop(makeBin(53, { kind: 'wheelie' }), 576, flat);
   prop(makeCardboard(5, { w: 50 }), 590, flat);
-  prop(makeNewsBox(3, { text: 'GRATIS' }), 386, flat);
+  prop(makeNewsBox(3, { text: 'フリー' }), 386, flat);
   // litter and wet grime along the foot of the walls
   for (let X = -500, k = 0; X < 2400; X += 470, k++) put(props, makeLitter(200 + k, { w: 420, bags: k % 2 }), X, 0, flat);
 
@@ -436,9 +436,9 @@ export function buildMarket(engine) {
   put(kerb, makeVendingBox(9, { color: 'magenta' }), 420, 0, { lights: false });
   put(kerb, makeBikeRack(10, { n: 4 }), 700, 0, flat);
   put(kerb, makePottedPlant(43, { kind: 'box' }), 818, 0, flat);
-  put(kerb, makeNewsBox(11, { text: 'DIARIO' }), 1080, 0, flat);
+  put(kerb, makeNewsBox(11, { text: 'ザッシ' }), 1080, 0, flat);
   put(kerb, makeBin(55, { kind: 'litter' }), 1124, 0, flat);
-  put(kerb, makeVendingBox(12, { color: 'cyan', text: 'CARGA' }), 1590, 0, { lights: false });
+  put(kerb, makeVendingBox(12, { color: 'cyan', text: 'デンキ' }), 1590, 0, { lights: false });
   put(kerb, makeBikeRack(13, { n: 3 }), 1760, 0, flat);
   put(kerb, makeRubbishPile(5, { w: 60 }), 240, 0, flat);
   put(kerb, makeCardboard(14), 1230, 0, flat);
@@ -479,7 +479,7 @@ export function buildMarket(engine) {
   put(fg1, makeRubbishPile(8, { w: 70 }), 600, 0, { lights: false, scale: sF });
   put(fg1, makePottedPlant(45, { kind: 'palm' }), 1600, 0, { lights: false, scale: sF });
   put(fg1, makeBikeRack(17, { n: 3 }), 860, 0, { lights: false, scale: sF });
-  put(fg1, makeVendingBox(18, { color: 'amber', text: 'SUERTE' }), 214, 0, { lights: false, scale: sF });
+  put(fg1, makeVendingBox(18, { color: 'amber', text: 'クジ' }), 214, 0, { lights: false, scale: sF });
   put(fg1, makeVendingBox(20, { color: 'green' }), 1250, 0, { lights: false, scale: sF });
   [690, 740, 1810, 1860].forEach((X, i) => put(fg1, makeBollard(30 + i, { kind: 'concrete' }), X, 0, { lights: false, scale: sF }));
   put(fg1, makeFgRailing(1, { style: 'bars', w: 368, layer: 'fg1' }), -330, 0, flat);

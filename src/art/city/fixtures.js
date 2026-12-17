@@ -4,7 +4,7 @@
 
 import { Surface, mix } from '../pix.js';
 import { PAL, GLOSS } from '../palette.js';
-import { FONT_TINY } from '../font.js';
+import { FONT_TINY, toGlyphs } from '../font.js';
 import { M, LV, LIGHT, GLOWS, Rng, led, plate, revolve } from './core.js';
 
 // ---------------------------------------------------------------------------------------------------------
@@ -79,7 +79,7 @@ export function brickPatch(s, cx, cy, rx, ry, seed, R, level = LV.wall - 1) {
   return s;
 }
 
-const POSTER_WORDS = ['SE BUSCA', 'HUELGA', 'CIRCO', 'VOTA', 'OFERTA', 'FIESTA', 'CLASES', 'SE VENDE', 'MUDANZAS', 'GATO PERDIDO', 'LUCHA', 'ALQUILO', 'BAILE', 'HOY', 'LIBRE', 'COMPRO', 'TARDE', 'VEN'];
+const POSTER_WORDS = [toGlyphs('SE BUSCA'), 'スト', toGlyphs('CIRCO'), toGlyphs('VOTA'), 'セール', 'マツリ', toGlyphs('CLASES'), 'ウリ', toGlyphs('MUDANZAS'), 'ネコ', toGlyphs('LUCHA'), 'カシ', 'ダンス', toGlyphs('HOY'), toGlyphs('LIBRE'), 'カイ', toGlyphs('TARDE'), toGlyphs('VEN')];
 
 /**
  * One pasted paper poster with a tiny layout (header, picture, text lines, tear-off tabs), wrinkles and a

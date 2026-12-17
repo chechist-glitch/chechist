@@ -10,7 +10,7 @@
 // negative dz. Lights: tag 'street' (lamp posts), 'indicator', 'sign', 'shop', 'festoon'.
 
 import { PAL, GLOSS } from '../palette.js';
-import { FONT_TINY, FONT_SMALL } from '../font.js';
+import { FONT_TINY, FONT_SMALL, toGlyphs } from '../font.js';
 import { M, LV, LIGHT, GLOWS, Rng, Slab, edges, glow, dim, led, ball, revolve, revolveH, plate, pillow, ledMatrix } from './core.js';
 import { poster, sticker, graffiti, rustRun } from './fixtures.js';
 import { gasBottle, crateStack, plasticStool, rubbishBag, makeTarp } from './attachments.js';
@@ -111,7 +111,7 @@ export function makeLampPost(seed, o = {}) {
       sticker(s, 8, h - 14, rnd.fork('s2'));
       t.light(49.5, 10, { type: 'spot', dir: [0, -1, 0], angle: 0.8, color: LIGHT[key], intensity: 1.3, radius: 210, volumetric: 0.5, dz: -6, tag: 'street' });
     });
-    if (banner) b.s.text(rnd.pick(['FERIA', 'MERCADO', 'ZONA 3', 'METRO', 'NOCHE']), X(21) - 2, 53, { font: FONT_TINY, mat: { c: M.canvasCream[4], atop: true }, vertical: true, spacing: 1 });
+    if (banner) b.s.text(rnd.pick([toGlyphs('FERIA'), toGlyphs('MERCADO'), toGlyphs('ZONA'), toGlyphs('METRO'), toGlyphs('NOCHE')]), X(21) - 2, 53, { font: FONT_TINY, mat: { c: M.canvasCream[4], atop: true }, vertical: true, spacing: 1 });
     led(b.s, X(26), 12, 'red', 3);
     return b.done();
   }
@@ -146,7 +146,7 @@ export function makeLampPost(seed, o = {}) {
     b.light(lx + 0.5, 32, { color: LIGHT[key], intensity: 1.0, radius: 120, volumetric: 0.2, dz: -6, tag: 'street' });
   }
   // street-name plate, loudspeaker, wiring
-  const name = rnd.pick(['CALLE AGUA', 'CALLE LUNA', 'PASAJE 7', 'CALLE NORIA', 'AZAHAR']);
+  const name = rnd.pick(['アザハル', 'ミナト 7', 'ヨミセ', toGlyphs('NORIA'), 'ツキミ 2']);
   const nw = s.measure(name, FONT_TINY).w + 6;
   const left = rnd.chance(0.5);
   const nx = Math.max(1, Math.min(w - nw - 1, cx - (nw >> 1) + (left ? -7 : 8)));
@@ -320,7 +320,7 @@ export function makeBin(seed, o = {}) {
   rubbishBag(s, 61, 16, rnd.fork('b2'), 8);
   s.rect(54, 6, 6, 5, { c: M.woodPale[2], h: 9, g: GLOSS.matte }).hline(54, 6, 6, M.woodPale[3]);
   s.poly([72, 16, 76, 16, 79, 1, 76, 0], { c: L[3], h: 11, g: GLOSS.plastic }).line(76, 0, 73, 15, { c: L[4], atop: true });
-  s.text('RESIDUOS', 40, 20, { font: FONT_TINY, mat: { c: M.paintWhite[3], a: 0.8, atop: true }, align: 'center' });
+  s.text('ゴミ', 40, 20, { font: FONT_TINY, mat: { c: M.paintWhite[3], a: 0.8, atop: true }, align: 'center' });
   graffiti(s, 18, 30, 30, 11, rnd.fork('g'));
   if (rnd.chance(0.6)) poster(s, 54, 27, 11, 14, rnd.fork('p'), 9);
   s.noise(4, 30, 72, 15, [null, null, null, { sh: -0.5, atop: true }, { sh: -0.9, atop: true }], { scale: 9, seed: rnd.int(1, 9999) });
@@ -487,11 +487,11 @@ export function makeBench(seed, o = {}) {
 }
 
 const SHELTER_ADS = [
-  { name: 'NIEBLA', tag: 'AGUA', key: 'cyan', bg: 'neonBlue' },
-  { name: 'VÉRTIGO', tag: 'ENERGÍA', key: 'magenta', bg: 'neonMagenta' },
-  { name: 'CALDO', tag: 'YA', key: 'amber', bg: 'neonRed' },
-  { name: 'ÓRBITA', tag: 'VIAJES', key: 'violet', bg: 'neonViolet' },
-  { name: 'IRIS', tag: 'ÓPTICA', key: 'white', bg: 'neonCyan' },
+  { name: 'ミスト', tag: toGlyphs('AGUA'), key: 'cyan', bg: 'neonBlue' },
+  { name: 'バーティゴ', tag: 'エナジー', key: 'magenta', bg: 'neonMagenta' },
+  { name: 'ラーメン', tag: '24H', key: 'amber', bg: 'neonRed' },
+  { name: 'オービタ', tag: toGlyphs('VIAJES'), key: 'violet', bg: 'neonViolet' },
+  { name: 'アイリス', tag: 'メガネ', key: 'white', bg: 'neonCyan' },
 ];
 
 /**
@@ -549,7 +549,7 @@ export function makeBusShelter(seed, o = {}) {
     plate(s, 110, 0, 16, 15, M.tileBlue, 4, { g: GLOSS.paint });
   });
   const s = b.s;
-  s.text('BUS', X(118), 2, { font: FONT_TINY, mat: M.paintWhite[4], align: 'center' });
+  s.text('バス', X(118), 2, { font: FONT_TINY, mat: M.paintWhite[4], align: 'center' });
   s.text(line, X(118), 8, { font: FONT_TINY, mat: M.paintYellow[3], align: 'center' });
   const nw = s.measure(ad.name, FONT_TINY).w;
   s.text(ad.name, X(23) - (nw >> 1), 64, { font: FONT_TINY, mat: { c: PAL.neonWhite[0], e: PAL.neonWhite[2] } });
@@ -599,7 +599,7 @@ export function makeVendingMachine(seed, o = {}) {
     s.rect(3, 69, 5, 3, { c: IR[1], h: 6 }).rect(30, 69, 5, 3, { c: IR[1], h: 6 });
     // marquee
     s.rect(3, 3, 32, 10, glow(N[1], 0.8, 9));
-    s.text(rnd.pick(['FRÍO', 'SED', 'NIEBLA', 'BEBE', '24H']), 19, 6, { font: FONT_TINY, mat: { c: IR[0], e: dim(N[0], 0.25) }, align: 'center' });
+    s.text(rnd.pick(['コールド', 'ドリンク', 'ミスト', toGlyphs('BEBE'), '24H']), 19, 6, { font: FONT_TINY, mat: { c: IR[0], e: dim(N[0], 0.25) }, align: 'center' });
     // the window: shelves of cans
     s.rect(3, 15, 23, 34, { c: IR[1], h: 9, g: GLOSS.metal });
     s.rect(4, 16, 21, 32, glow(GLOWS.cool[0], 0.5, 3));
@@ -630,7 +630,7 @@ export function makeVendingMachine(seed, o = {}) {
   s.rect(1, 1, 40, 68, { c: R[1], h: 8, g: GLOSS.paint });
   s.rect(3, 69, 5, 3, { c: IR[1], h: 6 }).rect(34, 69, 5, 3, { c: IR[1], h: 6 });
   s.rect(3, 3, 36, 8, glow(GLOWS.amber[1], 0.8, 9));
-  s.text(rnd.pick(['CALIENTE', 'FIDEOS 24H', 'PICA ALGO', 'SOPA YA']), 21, 5, { font: FONT_TINY, mat: { c: IR[0], e: dim(GLOWS.amber[0], 0.25) }, align: 'center' });
+  s.text(rnd.pick(['ホット', 'ラーメン', toGlyphs('PICA ALGO'), 'スープ']), 21, 5, { font: FONT_TINY, mat: { c: IR[0], e: dim(GLOWS.amber[0], 0.25) }, align: 'center' });
   s.rect(3, 13, 27, 42, { c: IR[1], h: 9, g: GLOSS.metal });
   s.rect(4, 14, 25, 40, glow(GLOWS.warm[0], 0.5, 3));
   for (let row = 0; row < 5; row++) {
@@ -649,7 +649,7 @@ export function makeVendingMachine(seed, o = {}) {
   s.rect(33, 36, 5, 2, { c: IR[0], h: 8 });
   led(s, 35, 40, 'green', 9);
   s.rect(4, 57, 26, 9, { c: IR[0], h: 4, g: 0.2 }).rect(5, 58, 24, 4, { c: R[0], h: 6, g: GLOSS.plastic }).hline(5, 58, 24, R[3]);
-  s.text('EMPUJE', 17, 59, { font: FONT_TINY, mat: { c: R[3], atop: true }, align: 'center' });
+  s.text('プッシュ', 17, 59, { font: FONT_TINY, mat: { c: R[3], atop: true }, align: 'center' });
   poster(s, 32, 46, 8, 11, rnd.fork('p'), 9);
   edges(s);
   b.light(16.5, 32, { color: LIGHT.warm, intensity: 0.8, radius: 74, dz: -16, tag: 'shop' });
@@ -686,7 +686,7 @@ export function makeKiosk(seed, o = {}) {
     s.rect(4, 12, 24, 31, { c: IR[0], h: 2, g: 0.2 });
     // sign
     s.rect(4, 2, 24, 7, glow(GLOWS.cyan[1], 0.8, 9));
-    s.text(rnd.pick(['TEL', 'FONO', 'HOLA']), 16, 3, { font: FONT_TINY, mat: { c: IR[0], e: dim(GLOWS.cyan[0], 0.25) }, align: 'center' });
+    s.text(rnd.pick(['テル', toGlyphs('FONO'), 'デンワ']), 16, 3, { font: FONT_TINY, mat: { c: IR[0], e: dim(GLOWS.cyan[0], 0.25) }, align: 'center' });
     // the set
     plate(s, 9, 14, 17, 25, M.metal, 4, { tone: 1, g: GLOSS.metal });
     s.rect(12, 16, 11, 5, { c: PAL.neonGreenOff[1], e: PAL.neonGreen[1], h: 4, g: GLOSS.glass });
@@ -722,7 +722,7 @@ export function makeKiosk(seed, o = {}) {
     led(s, x + 1, 39, k === 1 ? 'amber' : 'green', 9);
     if (rnd.chance(0.7)) { const len = rnd.int(8, 18); s.vline(x + 1, 44, len, { c: PAL.rubber[1], h: 9, g: 0.3 }); s.rect(x, 44 + len, 3, 3, { c: M.metalPale[2], h: 10, g: GLOSS.metal }); }
   }
-  s.text(rnd.pick(['USB', 'PILA', '5V']), 13, 56, { font: FONT_TINY, mat: { c: R[3], atop: true }, align: 'center' });
+  s.text(rnd.pick([toGlyphs('USB'), 'デンチ', '5V']), 13, 56, { font: FONT_TINY, mat: { c: R[3], atop: true }, align: 'center' });
   sticker(s, rnd.int(6, 14), rnd.int(46, 52), rnd.fork('s'));
   edges(s);
   b.light(13, 28, { color: LIGHT.cyan, intensity: 0.6, radius: 48, dz: -12, tag: 'sign' });
@@ -927,7 +927,7 @@ function pot(s, cx, yb, hw, hh, base) {
 /** Stall kinds. */
 export const STALL_KINDS = ['noodles', 'grill', 'fruit'];
 
-const STALL_NAMES = { noodles: ['CALDOS LOLA', 'FIDEOS CHINO', 'SOPA Y PAN', 'EL CUENCO'], grill: ['BRASAS', 'PINCHOS PACO', 'LA PARRILLA', 'HUMO'], fruit: ['FRUTAS', 'LA HUERTA', 'FRUTA FRESCA', 'CÍTRICOS'] };
+const STALL_NAMES = { noodles: ['ラーメン', '中華', 'ラーメン 竜', '肉丼'], grill: ['焼鳥', 'ヤキトリ', 'ヤキニク', '肉'], fruit: ['フルーツ', 'ヤオヤ', 'フルーツ 花', 'ミカン'] };
 const STALL_MENU = { noodles: ['bowl', 'bowl', 'cup'], grill: ['skewer', 'bread', 'cup'], fruit: ['fruit', 'cup', 'fruit'] };
 
 /** A dish pictogram for the lit picture menus, centred on cx, rows y .. y + 4. */
@@ -1061,7 +1061,7 @@ export function makeFoodStall(seed, o = {}) {
   }
   // a hand-painted price card on the post
   f.s.rect(6, 50, 15, 10, { c: M.paper[3], h: 2, g: GLOSS.matte }).hline(6, 50, 15, M.paper[4]);
-  f.s.text(rnd.pick(['HOY', '2X1', 'RICO']), 13, 53, { font: FONT_TINY, mat: { c: M.paintRed[2], atop: true }, align: 'center' });
+  f.s.text(rnd.pick([toGlyphs('HOY'), '2X1', 'ウマイ']), 13, 53, { font: FONT_TINY, mat: { c: M.paintRed[2], atop: true }, align: 'center' });
   b.attach(f.done(), 0, h, -24);
   if (o.stools === undefined ? kind !== 'fruit' : o.stools) b.attach(makeStoolSet(rnd.int(1, 99999), { n: rnd.int(2, 3), table: false }), (w >> 1) + rnd.int(-16, 16), h, -34);
   return b.done();
@@ -1142,8 +1142,8 @@ export function makeMarketTable(seed, o = {}) {
   }
   // price card
   s.rect(w - 29, ty - 17, 23, 15, { c: M.paper[3], h: 12, g: GLOSS.matte }).hline(w - 29, ty - 17, 23, M.paper[4]).rect(w - 19, ty - 2, 3, 2, { c: M.paper[1], h: 11 });
-  s.text(rnd.pick(['TODO', 'HOY', 'TODO', '3 X']), w - 17, ty - 15, { font: FONT_TINY, mat: { c: IR[0], atop: true }, align: 'center' });
-  s.text(rnd.pick(['5€', '2€', '10€', '1€']), w - 17, ty - 8, { font: FONT_TINY, mat: { c: M.paintRed[2], atop: true }, align: 'center' });
+  s.text(rnd.pick([toGlyphs('TODO'), 'セール', toGlyphs('TODO'), '3X']), w - 17, ty - 15, { font: FONT_TINY, mat: { c: IR[0], atop: true }, align: 'center' });
+  s.text(rnd.pick(['¥500', '¥200', '¥1000', '¥100']), w - 17, ty - 8, { font: FONT_TINY, mat: { c: M.paintRed[2], atop: true }, align: 'center' });
   // clamp lamp
   const key = rnd.pick(['warm', 'cool', 'warm']);
   s.rect(4, ty - 3, 3, 4, { c: IR[2], h: 11, g: GLOSS.iron });
@@ -1169,7 +1169,7 @@ export function makeMenuBoard(seed, o = {}) {
     s.line(4, 2, 1, 37, { c: W[1], h: 2, g: GLOSS.wood }, 2).line(19, 2, 22, 37, { c: W[1], h: 2, g: GLOSS.wood }, 2);
     s.rect(3, 1, 18, 28, { c: W[2], h: 5, g: GLOSS.wood }).hline(3, 1, 18, W[4]).hline(3, 28, 18, W[0]);
     s.rect(5, 3, 14, 24, { c: rnd.pick([M.paintBlack[1], M.paintGreen[0]]), h: 4, g: GLOSS.matte });
-    s.text('MENÚ', 12, 5, { font: FONT_TINY, mat: M.canvasCream[4], align: 'center' });
+    s.text(toGlyphs('MENU'), 12, 5, { font: FONT_TINY, mat: M.canvasCream[4], align: 'center' });
     for (let y = 13; y < 25; y += 3) { s.hline(6, y, rnd.int(5, 8), M.canvasCream[2]); s.hline(16, y, 2, rnd.pick([M.paintYellow[3], M.canvasRed[3]])); }
     s.px(7, 25, M.canvasRed[3]).px(9, 25, M.paintYellow[3]);
     return b.done();
@@ -1180,7 +1180,7 @@ export function makeMenuBoard(seed, o = {}) {
   const G = GLOWS[key];
   s.rect(2, 1, 22, 50, { c: M.metal[1], h: 8, g: GLOSS.metal });
   s.rect(3, 2, 20, 48, glow(G[1], 0.6, 7));
-  s.text('MENÚ', 13, 4, { font: FONT_TINY, mat: { c: IR[0], e: dim(G[0], 0.2) }, align: 'center' });
+  s.text(toGlyphs('MENU'), 13, 4, { font: FONT_TINY, mat: { c: IR[0], e: dim(G[0], 0.2) }, align: 'center' });
   for (let k = 0; k < 3; k++) {
     const y = 11 + k * 13;
     const c = rnd.pick([PAL.neonAmber[1], PAL.neonRed[1], PAL.neonGreen[1], PAL.neonAmber[2]]);

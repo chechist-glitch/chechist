@@ -19,7 +19,7 @@
 import { Surface, mulberry32, mix, ramp, mat, parse } from '../pix.js';
 import { PAL, GLOSS, NEON } from '../palette.js';
 import { setRelief, RELIEF_SCALE } from '../spritedata.js';
-import { FONT_SMALL, FONT_TALL, layoutText, glyphOf, measureText } from '../font.js';
+import { FONT_SMALL, FONT_TALL, layoutText, glyphOf, measureText, vertChar } from '../font.js';
 import { parallax } from '../../constants.js';
 
 // ---------------------------------------------------------------------------------------------------------
@@ -621,7 +621,7 @@ export function textSize(str, font, o = {}) {
     let w = 0;
     let h = 0;
     for (const ch of Array.from(String(str))) {
-      const g = glyphOf(font, ch);
+      const g = glyphOf(font, vertChar(ch));
       if (g.w > w) w = g.w;
       h += font.cap + gap + (g.y0 < 0 ? -g.y0 : 0);
     }
