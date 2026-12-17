@@ -387,6 +387,7 @@ export function createRenderer(engine) {
           p.f3('u_T', 1, 0, 0); p.f3('u_B', 0, 0, 1); p.f3('u_N', 0, 1, 0);
           p.f4('u_surf', g.gloss, g.reflective ? g.puddles : 0, g.seed, 0.5);
           p.f4('u_kind', g.lit ? 1 : 0, g.reflective ? 1 : 0.5, scene.rain.intensity, 0);
+          p.f2('u_ripple', g.reflective ? (scene.rain.ripples || 0) : 0, scene.rain.rippleCell || 7);   // 0 = off (default)
         } else {
           p.f3('u_origin', g.x, g.y0, g.z0);
           p.f3('u_axisS', 0, 0, g.z1 - g.z0);
@@ -396,6 +397,7 @@ export function createRenderer(engine) {
           p.f3('u_T', 0, 0, 1); p.f3('u_B', 0, 1, 0); p.f3('u_N', g.facing, 0, 0);
           p.f4('u_surf', g.gloss, 0, 0, 1);
           p.f4('u_kind', g.lit ? 1 : 0, 0.5, 0, 0);
+          p.f2('u_ripple', 0, 7);
         }
         p.v3('u_tint', g.tint);
         glx.bindTex(0, tex.albedo, r.tileSampler);
@@ -538,7 +540,7 @@ export function createRenderer(engine) {
       const outer = Math.cos(Math.min(L.angle, 3.1));
       const inner = Math.cos(Math.min(L.angle, 3.1) * (1 - Math.min(Math.max(L.softness, 0.02), 1)));
       lp.f4('u_lcone', outer, Math.max(inner, outer + 1e-4), L.castShadow && shadows ? 1 : 0, L.rim * post.rim);
-      lp.f4('u_lmisc', L.specular * post.specular, F.lightOnly, 0, 0);
+      lp.f4('u_lmisc', L.specular * post.specular, F.lightOnly, post.specModel || 0, 0);   // specModel: atmos.js POST_DEFAULTS
       gl.scissor(rects[i * 4], rects[i * 4 + 1], rects[i * 4 + 2], rects[i * 4 + 3]);
       glx.drawFullscreen();
     }

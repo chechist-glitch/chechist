@@ -23,7 +23,7 @@ import { FULLSCREEN_VS } from './glx.js';
 import { SpriteList, DEBUG_VIEWS } from './renderer.js';
 import { SPRITE_VS } from './shaders/gbuffer.js';
 import {
-  VOL_FS, VOL_BLUR_FS, PYR_DOWN_FS, PYR_UP_FS, FOG_FS, REFLECT_FS, FORWARD_FS, PARTICLE_VS, PARTICLE_FS, RAIN_VS, RAIN_FS,
+  VOL_FS, VOL_BLUR_FS, PYR_DOWN_FS, PYR_UP_FS, FOG_FS, REFLECT_FS, FORWARD_FS, PARTICLE_VS, PARTICLE_FS, RAIN_VS, RAIN_FS, PLUME_VS, PLUME_FS, SPLASH_VS, SPLASH_FS,
   DOF_DOWN_FS, DOF_GATHER_FS, FG_PACK_FS, FG_BLUR_FS, DOF_COMPOSITE_FS, FINAL_FS, LENS_FS, SHOW_FS,
 } from './shaders/atmos.js';
 
@@ -48,7 +48,76 @@ export const POST_DEFAULTS = {
   shadowTint: [-0.012, 0.004, 0.022], highTint: [0.018, 0.006, -0.018], lift: [0.01, 0.014, 0.022],
   /** rain: drops at intensity 1, fall speed (world px / s), exposure time of a streak (s), brightness */
   rainDrops: 5200, rainSpeed: 560, rainStreak: 0.034, rainBrightness: 0.5,
+  /** smoke / steam plumes (scene.addPlume): opacity, how much the light of the scene around them colours them,
+   *  how much the volumetric shafts light them, gain of the key lights on them */
+  plumes: 1, plumeGlow: 0.9, plumeShafts: 1.2, plumeLight: 1.0,
+  /** plume look 2 (0 = the first look): diffuse (big soft billows, wider and softer, long soft dying), extra
+   *  opacity, puffing (the sources puff and the plumes breathe with the gusts) */
+  plumeDiffuse: 0, plumeOpacity: 0, plumePuff: 0,
+  /** rain extras, all 0 = off (as before): splashes on the ground at intensity 1, their period (s), crown size
+   *  (world px) and brightness; rain curtains inside the light shafts (0..1) */
+  splashes: 0, splashPeriod: 0.5, splashSize: 3.2, splashBrightness: 3.0, rainCurtains: 0,
+  /** look 2 (all 0 = the look as before): specular model with fresnel and wet darkening (0..1), contact shadow
+   *  between layers (0..1) and its radius (ref px), emissive bleed into the haze, drifting fog banks, grading LUT
+   *  mix (0..1, engine.setLut(fn) changes it), film-like grain distribution (0 / 1) */
+  specModel: 0, layerAO: 0, layerAORadius: 3, bleed: 0, fogNoise: 0, lut: 0, filmGrain: 0,
+  /** bokeh 2 (0 = as before): rim + extra highlight gain of the discs of the lens blur; highlight gain of the
+   *  discs of the blurred foreground layers */
+  bokehRim: 0, fgBokeh: 0,
 };
+
+/**
+ * The default grading of the LUT (display-space sRGB in, out): teal shadows, warm highlights, greens pulled to
+ * teal, a little vibrance for the neon hues, desaturated deep shadows, a gentle S-curve.
+ */
+export function defaultGrade(r, g, b) {
+  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  // rgb -> hsv
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d > 1e-6) h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h *= 60;
+  let s = mx > 0 ? d / mx : 0, v = mx;
+  // greens / yellow-greens towards teal
+  if (h > 70 && h < 160) h += 22 * Math.sin((h - 70) / 90 * Math.PI);
+  // vibrance for the mid saturations (neons keep their punch, greys stay grey)
+  s = Math.min(1, s * (1 + 0.4 * (1 - s) * Math.min(1, s * 3)) + 0.04 * s);
+  // deep shadows lose colour
+  s *= 0.9 + 0.1 * Math.min(1, l / 0.25);
+  // hsv -> rgb
+  const c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
+  let rr, gg, bb;
+  if (h < 60) [rr, gg, bb] = [c, x, 0]; else if (h < 120) [rr, gg, bb] = [x, c, 0]; else if (h < 180) [rr, gg, bb] = [0, c, x];
+  else if (h < 240) [rr, gg, bb] = [0, x, c]; else if (h < 300) [rr, gg, bb] = [x, 0, c]; else [rr, gg, bb] = [c, 0, x];
+  rr += m; gg += m; bb += m;
+  // split toning and an S-curve on the luminance
+  const sh = (1 - l) * (1 - l), hi = l * l;
+  rr += -0.012 * sh + 0.04 * hi; gg += 0.006 * sh + 0.014 * hi; bb += 0.026 * sh - 0.03 * hi;
+  const l2 = 0.2126 * rr + 0.7152 * gg + 0.0722 * bb;
+  const curve = l2 + 0.12 * (l2 - 0.5) * (1 - Math.abs(2 * l2 - 1));
+  const k = l2 > 1e-4 ? curve / l2 : 1;
+  return [rr * k, gg * k, bb * k];
+}
+
+
+/** Defaults of scene.addPlume(). Every field of the returned plume is live. */
+export const PLUME_DEFAULTS = {
+  x: 0, y: 0, z: 0, enabled: true,
+  /** height of the column and its width at the source (world px), width at the top as a factor of the base */
+  h: 120, w: 14, spread: 3.2,
+  /** horizontal drift of the top per px of height (wind, + = to the right) */
+  wind: 0.12,
+  /** rise speed of the gas (world px / s), optical density, albedo (linear) */
+  rise: 18, density: 0.6, color: [0.8, 0.84, 0.9],
+  /** 'steam' (white, scatters forward) or 'smoke' (grey, absorbs) */
+  kind: 'steam',
+  /** extra depth sheets: the plume is drawn `sheets` times, spread over `depth` world px of z (volume by layers) */
+  sheets: 1, depth: 8,
+  /** false = unlit (colour shown as is); opacity multiplier; soft 0..1 = less detail and softer edges (smoke right
+   *  in front of the lens, out of focus) */
+  lit: true, alpha: 1, seed: 0, soft: 0,
+};
+const MAX_PLUMES = 128;
 
 /** Defaults merged into scene.fog. */
 const FOG_DEFAULTS = { density: 0.0009, heightFalloff: 0.004, start: 0, max: 0.97, color: null, tint: [1, 1, 1] };
@@ -193,6 +262,19 @@ export function installAtmosphere(engine) {
   scene.onUpdate((time, dt) => particles.update(time, dt));
   engine.particles = particles;
 
+  // --------------------------------------------------------------------------------------------------- plumes
+  scene.plumes = scene.plumes || [];
+  let plumeSeed = 1;
+  /** Add a smoke / steam plume (see PLUME_DEFAULTS). @returns {Object} the live plume */
+  scene.addPlume = (o = {}) => {
+    const pl = Object.assign({}, PLUME_DEFAULTS, o);
+    pl.color = (o.color || PLUME_DEFAULTS.color).slice();
+    if (!o.seed) pl.seed = (plumeSeed++ * 0.6180339887) % 1;
+    scene.plumes.push(pl);
+    return pl;
+  };
+  scene.removePlume = (pl) => { const i = scene.plumes.indexOf(pl); if (i >= 0) scene.plumes.splice(i, 1); };
+
   // -------------------------------------------------------------------------------------------------- targets
   const HDR = [{ format: 'rgba16f', filter: 'linear' }];
   r.addTarget('hdrA', [{ format: 'rgba16f', filter: 'linear', mips: true }]);
@@ -218,6 +300,28 @@ export function installAtmosphere(engine) {
   const glowPyr = pyramid('glow', 6);
   const bloomPyr = pyramid('bloom', 7);
 
+  // ---------------------------------------------------------------------------------------------- grading LUT
+  let lutTex = null, lutFn = defaultGrade;
+  function buildLut() {
+    const N = 32, data = new Uint8Array(N * N * N * 4);
+    for (let b = 0; b < N; b++) for (let g = 0; g < N; g++) for (let rr = 0; rr < N; rr++) {
+      const c = lutFn(rr / (N - 1), g / (N - 1), b / (N - 1));
+      const i = (g * N * N + b * N + rr) * 4;
+      for (let q = 0; q < 3; q++) data[i + q] = Math.max(0, Math.min(255, Math.round(c[q] * 255)));
+      data[i + 3] = 255;
+    }
+    if (!lutTex) lutTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, lutTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, N * N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+  /** Replace the grading function of the LUT: fn(r, g, b) -> [r, g, b], display space 0..1 (rebuilt once). */
+  engine.setLut = (fn) => { lutFn = fn || defaultGrade; if (lutTex) buildLut(); };
+
   // ------------------------------------------------------------------------------------------------- programs
   let P = null;
   function programs() {
@@ -235,7 +339,7 @@ export function installAtmosphere(engine) {
     p.fgPack = fs('atmFgPack', FG_PACK_FS, { u_color: 0, u_g0: 1, u_g3: 2 });
     p.fgBlur = fs('atmFgBlur', FG_BLUR_FS, { u_color: 0, u_coc: 1 });
     p.dofComp = fs('atmDofComp', DOF_COMPOSITE_FS, { u_sharp: 0, u_blur: 1, u_fg: 2 });
-    p.final = fs('atmFinal', FINAL_FS, { u_scene: 0, u_bloom: 1 });
+    p.final = fs('atmFinal', FINAL_FS, { u_scene: 0, u_bloom: 1, u_lut: 2 });
     p.lensOut = fs('atmLens', LENS_FS, { u_src: 0 });
     p.show = fs('atmShow', SHOW_FS, { u_src: 0 });
     p.forward = glx.program('atmForward', SPRITE_VS, FORWARD_FS);
@@ -244,14 +348,29 @@ export function installAtmosphere(engine) {
     p.particle.use().samplers({ u_g3: 3 });
     p.rain = glx.program('atmRain', RAIN_VS, RAIN_FS);
     p.rain.use().samplers({ u_g3: 3 });
+    p.splash = glx.program('atmSplash', SPLASH_VS, SPLASH_FS);
+    p.splash.use().samplers({ u_g3: 3 });   // read in the vertex shader too
+    p.plume = glx.program('atmPlume', PLUME_VS, PLUME_FS);
+    p.plume.use().samplers({ u_g3: 3, u_glow: 5, u_vol: 4 });
     P = p;
     return p;
   }
 
   // ------------------------------------------------------------------------------------- particle / rain buffers
   let instData = new Float32Array(MAX_PARTICLES * 12);
-  let partVao = null, partVbo = null, emptyVao = null;
+  let partVao = null, partVbo = null, emptyVao = null, plumeVao = null, plumeVbo = null;
+  const plumeData = new Float32Array(MAX_PLUMES * 16);
   function initBuffers() {
+    plumeVao = gl.createVertexArray();
+    plumeVbo = gl.createBuffer();
+    gl.bindVertexArray(plumeVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, plumeVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, plumeData.byteLength, gl.DYNAMIC_DRAW);
+    for (let k = 0; k < 4; k++) {
+      gl.enableVertexAttribArray(k);
+      gl.vertexAttribPointer(k, 4, gl.FLOAT, false, 64, k * 16);
+      gl.vertexAttribDivisor(k, 1);
+    }
     partVao = gl.createVertexArray();
     partVbo = gl.createBuffer();
     emptyVao = gl.createVertexArray();
@@ -270,7 +389,7 @@ export function installAtmosphere(engine) {
   const fwList = new SpriteList(gl);
 
   const restore0 = r.restore;
-  r.restore = () => { restore0(); P = null; initBuffers(); fgList.initGL(); fwList.initGL(); };
+  r.restore = () => { restore0(); P = null; lutTex = null; initBuffers(); fgList.initGL(); fwList.initGL(); };
 
   // -------------------------------------------------------------------------------------------- shared uniforms
   const fogColor = [0, 0, 0];
@@ -391,6 +510,7 @@ export function installAtmosphere(engine) {
       if (!(L.volumetric > 0)) continue;
       setLight(p, L, shadows);
       p.f4('u_vol', steps, L.volumetric * post.shafts * SHAFT_GAIN, post.shaftNoise, 0);
+      p.f4('u_rainCur', (post.rainCurtains || 0) * Math.min(1, (scene.rain.intensity || 0) * 2), scene.rain.wind || 0, post.rainSpeed, 0);
       gl.scissor(Math.floor(rects[i * 4] * sx), Math.floor(rects[i * 4 + 1] * sy),
         Math.ceil(rects[i * 4 + 2] * sx) + 1, Math.ceil(rects[i * 4 + 3] * sy) + 1);
       glx.drawFullscreen();
@@ -419,6 +539,7 @@ export function installAtmosphere(engine) {
     glx.bindTex(4, T.vol2.tex[0]);
     glx.bindTex(5, glowPyr[0].tex[0]);
     p.f4('u_mix', post.scatter * glowNorm, 1, post.shaftMax, 0);
+    p.f4('u_look', post.layerAO || 0, post.bleed || 0, post.fogNoise || 0, post.layerAORadius || 3);
     glx.drawFullscreen();
     T.hdrA.generateMips();
   }
@@ -500,6 +621,8 @@ export function installAtmosphere(engine) {
       glx.drawCalls++;
     }
 
+    drawPlumes();
+
     // rain
     const rain = scene.rain;
     const drops = Math.min(20000, Math.round((rain.intensity || 0) * post.rainDrops));
@@ -516,8 +639,74 @@ export function installAtmosphere(engine) {
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, drops);
       glx.drawCalls++;
     }
+    // splashes on the ground
+    const nSplash = Math.min(8000, Math.round((rain.intensity || 0) * (post.splashes || 0)));
+    if (nSplash > 0) {
+      const p = P.splash.use();
+      r.setFrameUniforms(p);
+      setFog(p);
+      setPLights(p);
+      p.f4('u_splash', post.splashPeriod, post.splashSize, post.splashBrightness, 420);
+      p.f4('u_splashBox', -330, 1.08, 0, 0);
+      gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE);
+      gl.bindVertexArray(emptyVao);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nSplash);
+      glx.drawCalls++;
+    }
     gl.bindVertexArray(null);
     gl.disable(gl.BLEND);
+  }
+
+  // plumes: far to near, culled against the frame, one instanced draw
+  const plOrder = [];
+  let glowNormFrame = 1;
+  function drawPlumes() {
+    const list = scene.plumes;
+    if (!list.length || !(post.plumes > 0)) return;
+    plOrder.length = 0;
+    for (const pl of list) {
+      if (!pl.enabled || !(pl.alpha > 0)) continue;
+      const n = Math.max(1, Math.min(4, pl.sheets | 0));
+      for (let k = 0; k < n; k++) {
+        const z = pl.z + (n > 1 ? (k / (n - 1) - 0.5) * pl.depth : 0);
+        const w = (CAM_D + z) / CAM_D;
+        if (w < 0.1) continue;
+        const half = (0.5 * pl.w * Math.max(pl.spread, 1) + Math.abs(pl.wind) * pl.h * 1.5 + 8) / w;
+        const sx = (pl.x - F.camX) / w, sy0 = (pl.y - F.camY) / w - F.shiftY, sy1 = sy0 + pl.h / w;
+        if (sx - half > F.halfW + 8 || sx + half < -F.halfW - 8 || sy0 > F.halfH + 8 || sy1 < -F.halfH - 8) continue;
+        plOrder.push(pl, z, k);
+        if (plOrder.length >= MAX_PLUMES * 3) break;
+      }
+      if (plOrder.length >= MAX_PLUMES * 3) break;
+    }
+    const m = plOrder.length / 3;
+    if (!m) return;
+    const idx = [];
+    for (let i = 0; i < m; i++) idx.push(i);
+    idx.sort((a, b) => plOrder[b * 3 + 1] - plOrder[a * 3 + 1]);
+    for (let j = 0; j < m; j++) {
+      const i = idx[j], pl = plOrder[i * 3], z = plOrder[i * 3 + 1], k = plOrder[i * 3 + 2], o = j * 16;
+      plumeData[o] = pl.x; plumeData[o + 1] = pl.y; plumeData[o + 2] = z; plumeData[o + 3] = pl.h;
+      plumeData[o + 4] = pl.w; plumeData[o + 5] = pl.spread; plumeData[o + 6] = pl.wind; plumeData[o + 7] = pl.density / Math.sqrt(Math.max(1, pl.sheets | 0));
+      plumeData[o + 8] = pl.color[0]; plumeData[o + 9] = pl.color[1]; plumeData[o + 10] = pl.color[2]; plumeData[o + 11] = (pl.seed + k * 0.381966) % 1;
+      plumeData[o + 12] = pl.rise; plumeData[o + 13] = (pl.kind === 'smoke' ? 1 : 0) + 2 * Math.round(Math.max(0, Math.min(1, pl.soft || 0)) * 8); plumeData[o + 14] = pl.lit ? 1 : 0; plumeData[o + 15] = pl.alpha;
+    }
+    const p = P.plume.use();
+    r.setFrameUniforms(p);
+    setFog(p);
+    setPLights(p);
+    p.f4('u_plume', post.plumes, post.plumeGlow, post.plumeShafts, post.plumeLight);
+    p.f1('u_glowNorm', glowNormFrame);
+    p.f4('u_plumeLook', post.plumeDiffuse || 0, post.plumeOpacity || 0, post.plumePuff || 0, 0);
+    glx.bindTex(4, T.vol2.tex[0]);
+    glx.bindTex(5, glowPyr[0].tex[0]);
+    gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    gl.bindVertexArray(plumeVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, plumeVbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, plumeData, 0, m * 16);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, m);
+    glx.drawCalls++;
+    engine.stats.plumes = m;
   }
 
   const BLACK_SKY = { top: [0, 0, 0], horizon: [0, 0, 0], glow: [0, 0, 0], stars: 0 };
@@ -565,7 +754,7 @@ export function installAtmosphere(engine) {
     glx.bindTarget(T.fgBlur);
     glx.bindTex(0, T.fgPack.tex[0]);
     glx.bindTex(1, T.fgPack.tex[1]);
-    p.f4('u_g', Math.max(post.dofMaxNear * F.pxPerRef * 0.25, 1), engine.quality.fgTaps || 72, 0, 0);
+    p.f4('u_g', Math.max(post.dofMaxNear * F.pxPerRef * 0.25, 1), engine.quality.fgTaps || 72, post.fgBokeh || 0, 0);
     glx.drawFullscreen();
 
     p = P.up.use();                       // a small tent pass hides the sampling pattern
@@ -599,16 +788,26 @@ export function installAtmosphere(engine) {
       const nearAtFg = Math.min(post.dofMaxNear, Math.max(post.focusNear - FG_Z, 0) / Math.max(CAM_D + FG_Z, 1) * post.dofNear * post.dof);
       const maxR = Math.max(Math.max(post.dofMaxFar, nearAtFg) * F.pxPerRef * 0.5, 1.5);
       const taps = engine.quality.dofTaps || 56;
-      p.f4('u_g', maxR, Math.max(maxR * maxR / (2 * taps), 0.3), post.bokeh, 0);
+      p.f4('u_g', maxR, Math.max(maxR * maxR / (2 * taps), 0.3), post.bokeh, post.bokehRim || 0);
       glx.drawFullscreen();
+      if (post.bokehRim > 0) {
+        // bokeh 2: a tent pass hides the sampling grain of the brighter discs (into dofIn, free by now)
+        p = P.up.use();
+        glx.bindTarget(T.dofIn);
+        glx.bindTex(0, T.dofOut.tex[0]);
+        p.f2('u_texel', 1 / T.dofOut.w, 1 / T.dofOut.h);
+        p.f1('u_gain', 1);
+        glx.drawFullscreen();
+      }
     }
+    const blurTex = dofOn && post.bokehRim > 0 ? T.dofIn.tex[0] : T.dofOut.tex[0];
     p = P.dofComp.use();
     glx.bindTarget(T.hdrA);
     r.setFrameUniforms(p);
     setDof(p);
     glx.bindTex(0, T.hdrB.tex[0]);
-    glx.bindTex(1, T.dofOut.tex[0]);
-    glx.bindTex(2, fgTex || T.dofOut.tex[0]);
+    glx.bindTex(1, blurTex);
+    glx.bindTex(2, fgTex || blurTex);
     p.f4('u_k', F.pxPerRef, fgTex ? 1 : 0, dofOn ? 1 : 0, 0);
     glx.drawFullscreen();
   }
@@ -632,6 +831,7 @@ export function installAtmosphere(engine) {
     pickLights();
 
     const glowNorm = buildPyramid(glowPyr, glowPyr.length, T.sceneHDR.tex[0], F.w, F.h, null, 1.7);
+    glowNormFrame = glowNorm;
     if (view === 'glow') return show(glowPyr[0].tex[0], ex * glowNorm, false);
     stageShafts();
     if (view === 'shafts') return show(T.vol2.tex[0], ex, false);
@@ -663,6 +863,9 @@ export function installAtmosphere(engine) {
     p.v3('u_shadowTint', post.shadowTint);
     p.v3('u_highTint', post.highTint);
     p.v3('u_lift', post.lift);
+    if (post.lut > 0 && !lutTex) buildLut();
+    if (lutTex) glx.bindTex(2, lutTex);
+    p.f1('u_lutMix', lutTex ? Math.min(1, post.lut || 0) : 0);
     glx.drawFullscreen();
 
     // the cine lens (lens.js): screen pixel -> graded internal picture, then aberration, vignette, grain
@@ -675,6 +878,7 @@ export function installAtmosphere(engine) {
     p.f4('u_ls', L ? L.shiftOut : F.shiftY, F.shiftY, CAM_D, L && L.on ? 1 : 0);
     p.f4('u_li', 1 / (2 * F.halfW), 1 / (2 * F.halfH), F.w, F.h);
     p.f4('u_fin', post.vignette, post.grain, post.chroma * F.pxPerRef, (F.time * 7.31) % 1);
+    p.f1('u_lens2', post.filmGrain || 0);
     glx.drawFullscreen();
     return undefined;
   }
