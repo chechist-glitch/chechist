@@ -75,14 +75,17 @@ export function createDestruct(engine, opts = {}) {
   sys.phys = createPhysics(sys, { max: opts.maxBodies || 1500 });
   sys.fx = createFx(sys, { maxLights: opts.maxLights });
   const atlas = sys.atlas, phys = sys.phys, fx = sys.fx;
-  const queue = [];          // pieces waiting to be spawned: { target, cells, vx, vy, vz, va, ratio }
+  const queue = [];          // pieces waiting to be spawned: { t, cells, vx, vy, vz, va, cavity, big } -> { cap, ... }
   const enqueue = (q) => {
-    const cap = capture(q.t, q.cells, q.cavity);
+    const cap = capture(q.t, q.cells, q.cavity, q.big);
     if (!cap) return;
     q.cap = cap;
     q.cells = null;
     queue.push(q);
   };
+  const MAX_CHUNKS = opts.maxChunks || 24;
+  let chunksAlive = 0;
+  const chunkPool = new Map();   // 'WxH' -> free textures of that size
   const timers = [];         // { t, fn }
   const perFrame = opts.piecesPerFrame || 120;
   const budgetMs = opts.spawnBudgetMs || 1.5;
@@ -133,7 +136,7 @@ export function createDestruct(engine, opts = {}) {
    * Take cells out of their slab NOW (the hole shows this frame) and keep a copy of their pixels for the piece,
    * which is made later (spawnPiece, within the per-frame budget). Returns the copy, or null for crumbs.
    */
-  function capture(t, cells, cavity) {
+  function capture(t, cells, cavity, big) {
     const { cBox, fw } = t;
     let bx0 = 1e9, by0 = 1e9, bx1 = -1, by1 = -1, n = 0;
     for (const c of cells) {
@@ -144,7 +147,7 @@ export function createDestruct(engine, opts = {}) {
     }
     const w = bx1 - bx0 + 1, h = by1 - by0 + 1;
     // crumbs (a few texels) are not worth a body: they go as dust
-    if (n < 5 || w > 30 || h > 30) { for (const c of cells) t.removeCell(c, cavity); return null; }
+    if (n < 5 || (!big && (w > 30 || h > 30))) { for (const c of cells) t.removeCell(c, cavity); return null; }
     const As = t.sd.albedo, Ns = t.sd.normal, Es = t.sd.emissive;
     let mBest = t.cMat[cells[0]], nBest = 0, minCode = 255;
     for (const c of cells) if (t.cN[c] > nBest) { nBest = t.cN[c]; mBest = t.cMat[c]; }
@@ -165,14 +168,15 @@ export function createDestruct(engine, opts = {}) {
         const o = ((ty - by0) * w + dx) * 12;
         px[o] = As[si]; px[o + 1] = As[si + 1]; px[o + 2] = As[si + 2]; px[o + 3] = 255;
         px[o + 4] = t.sx > 0 ? Ns[si] : 255 - Ns[si]; px[o + 5] = Ns[si + 1]; px[o + 6] = Ns[si + 2];
-        // its own little volume: the material's thickness + what it stood out of the piece's lowest texel (max 2)
-        px[o + 7] = 4 * (cm.thick + Math.min(2, Math.round((Ns[si + 3] - minCode) * t.levelScale)));
+        // its own little volume: the material's thickness + what it stood out of the piece's lowest texel (max 2,
+        // a chunk keeps up to 5 levels of its relief)
+        px[o + 7] = 4 * (cm.thick + Math.min(big ? 5 : 2, Math.round((Ns[si + 3] - minCode) * t.levelScale)));
         const ek = popped ? 0 : 0.3;
         px[o + 8] = Es[si] * ek; px[o + 9] = Es[si + 1] * ek; px[o + 10] = Es[si + 2] * ek;
       }
     }
     t.texelXY((bx0 + bx1) / 2, (by0 + by1) / 2, tmp);
-    const cap = { w, h, px, mat: mBest, x: tmp.x, y: tmp.y, z: t.zOfCode(minCode), tw: t.texelWorld };
+    const cap = { w, h, px, mat: mBest, x: tmp.x, y: tmp.y, z: t.zOfCode(minCode), tw: t.texelWorld, big: !!big };
     for (const c of cells) t.removeCell(c, cavity);
     return cap;
   }
@@ -200,6 +204,126 @@ export function createDestruct(engine, opts = {}) {
     if (i < 0) { atlas.free(cell); return -1; }
     sys.stats.spawned++;
     return i;
+  }
+
+  // ------------------------------------------------------------------------------------------------ chunks
+  /** A texture of at least w x h texels for a chunk, from the pool (sizes in steps of 32, so they are reused). */
+  function takeChunkTex(w, h) {
+    const W = Math.ceil((w + 2) / 32) * 32, H = Math.ceil((h + 2) / 32) * 32, key = W + 'x' + H;
+    const free = chunkPool.get(key);
+    if (free && free.length) return free.pop();
+    const sd = createSpriteData(W, H);
+    for (let k = 3; k < sd.normal.length; k += 4) sd.normal[k] = 0;
+    sd.frames = [{ x: 0, y: 0, w: W, h: H, ax: W / 2, ay: H / 2 }];
+    sd.relief = { scale: 0.25, max: 0 };
+    sd.name = 'trozo';
+    const tex = engine.createTexture(sd);
+    tex._poolKey = key;
+    return tex;
+  }
+  sys._releaseChunk = (tex) => {
+    chunksAlive--;
+    const sd = tex.data;
+    sd.albedo.fill(0); sd.emissive.fill(0);
+    for (let k = 0; k < sd.normal.length; k += 4) { sd.normal[k] = 128; sd.normal[k + 1] = 128; sd.normal[k + 2] = 0; sd.normal[k + 3] = 0; }
+    if (!chunkPool.has(tex._poolKey)) chunkPool.set(tex._poolKey, []);
+    chunkPool.get(tex._poolKey).push(tex);
+  };
+
+  /** A captured big piece becomes ONE body with a texture of its own (it tips over, lands, maybe breaks up). */
+  function spawnChunk(cap, vx, vy, vz, va) {
+    const { w, h, px } = cap;
+    const tex = takeChunkTex(w, h), D = tex.data, DW = D.w;
+    const ox = (DW - w) >> 1, oy = (D.h - h) >> 1;
+    for (let y = 0; y < h; y++) {
+      let o = y * w * 12, di = ((oy + y) * DW + ox) * 4;
+      for (let x = 0; x < w; x++, o += 12, di += 4) {
+        if (!px[o + 3]) continue;
+        D.albedo[di] = px[o]; D.albedo[di + 1] = px[o + 1]; D.albedo[di + 2] = px[o + 2]; D.albedo[di + 3] = 255;
+        D.normal[di] = px[o + 4]; D.normal[di + 1] = px[o + 5]; D.normal[di + 2] = px[o + 6]; D.normal[di + 3] = px[o + 7];
+        D.emissive[di] = px[o + 8]; D.emissive[di + 1] = px[o + 9]; D.emissive[di + 2] = px[o + 10];
+      }
+    }
+    // upload what this piece covers plus what the last one left there (a pooled texture is cleared in memory only)
+    const u = tex._used, r = u ? { x: Math.min(u.x, ox), y: Math.min(u.y, oy), w: 0, h: 0 } : { x: ox, y: oy, w: 0, h: 0 };
+    r.w = Math.max(u ? u.x + u.w : 0, ox + w) - r.x; r.h = Math.max(u ? u.y + u.h : 0, oy + h) - r.y;
+    engine.updateTexture(tex, D, r);
+    tex._used = { x: ox, y: oy, w, h };
+    const tw = cap.tw, m = MATERIAL_LIST[cap.mat];
+    chunksAlive++;
+    const i = phys.add({ x: cap.x, y: cap.y, z: cap.z, vx, vy, vz, a: 0, va, hw: w * tw * 0.5, hh: h * tw * 0.5, mat: cap.mat, cell: -1, tex,
+      texelWorld: tw, brittle: m.fracture === 'crumble' || m.fracture === 'shatter' || m.fracture === 'splinter' });
+    if (i < 0) { sys._releaseChunk(tex); return -1; }
+    sys.stats.spawned++;
+    return i;
+  }
+
+  /**
+   * A brittle chunk landed hard: it breaks up into pieces of about a brick (its own pixels, cut on a grid of
+   * its material's cell size), that carry on with its motion plus a burst, and puffs of its dust.
+   */
+  sys._shatter = (i, impact) => {
+    const b = phys.body(i);
+    if (!b || !b.tex) return false;
+    const D = b.tex.data, W = D.w, H = D.h, m = MATERIAL_LIST[b.mat];
+    const gw = Math.max(4, Math.min(10, m.cell[0] + 2)), gh = Math.max(4, Math.min(10, m.cell[1] + 3));
+    const c = Math.cos(b.a), s = Math.sin(b.a), tw = b.texelWorld;
+    phys.remove(i);
+    let n = 0;
+    for (let ty = 0; ty < H; ty += gh) for (let tx = 0; tx < W; tx += gw) {
+      const w = Math.min(gw, W - tx), h = Math.min(gh, H - ty);
+      const px = new Uint8Array(w * h * 12);
+      let k = 0;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const si = ((ty + y) * W + tx + x) * 4, o = (y * w + x) * 12;
+        if (!D.albedo[si + 3]) continue;
+        k++;
+        px[o] = D.albedo[si]; px[o + 1] = D.albedo[si + 1]; px[o + 2] = D.albedo[si + 2]; px[o + 3] = 255;
+        px[o + 4] = D.normal[si]; px[o + 5] = D.normal[si + 1]; px[o + 6] = D.normal[si + 2]; px[o + 7] = Math.min(D.normal[si + 3], 4 * (m.thick + 2));
+        px[o + 8] = D.emissive[si]; px[o + 9] = D.emissive[si + 1]; px[o + 10] = D.emissive[si + 2];
+      }
+      if (k < 5) continue;
+      // where this tile is in the world: rotate its offset from the chunk centre (the frame is drawn about its centre)
+      const ux = (tx + w / 2 - W / 2) * tw, uy = (H / 2 - ty - h / 2) * tw;
+      const X = b.x + ux * c - uy * s, Y = b.y + ux * s + uy * c;
+      const sp = 40 + impact * 0.35 * rnd();
+      const ang = Math.atan2(uy, ux) + (rnd() - 0.5);
+      queue.push({ cap: { w, h, px, mat: b.mat, x: X, y: Math.max(Y, b.y - b.hh * 0.3), z: b.z + (rnd() - 0.5) * 6, tw },
+        vx: b.vx * 0.6 + Math.cos(ang) * sp, vy: Math.abs(Math.sin(ang)) * sp * 0.6 + 20 * rnd(), vz: b.vz * 0.6 + (rnd() - 0.5) * 50, va: (rnd() - 0.5) * 14 });
+      n++;
+    }
+    if (m.dust) fx.dust(b.x, b.y - b.hh * 0.5, b.z - 2, Math.min(14, 2 + n >> 1), m.dust, 14, Math.max(b.hw, 10));
+    if (m.fracture === 'shatter') fx.glitter(b.x, b.y, b.z, Math.min(30, n * 2));
+    emit('break', { target: null, material: m, count: n });
+    return true;
+  };
+
+  /**
+   * A loose component of a target falls: a small clump as one atlas piece, a big one WHOLE as a chunk (a lamp
+   * post, a sign, a slab of wall: it tips over and lands, brittle ones break up), else (too big, or too many
+   * chunks about) it crumbles into its cells. push = [vx, vy, vz] of a blast that set it loose.
+   */
+  function fall(t, comp, push) {
+    let bx0 = 1e9, by0 = 1e9, bx1 = -1, by1 = -1, n = 0;
+    for (const c of comp) {
+      const b = c * 4;
+      bx0 = Math.min(bx0, t.cBox[b]); by0 = Math.min(by0, t.cBox[b + 1]); bx1 = Math.max(bx1, t.cBox[b + 2]); by1 = Math.max(by1, t.cBox[b + 3]);
+      n += t.cN[c];
+    }
+    const m = MATERIAL_LIST[t.cMat[comp[0]]];
+    const w = bx1 - bx0 + 1, h = by1 - by0 + 1;
+    const pv = push || [0, 0, 0];
+    if (w < 28 && h < 28 && comp.length <= 8 && m.fracture !== 'shatter') {
+      enqueue({ t, cells: comp, vx: pv[0] + (rnd() - 0.5) * 30, vy: pv[1] + rnd() * 10, vz: pv[2] + (rnd() - 0.5) * 30, va: (rnd() - 0.5) * 3, cavity: false });
+      return;
+    }
+    if (w <= 320 && h <= 384 && n >= 40 && chunksAlive < MAX_CHUNKS && m.fracture !== 'shatter') {
+      // it tips over the way the blast pushed it (or either way)
+      const dir = Math.abs(pv[0]) > 5 ? Math.sign(pv[0]) : (rnd() < 0.5 ? -1 : 1);
+      enqueue({ t, cells: comp, big: true, vx: pv[0] + dir * (10 + 20 * rnd()), vy: pv[1] + 10 * rnd(), vz: pv[2] - 10 * rnd(), va: -dir * (0.4 + 0.8 * rnd()), cavity: false });
+      return;
+    }
+    for (const c of comp) enqueue({ t, cells: [c], vx: pv[0] + (rnd() - 0.5) * 40, vy: pv[1] + rnd() * 20, vz: pv[2] + (rnd() - 0.5) * 40 - 10, va: (rnd() - 0.5) * 8, cavity: false });
   }
 
   /**
@@ -257,23 +381,9 @@ export function createDestruct(engine, opts = {}) {
     }
   }
 
-  /** Loose components after a support check: fall where they are. */
+  /** Loose components after a support check: they fall where they are (fall()). */
   function queueFalling(t) {
-    const comps = t.support();
-    for (const comp of comps) {
-      // a small clump falls as one piece, a bigger one crumbles into its cells
-      let bx0 = 1e9, by0 = 1e9, bx1 = -1, by1 = -1;
-      for (const c of comp) {
-        const b = c * 4;
-        bx0 = Math.min(bx0, t.cBox[b]); by0 = Math.min(by0, t.cBox[b + 1]); bx1 = Math.max(bx1, t.cBox[b + 2]); by1 = Math.max(by1, t.cBox[b + 3]);
-      }
-      const m = MATERIAL_LIST[t.cMat[comp[0]]];
-      if (bx1 - bx0 < 28 && by1 - by0 < 28 && comp.length <= 8 && m.fracture !== 'shatter') {
-        enqueue({ t, cells: comp, vx: (rnd() - 0.5) * 30, vy: rnd() * 10, vz: (rnd() - 0.5) * 30, va: (rnd() - 0.5) * 3, cavity: false });
-      } else {
-        for (const c of comp) enqueue({ t, cells: [c], vx: (rnd() - 0.5) * 40, vy: rnd() * 20, vz: (rnd() - 0.5) * 40 - 10, va: (rnd() - 0.5) * 8, cavity: false });
-      }
-    }
+    for (const comp of t.support()) fall(t, comp, null);
   }
 
   // ------------------------------------------------------------------------------------------------ reactions
@@ -353,6 +463,7 @@ export function createDestruct(engine, opts = {}) {
     const sprites = g ? g.targets.map((x) => x.sprite) : [t.sprite];
     const pool = g ? g.lights : t.group ? t.group.lights : t.lights;
     const lights = g ? pool : pool.filter((l) => l.x >= t.X0 - 4 && l.x <= t.X1 + 4 && l.y >= t.Y0 - 4 && l.y <= t.Y1 + 4);
+    for (const l of lights) l._out = true;
     const set = (e, li) => { for (const s of sprites) { s.emissive = e; s.driver = null; } for (const l of lights) l.enabled = li; };
     set(2.2, true);
     later(0.05, () => set(0.15, false));
@@ -360,6 +471,83 @@ export function createDestruct(engine, opts = {}) {
     later(0.17, () => set(0.3, false));
     later(0.24, () => { set(0, false); fx.sparks(tmp.x, tmp.y, tmp.z, 12, [col[0] * 3, col[1] * 3, col[2] * 3], 120, 0.2); });
     emit('pop', { target: t });
+  }
+
+  /**
+   * The lights that sit on a slab (a lamp head, a shop's sign, the lamps of a stall) remember the texel under them
+   * before the first edit; when that texel is knocked off (or falls away with its part), the light goes out with a
+   * spark and a stutter.
+   */
+  function initLights(t) {
+    t._lw = [];
+    const pool = t.group ? t.group.lights : t.lights;
+    if (!pool || !pool.length) return;
+    const q = { x: 0, y: 0 }, A = t.sd.albedo;
+    for (const l of pool) {
+      t.worldToTexel(l.x, l.y, q);
+      const cx = Math.floor(q.x), cy = Math.floor(q.y);
+      let best = null, bd = 1e9;
+      for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) {
+        const tx = cx + dx, ty = cy + dy, d = dx * dx + dy * dy;
+        if (tx < 0 || ty < 0 || tx >= t.fw || ty >= t.fh || d >= bd || !A[t.sheetIndex(tx, ty) + 3]) continue;
+        best = [tx, ty]; bd = d;
+      }
+      if (best) t._lw.push({ l, tx: best[0], ty: best[1] });
+    }
+  }
+  function watchLights(t) {
+    const A = t.sd.albedo;
+    for (const w of t._lw) {
+      const l = w.l;
+      if (l._out || A[t.sheetIndex(w.tx, w.ty) + 3]) continue;
+      l._out = true;
+      const c = l.color || [1, 0.8, 0.5], mx = Math.max(c[0], c[1], c[2], 1e-3);
+      fx.zap(l.x, l.y, l.z, [c[0] / mx, c[1] / mx, c[2] / mx], 0.6);
+      const i0 = l.intensity;
+      l.intensity = i0 * 1.8;
+      later(0.05, () => { l.enabled = false; });
+      later(0.1, () => { l.enabled = true; l.intensity = i0 * 0.6; });
+      later(0.16, () => { l.enabled = false; });
+    }
+  }
+
+  /** What a slab must remember before its first edit: the lights on it, the things hung on it. */
+  function firstLook(t) { initLights(t); initHung(t); }
+
+  /**
+   * THINGS FIXED TO A WALL (signs, screens, awnings, wall fixtures) hang on the building slab behind them: a few
+   * points of their box where the wall is solid behind them are their brackets. When the wall under (almost) all
+   * the brackets of one has been knocked away, it comes off WHOLE (a chunk: it tips, falls, maybe breaks up).
+   */
+  const HANGS = { sign: 1, screen: 1, fixture: 1, cloth: 1 };
+  function initHung(t) {
+    t._hung = [];
+    if (t.kind !== 'building') return;
+    for (const a of sys.targets) {
+      if (!HANGS[a.kind] || a._host || a.zBase > t.zBase + 2 || a.X1 < t.X0 || a.X0 > t.X1 || a.Y1 < t.Y0 || a.Y0 > t.Y1) continue;
+      const hold = [];
+      for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) {
+        const X = a.X0 + (a.X1 - a.X0) * (0.2 + 0.3 * i), Y = a.Y0 + (a.Y1 - a.Y0) * (0.2 + 0.3 * j);
+        if (t.solidAt(X, Y)) hold.push(X, Y);
+      }
+      if (hold.length < 4) continue;
+      a._host = t; a._hold = hold;
+      t._hung.push(a);
+    }
+  }
+  function checkHung(t) {
+    for (const a of t._hung) {
+      if (a._fell) continue;
+      let n = 0;
+      for (let k = 0; k < a._hold.length; k += 2) if (t.solidAt(a._hold[k], a._hold[k + 1])) n++;
+      if (n > (a._hold.length >> 1) * 0.25) continue;
+      a._fell = true;
+      a.prepare();
+      if (!a._lw) firstLook(a);
+      const comp = [];
+      for (let c = 0; c < a.nc; c++) if (a.cAlive[c] && !a.cCavity[c]) comp.push(c);
+      if (comp.length) fall(a, comp, [(rnd() - 0.5) * 40, 10, -20]);
+    }
   }
 
   /** An explosive target was hit hard enough: gas goes off after a short hiss, a car burns first. */
@@ -395,6 +583,7 @@ export function createDestruct(engine, opts = {}) {
     if (X + rEff < t.X0 || X - rEff > t.X1 || Y + rEff < t.Y0 || Y - rEff > t.Y1) return false;
     const eEff = energy * (isImpact ? 1 : Math.pow(rEff / R, 1.5));
     t.prepare();
+    if (!t._lw) firstLook(t);
     t.worldToTexel(X, Y, tmp2);
     const rTex = rEff / t.texelWorld;
     const out = { loose: [], dust: [], dent: [], peak: 0, _in: null };
@@ -416,7 +605,10 @@ export function createDestruct(engine, opts = {}) {
       for (const comp of comps) {
         const cs = comp.filter((c) => !out._in.has(c));
         if (!cs.length) continue;
-        for (const c of cs) enqueue({ t, cells: [c], vx: (rnd() - 0.5) * 40, vy: rnd() * 20, vz: (rnd() - 0.5) * 30 - 10, va: (rnd() - 0.5) * 8, cavity: false });
+        // pushed away from the blast, harder the nearer it was
+        t.cellWorld(cs[0], tmp);
+        const dx = tmp.x - X, dy = tmp.y - Y, d = Math.hypot(dx, dy) + 1, k = isImpact ? 10 : 90 * Math.max(0, 1 - d / (R * 2.5));
+        fall(t, cs, [dx / d * k, Math.max(0, dy / d) * k * 0.5, (Z < t.zBase ? 1 : -1) * k * 0.3]);
       }
     }
     return true;
@@ -448,6 +640,8 @@ export function createDestruct(engine, opts = {}) {
     while (job.i < near.length) {
       if (job.i > 0 && performance.now() - t0 > budget) return false;
       const { t, dz } = near[job.i];
+      // a slab whose cells are not built yet is built over the next frames (a big wall takes ~20 ms in all)
+      if (!t.ready && !t.prepareSome(Math.max(0.5, budget - (performance.now() - t0)))) return false;
       let shield = 1;
       if (dz > 0.5) {
         const behind = Z < t.zFront;
@@ -562,6 +756,7 @@ export function createDestruct(engine, opts = {}) {
       const xa = Math.min(e.x0, e.x1) - w, xb = Math.max(e.x0, e.x1) + w, ya = Math.min(e.y0, e.y1) - w, yb = Math.max(e.y0, e.y1) + w;
       if (xb < t.X0 || xa > t.X1 || yb < t.Y0 || ya > t.Y1) continue;
       t.prepare();
+      if (!t._lw) firstLook(t);
       const a = t.worldToTexel(e.x0, e.y0, { x: 0, y: 0 }), b = t.worldToTexel(e.x1, e.y1, { x: 0, y: 0 });
       const out = { loose: [], dust: [], dent: [], peak: 0 };
       t.cutCells(a.x, a.y, b.x, b.y, w / t.texelWorld, out);
@@ -605,7 +800,29 @@ export function createDestruct(engine, opts = {}) {
   }
 
   /** Build the material maps / cells / bonds of every target now (load time), instead of on the first hit. */
-  function prepareAll() { for (const t of sys.targets) t.prepare(); }
+  function prepareAll() { for (const t of sys.targets) { t.prepare(); if (!t._lw) firstLook(t); } }
+
+  /**
+   * Idle time: build the cells of the targets nearest the camera that are not ready yet, for at most `ms` (one
+   * target at least), so the first grenade near them does not pay for it. Called by update() when nothing is
+   * pending (opts.idlePrepare, default 1 ms; 0 = off). Returns how many targets are still waiting.
+   */
+  let idleList = [], idleKnown = 0, idleSort = 0;
+  function prepareIdle(ms) {
+    if (idleKnown !== sys.targets.length) { idleList = sys.targets.filter((t) => !t.ready); idleKnown = sys.targets.length; idleSort = 0; }
+    while (idleList.length && idleList[idleList.length - 1].ready) idleList.pop();
+    if (!idleList.length) return 0;
+    const t0 = performance.now(), cx = engine.camera.x;
+    // nearest the camera first (re-sorted now and then: the camera moves slowly compared with this)
+    if (--idleSort <= 0) { idleList.sort((a, b) => Math.abs((b.X0 + b.X1) / 2 - cx) - Math.abs((a.X0 + a.X1) / 2 - cx)); idleSort = 30; }
+    // (a big wall is built over several calls: at most ms of it each time)
+    do {
+      const t = idleList[idleList.length - 1];
+      if (t.prepareSome(ms - (performance.now() - t0))) { idleList.pop(); if (!t._lw) firstLook(t); }
+    } while (idleList.length && performance.now() - t0 < ms);
+    return idleList.length;
+  }
+  const idleMs = opts.idlePrepare === undefined ? 1 : opts.idlePrepare;
 
   function update(dt) {
     const t0 = performance.now();
@@ -623,7 +840,7 @@ export function createDestruct(engine, opts = {}) {
     // pieces: at most perFrame, and no more than ~1.5 ms of copying per frame (the rest waits for the next frames)
     while (queue.length && n < perFrame && (n < 12 || performance.now() - tq < budgetMs)) {
       const q = queue.shift();
-      spawnPiece(q.cap, q.vx, q.vy, q.vz, q.va);
+      if (q.cap.big) spawnChunk(q.cap, q.vx, q.vy, q.vz, q.va); else spawnPiece(q.cap, q.vx, q.vy, q.vz, q.va);
       n++;
     }
     // what lost its support this frame falls
@@ -634,6 +851,7 @@ export function createDestruct(engine, opts = {}) {
     const tf = performance.now();
     // holes: at most uploadBudget texels a frame (the rest shows a frame later), always one target at least
     let area = 0;
+    for (const t of sys._dirty) { if (t._lw && t._lw.length) watchLights(t); if (t._hung && t._hung.length) checkHung(t); }
     for (const t of sys._dirty) {
       if (area > 0 && area + t.dirtyArea > uploadBudget) continue;
       area += t.dirtyArea;
@@ -646,6 +864,8 @@ export function createDestruct(engine, opts = {}) {
     st.awake = phys.awake; st.asleep = phys.asleep; st.bodies = phys.awake + phys.asleep; st.pending = queue.length + jobs.length; st.fires = fx.fires;
     st.cpuMs = performance.now() - t0;
     if (st.cpuMs > st.peakMs) st.peakMs = st.cpuMs;
+    // idle: get the cells of the slabs near the camera ready before they are hit
+    if (idleMs > 0 && !jobs.length && !queue.length && st.cpuMs < 3) { const ti = performance.now(); st.unprepared = prepareIdle(idleMs); st.idleMs = performance.now() - ti; }
   }
 
   /**
@@ -691,7 +911,7 @@ export function createDestruct(engine, opts = {}) {
   if (opts.autoUpdate !== false) engine.scene.onUpdate((time, dt) => update(dt));
 
   return {
-    explode, impact, cut, update, register, throwGrenade, pick, prepareAll,
+    explode, impact, cut, update, register, throwGrenade, pick, prepareAll, prepareIdle,
     on(name, fn) { (listeners[name] || (listeners[name] = [])).push(fn); return fn; },
     off(name, fn) { const l = listeners[name]; if (l) { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); } },
     /** live numbers: bodies (awake + asleep), pending pieces, uploads, cpuMs of the last update, explosions ... */

@@ -12,8 +12,9 @@
 //   between neighbours, top for cloth that hangs, both ends for cables) are anchors. After damage, a BFS from the
 //   anchors over live cells and unbroken bonds finds everything still held; the rest are loose components
 //   that fall (index.js turns them into debris).
-// HOLES. Removed texels are cleared in the sprite's OWN copy of its SpriteData (cloned on first hit: instances of
-//   the kit may share pixels) and uploaded with engine.updateTexture once per frame, as a few dirty rectangles.
+// HOLES. Removed texels are cleared in the sprite's OWN copy of its frame (copied on the first edit: instances of
+//   the kit may share pixels, the slabs of a street share atlas sheets) and uploaded with engine.updateTexture once
+//   per frame, as a few dirty rectangles.
 //   Walls hollow out in two stages: a cell knocked off leaves a CAVITY (the broken core of the wall at level 0, deep
 //   behind the wall face) and only a second / stronger hit goes THROUGH, showing the layers behind (the room
 //   behind the shop window, the back street).
@@ -23,7 +24,7 @@
 //   Z = layer.z + sprite.dz - level * (1 + gap) * k / p          (p = parallax(layer.z), k = sprite.scale)
 
 import { parallax } from '../constants.js';
-import { MATERIAL_LIST, MATERIALS, classifyTexel, pieceRule } from './materials.js';
+import { MATERIAL_LIST, MATERIALS, classifyLUT, pieceRule } from './materials.js';
 import { createSpriteData } from '../art/spritedata.js';
 
 const ANCHORS = {
@@ -35,8 +36,10 @@ const ANCHORS = {
   explosive: { bottom: true },
   vehicle: { bottom: true },
   prop: { bottom: true },
+  fixture: { top: true, sides: true, bottom: true },
 };
-/** loose components bigger than this (cells) are held anyway (a facade does not fall over in one piece) */
+/** loose components of a BUILDING bigger than this (cells) are held anyway (a facade does not fall over in one piece);
+ *  anything else (a lamp post, a sign, an awning) falls whole however big */
 const HOLD_CELLS = 260;
 /** tile size (texels) of the grid of cells that blasts look up */
 const GRID = 16;
@@ -49,45 +52,48 @@ const hash2 = (x, y, s) => {
   return (h >>> 8) / 16777216;
 };
 
-/** Pattern key of texel (x, y) for a material: texels with the same key (and material) form one cell. */
-function patternKey(m, x, y, seed) {
+/**
+ * The pattern of a material over a frame of fw x fh texels: a function (x, y) -> key (under 2^22); texels with the
+ * same key (and material) form one cell. Bricks in courses, splinters and strips with a random offset per column, a
+ * grid, or Voronoi chunks from a jittered grid of seeds (glass shards stretched along a random direction per seed).
+ * The seeds and offsets are computed once per frame, not per texel.
+ */
+function makeKeyer(m, seed, fw, fh) {
   const [cw, ch] = m.cell;
   switch (m.pattern) {
-    case 'brick': {
-      const row = Math.floor(y / ch);
-      const off = (row & 1) ? cw >> 1 : 0;
-      return row * 4096 + Math.floor((x + off) / cw) + 2048;
-    }
-    case 'splinter': {
-      const col = Math.floor(x / cw);
-      const off = Math.floor(hash2(col, 7, seed) * ch);
-      return Math.floor((y + off) / ch) * 4096 + col + 2048;
-    }
+    case 'brick':
+      return (x, y) => { const row = (y / ch) | 0; return row * 4096 + (((x + ((row & 1) ? cw >> 1 : 0)) / cw) | 0) + 2048; };
+    case 'splinter':
     case 'strips': {
-      const col = Math.floor(x / cw);
-      const off = Math.floor(hash2(col, 3, seed) * ch);
-      return Math.floor((y + off) / ch) * 4096 + col + 2048;
+      const k = m.pattern === 'splinter' ? 7 : 3, cols = Math.ceil(fw / cw) + 1, off = new Int32Array(cols);
+      for (let c = 0; c < cols; c++) off[c] = Math.floor(hash2(c, k, seed) * ch);
+      return (x, y) => { const col = (x / cw) | 0; return (((y + off[col]) / ch) | 0) * 4096 + col + 2048; };
     }
     case 'grid':
-      return Math.floor(y / ch) * 4096 + Math.floor(x / cw) + 2048;
+      return (x, y) => ((y / ch) | 0) * 4096 + ((x / cw) | 0) + 2048;
     case 'voronoi':
     default: {
-      // jittered grid of seeds, nearest seed wins; glass shards are stretched along a random direction per seed
-      const S = cw, gx = Math.floor(x / S), gy = Math.floor(y / S);
-      let best = 1e9, bk = 0;
-      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
-        const cx = gx + i, cy = gy + j;
-        const px = (cx + 0.15 + 0.7 * hash2(cx, cy, seed)) * S, py = (cy + 0.15 + 0.7 * hash2(cx, cy, seed + 1)) * S;
-        let dx = x + 0.5 - px, dy = y + 0.5 - py;
-        if (m.fracture === 'shatter' || m.fracture === 'pop') {
-          const a = hash2(cx, cy, seed + 2) * Math.PI, c = Math.cos(a), s = Math.sin(a);
-          const u = dx * c + dy * s, v = -dx * s + dy * c;
-          dx = u * 0.55; dy = v * 1.4;
-        }
-        const d = dx * dx + dy * dy;
-        if (d < best) { best = d; bk = (cy + 1024) * 4096 + (cx + 2048); }
+      // seeds of the grid cells -1 .. n in both directions (table index = cell + 1)
+      const S = cw, gw = Math.ceil(fw / S) + 3, gh = Math.ceil(fh / S) + 3, n = gw * gh;
+      const PX = new Float32Array(n), PY = new Float32Array(n), C = new Float32Array(n), SN = new Float32Array(n);
+      const stretch = m.fracture === 'shatter' || m.fracture === 'pop';
+      for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
+        const cx = i - 1, cy = j - 1, q = j * gw + i;
+        PX[q] = (cx + 0.15 + 0.7 * hash2(cx, cy, seed)) * S; PY[q] = (cy + 0.15 + 0.7 * hash2(cx, cy, seed + 1)) * S;
+        if (stretch) { const a = hash2(cx, cy, seed + 2) * Math.PI; C[q] = Math.cos(a); SN[q] = Math.sin(a); }
       }
-      return bk;
+      return (x, y) => {
+        const gx = (x / S) | 0, gy = (y / S) | 0;
+        let best = 1e9, bk = 0;
+        for (let j = 0; j <= 2; j++) for (let i = 0; i <= 2; i++) {
+          const q = (gy + j) * gw + gx + i;
+          let dx = x + 0.5 - PX[q], dy = y + 0.5 - PY[q];
+          if (stretch) { const u = dx * C[q] + dy * SN[q], v = -dx * SN[q] + dy * C[q]; dx = u * 0.55; dy = v * 1.4; }
+          const d = dx * dx + dy * dy;
+          if (d < best) { best = d; bk = q; }
+        }
+        return bk;
+      };
     }
   }
 }
@@ -179,47 +185,78 @@ export class Target {
   }
 
   // ------------------------------------------------------------------------------------------------ preparation
-  /** Own the pixels (clone the SpriteData on first use) and build the material map, the cells and the bonds. */
+  /**
+   * Copy on write: before the first edit, the sprite gets its OWN texture holding only its frame (the pixels of
+   * the kit may be shared by other instances, and the slabs of a street share atlas sheets of up to 2048 x 4096).
+   * The sprite object is kept (rooms and cutaways hold it): only its tex / frame change. Frame-relative data
+   * (material map, cells, bonds) stays valid.
+   */
+  own() {
+    if (this.owned) return;
+    this.owned = true;
+    const s = this.sprite, src = this.sd, fr = this.fr, fw = this.fw, fh = this.fh;
+    const sd = createSpriteData(fw, fh);
+    for (let y = 0; y < fh; y++) {
+      const a = ((fr.y + y) * src.w + fr.x) * 4, b = (y * fw) * 4, n = fw * 4;
+      sd.albedo.set(src.albedo.subarray(a, a + n), b); sd.normal.set(src.normal.subarray(a, a + n), b); sd.emissive.set(src.emissive.subarray(a, a + n), b);
+    }
+    sd.frames = [{ x: 0, y: 0, w: fw, h: fh, ax: fr.ax, ay: fr.ay }];
+    if (src.relief) sd.relief = { ...src.relief };
+    sd.name = this.name;
+    const tex = this.sys.engine.createTexture(sd);
+    s.tex = tex; s.frame = 0;
+    this.tex = tex; this.sd = sd;
+    this._geom();
+    this.sys._owned.add(tex);
+  }
+
+  /** Build the material map, the cells and the bonds now (reads the shared pixels: nothing is copied until an edit). */
   prepare() {
     if (this.ready) return;
-    this.ready = true;
-    const engine = this.sys.engine, s = this.sprite;
-    let tex = s.tex;
-    if (!this.sys._owned.has(tex)) {
-      const src = tex.data;
-      const sd = createSpriteData(src.w, src.h);
-      sd.albedo.set(src.albedo); sd.normal.set(src.normal); sd.emissive.set(src.emissive);
-      if (src.frames) sd.frames = src.frames;
-      if (src.meta) sd.meta = src.meta;
-      if (src.relief) sd.relief = { ...src.relief };
-      tex = engine.createTexture(sd);
-      this.sys._owned.add(tex);
-      s.tex = tex;
-    }
-    this.tex = tex;
-    this.sd = tex.data;
+    const g = this._gen || (this._gen = this._build());
+    while (!g.next().done);
+  }
+
+  /** Build for at most ms milliseconds (idle time: a big wall takes ~30 ms in all); true once it is ready. */
+  prepareSome(ms) {
+    if (this.ready) return true;
+    const g = this._gen || (this._gen = this._build()), t0 = performance.now();
+    do { if (g.next().done) return true; } while (performance.now() - t0 < ms);
+    return false;
+  }
+
+  /** The build, as steps of 16 rows (prepare / prepareSome run it). */
+  *_build() {
+    this.tex = this.sprite.tex;
+    this.sd = this.tex.data;
+    this.owned = this.sys._owned.has(this.tex);
     this._geom();
     const { fw, fh } = this, n = fw * fh;
     const A = this.sd.albedo, N = this.sd.normal, E = this.sd.emissive;
     const mat = this.mat = new Uint8Array(n);
     const cellOf = this.cellOf = new Int32Array(n).fill(-1);
-    const keyMap = new Map();
+    const keyMap = new Map(), keyers = [], lut = classifyLUT(this.rule, this.forced);
     const seed = this.id * 31 + 7;
-    let nc = 0;
+    let nc = 0, lastKey = -1, lastC = -1;
     const cMatL = [];
     for (let ty = 0; ty < fh; ty++) {
       let i = this.sheetIndex(0, ty);
       for (let tx = 0; tx < fw; tx++, i += 4) {
         if (A[i + 3] === 0) continue;
         const t = ty * fw + tx;
-        const g = Math.max(E[i], E[i + 1], E[i + 2]);
-        const m = classifyTexel(N[i + 2], g, this.rule, this.forced, A[i], A[i + 1]);
+        const glow = E[i] > 70 || E[i + 1] > 70 || E[i + 2] > 70 ? 2 : 0, brick = A[i] > 45 && A[i + 1] < A[i] * 0.66 ? 1 : 0;
+        const m = lut[(N[i + 2] << 2) | glow | brick];
         mat[t] = m;
-        const key = m * 16777216 + patternKey(MATERIAL_LIST[m], tx, ty, seed);
-        let c = keyMap.get(key);
+        const kf = keyers[m] || (keyers[m] = makeKeyer(MATERIAL_LIST[m], seed, fw, fh));
+        const key = m * 4194304 + kf(tx, ty);
+        // (runs of texels of one cell along a row skip the map)
+        let c = key === lastKey ? lastC : keyMap.get(key);
         if (c === undefined) { c = nc++; keyMap.set(key, c); cMatL.push(m); }
+        lastKey = key; lastC = c;
         cellOf[t] = c;
       }
+      lastKey = -1;
+      if ((ty & 15) === 15) yield;
     }
     this.nc = nc;
     const cMat = this.cMat = Uint8Array.from(cMatL);
@@ -237,6 +274,7 @@ export class Target {
       if (tx < cBox[o]) cBox[o] = tx; if (ty < cBox[o + 1]) cBox[o + 1] = ty;
       if (tx > cBox[o + 2]) cBox[o + 2] = tx; if (ty > cBox[o + 3]) cBox[o + 3] = ty;
       if ((an.bottom && ty === fh - 1) || (an.top && ty === 0) || (an.sides && (tx === 0 || tx === fw - 1))) anchor[c] = 1;
+      if (tx === fw - 1 && (ty & 31) === 31) yield;
     }
     this.cCx = new Float32Array(nc); this.cCy = new Float32Array(nc);
     for (let c = 0; c < nc; c++) { this.cCx[c] = cSx[c] / cN[c]; this.cCy[c] = cSy[c] / cN[c]; }
@@ -258,11 +296,14 @@ export class Target {
       const key = a < b ? a * nc + b : b * nc + a;
       eMap.set(key, (eMap.get(key) || 0) + 1);
     };
-    for (let ty = 0; ty < fh; ty++) for (let tx = 0; tx < fw; tx++) {
-      const t = ty * fw + tx, c = cellOf[t];
-      if (c < 0) continue;
-      if (tx + 1 < fw) link(c, cellOf[t + 1]);
-      if (ty + 1 < fh) link(c, cellOf[t + fw]);
+    for (let ty = 0; ty < fh; ty++) {
+      for (let tx = 0; tx < fw; tx++) {
+        const t = ty * fw + tx, c = cellOf[t];
+        if (c < 0) continue;
+        if (tx + 1 < fw && cellOf[t + 1] !== c) link(c, cellOf[t + 1]);
+        if (ty + 1 < fh && cellOf[t + fw] !== c) link(c, cellOf[t + fw]);
+      }
+      if ((ty & 15) === 15) yield;
     }
     const ne = this.ne = eMap.size;
     const eA = this.eA = new Int32Array(ne), eB = this.eB = new Int32Array(ne), eHp = this.eHp = new Float32Array(ne);
@@ -298,6 +339,8 @@ export class Target {
     for (let c = 0; c < nc; c++) gCells[gStart[tileOf[c]] + gFill[tileOf[c]]++] = c;
     this.materialCount = new Int32Array(MATERIAL_LIST.length);
     for (let c = 0; c < nc; c++) this.materialCount[cMat[c]] += cN[c];
+    this.ready = true;
+    this._gen = null;
   }
 
   /** World position of a cell's centroid (face depth) into out. */
@@ -362,6 +405,7 @@ export class Target {
    */
   removeCell(c, cavity) {
     if (!this.cAlive[c]) return;
+    this.own();
     const A = this.sd.albedo, N = this.sd.normal, E = this.sd.emissive;
     const m = MATERIAL_LIST[this.cMat[c]];
     const fw = this.fw;
@@ -399,6 +443,7 @@ export class Target {
 
   /** Sink the texels of a cell by `levels` and darken them (dents in metal, craters in masonry). */
   dentCell(c, levels, shade) {
+    this.own();
     const A = this.sd.albedo, N = this.sd.normal, fw = this.fw, sc = this.levelScale;
     const dA = sc > 0 ? Math.round(levels / sc) : 0;
     for (let k = this.cStart[c]; k < this.cStart[c + 1]; k++) {
@@ -416,6 +461,7 @@ export class Target {
 
   /** Darken the texels around (cx, cy) (scorch of a blast): f = strength 0..1 at the centre, r in texels. */
   scorch(cx, cy, r, f) {
+    this.own();
     const A = this.sd.albedo, E = this.sd.emissive, fw = this.fw, fh = this.fh;
     const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(fw - 1, Math.ceil(cx + r));
     const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(fh - 1, Math.ceil(cy + r));
@@ -556,9 +602,9 @@ export class Target {
 
   /**
    * Re-check support around the damage: from every cell next to what broke since the last check (the seeds), a
-   * BFS over live cells and unbroken bonds that stops as soon as it reaches an anchored cell or more than
-   * HOLD_CELLS cells (held either way: a huge loose component is held anyway). Only a search that runs out
-   * of cells first has found a loose component. Same answer as a BFS from every anchor, at the cost of the damage.
+   * BFS over live cells and unbroken bonds that stops as soon as it reaches an anchored cell or, in a building, more
+   * than HOLD_CELLS cells (held either way: a huge loose part of a wall is held anyway). Only a search that runs
+   * out of cells first has found a loose component. Same answer as a BFS from every anchor, at the cost of the damage.
    * Returns the loose components (arrays of cells), smallest first.
    * @param {number[]} [exclude]  cells about to be removed (they hold nothing)
    * @returns {number[][]}
@@ -575,7 +621,7 @@ export class Target {
     const blk = (this._seenStamp += 3) - 2, hold = blk + 1, cur = blk + 2;
     if (exclude) for (let i = 0; i < exclude.length; i++) seen[exclude[i]] = blk;
     const { adjStart, adjE, eA, eB, eHp } = this;
-    const comps = [];
+    const comps = [], holdMax = this.kind === 'building' ? HOLD_CELLS : this.nc;
     for (const c0 of seeds) {
       if (!alive[c0] || queued[c0] || seen[c0] === blk || seen[c0] === hold) continue;
       seen[c0] = cur; q[0] = c0;
@@ -590,7 +636,7 @@ export class Target {
           if (sb === cur || sb === blk || !alive[b] || queued[b]) continue;
           if (sb === hold) { held = true; break; }
           seen[b] = cur; q[tail++] = b;
-          if (anchor[b] || tail > HOLD_CELLS) { held = true; break; }
+          if (anchor[b] || tail > holdMax) { held = true; break; }
         }
       }
       // settle what this search saw: held (later searches that touch it stop there) or a loose component

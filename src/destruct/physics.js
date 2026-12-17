@@ -11,6 +11,8 @@
 // Pieces that stop (slow, on the ground, for 0.3 s) SLEEP: no cost until a blast wakes them. Rotation settles to the
 // nearest side on the ground (a brick lies flat).
 // Pool: at most `max` bodies (default 2000) awake or asleep; when full the oldest sleeper makes room.
+// CHUNKS: a loose part too big for the debris atlas (a lamp post, a sign, a slab of wall) is a body with a texture of
+// its own (index.js keeps a pool of them by size), still with heights; a brittle one breaks up when it lands hard.
 // Drawing: every body is a sprite of the debris atlas on a DEBRIS LAYER: one per lit layer of the scene, placed a
 // hair in front of it (z - 0.02), so a piece at depth Z is drawn right after everything farther than Z
 // (the engine paints far to near, layer by layer). sprite.x / y = world x / y times p of that layer, dz = z - layer
@@ -29,44 +31,54 @@ export function createPhysics(sys, o = {}) {
   const f32 = () => new Float32Array(MAX);
   const x = f32(), y = f32(), z = f32(), vx = f32(), vy = f32(), vz = f32(), a = f32(), va = f32();
   const grow = f32(), life0 = f32(), hw = f32(), hh = f32(), still = f32(), fuse = f32(), born = f32(), pileH = f32(), scale0 = f32(), drag = f32();
-  const mat = new Uint8Array(MAX), state = new Uint8Array(MAX), kind = new Uint8Array(MAX), bucketOf = new Int8Array(MAX).fill(-1);
+  const mat = new Uint8Array(MAX), state = new Uint8Array(MAX), kind = new Uint8Array(MAX), bucketOf = new Array(MAX).fill(null);
   const cell = new Int32Array(MAX).fill(-1), pileKey = new Int32Array(MAX);
   const sprites = new Array(MAX).fill(null);
   const onDone = new Array(MAX).fill(null);
+  const texs = new Array(MAX).fill(null);     // CHUNKS (a big piece that fell whole): their own texture, frame 0
+  const brittle = new Uint8Array(MAX);        // a chunk that breaks up when it lands hard
   const free = [];
   for (let i = MAX - 1; i >= 0; i--) free.push(i);
   const piles = new Map();
   let acc = 0, time = 0, awake = 0, asleep = 0;
-  let buckets = null;
+  const buckets = [];
+  let layerCount = -1;
 
-  // ---- debris layers
+  // ---- debris layers: one per lit layer of the scene (layers added later get theirs on the next body)
   function makeBuckets() {
     const scene = sys.engine.scene;
-    const lit = scene.layers.filter((l) => l.lit && !l._debris && l.z > -112).map((l) => l.z);
-    const zs = [...new Set(lit)].sort((p, q) => q - p);
-    if (!zs.length) zs.push(0);
-    buckets = zs.map((Z) => {
-      const layer = scene.addLayer({ name: 'escombros@' + Z, z: Z - 0.02, lit: true });
+    const have = new Set(buckets.map((b) => b.base));
+    for (const l of scene.layers) {
+      if (!l.lit || l._debris || l.z <= -112 || have.has(l.z)) continue;
+      have.add(l.z);
+      const layer = scene.addLayer({ name: 'escombros@' + l.z, z: l.z - 0.02, lit: true });
       layer._debris = true;
-      return { base: Z, layer, p: parallax(layer.z) };
-    });
+      buckets.push({ base: l.z, layer, p: parallax(layer.z) });
+    }
+    if (!buckets.length) {
+      const layer = scene.addLayer({ name: 'escombros@0', z: -0.02, lit: true });
+      layer._debris = true;
+      buckets.push({ base: 0, layer, p: parallax(layer.z) });
+    }
+    buckets.sort((p, q) => q.base - p.base);
+    layerCount = scene.layers.length;
   }
-  /** index of the bucket for depth Z: the nearest layer at or behind Z */
+  /** the bucket for depth Z: the nearest layer at or behind Z */
   function bucketFor(Z) {
-    let best = 0;
-    for (let i = 0; i < buckets.length; i++) if (buckets[i].base >= Z - 0.01) best = i;
+    let best = buckets[0];
+    for (let i = 0; i < buckets.length; i++) if (buckets[i].base >= Z - 0.01) best = buckets[i];
     return best;
   }
 
   const pileAt = (X, Z) => piles.get(Math.floor(X / PILE) * 65536 + Math.floor(Z / PILE)) || 0;
 
   /**
-   * Add a body. b = { x, y, z, vx, vy, vz, a, va, hw, hh, mat, cell (atlas cell), pScale (p of the source layer /
-   * source sprite scale), kind (0 debris, 1 grenade), fuse, onDone(i) }
+   * Add a body. b = { x, y, z, vx, vy, vz, a, va, hw, hh, mat, cell (atlas cell), texelWorld (world px per texel),
+   * kind (0 debris, 1 grenade, 2 smoke voxel), fuse, onDone(i), tex + brittle (a chunk: its own texture) }
    * @returns {number} body index or -1
    */
   function add(b) {
-    if (!buckets) makeBuckets();
+    if (sys.engine.scene.layers.length !== layerCount) makeBuckets();
     let i = free.pop();
     if (i === undefined) {
       // recycle the oldest sleeper
@@ -83,10 +95,11 @@ export function createPhysics(sys, o = {}) {
     const m = MATERIAL_LIST[mat[i]];
     drag[i] = b.drag !== undefined ? b.drag : m.drag;
     onDone[i] = b.onDone || null;
+    texs[i] = b.tex || null; brittle[i] = b.brittle ? 1 : 0;
     state[i] = 1; awake++;
-    const k = bucketFor(z[i]), L = buckets[k];
-    bucketOf[i] = k;
-    sprites[i] = L.layer.add(sys.atlas.tex, { frame: b.cell, x: x[i] * L.p, y: y[i] * L.p, dz: z[i] - L.layer.z, rot: a[i], scale: scale0[i] * L.p, caster: -1 });
+    const L = bucketFor(z[i]);
+    bucketOf[i] = L;
+    sprites[i] = L.layer.add(texs[i] || sys.atlas.tex, { frame: texs[i] ? 0 : b.cell, x: x[i] * L.p, y: y[i] * L.p, dz: z[i] - L.layer.z, rot: a[i], scale: scale0[i] * L.p, caster: -1 });
     return i;
   }
 
@@ -98,7 +111,8 @@ export function createPhysics(sys, o = {}) {
     const s = sprites[i];
     if (s) s.layer.remove(s);
     sprites[i] = null;
-    if (kind[i] === 0) sys.atlas.free(cell[i]);   // grenades and smoke use reserved cells
+    if (texs[i]) { sys._releaseChunk(texs[i]); texs[i] = null; }
+    else if (kind[i] === 0) sys.atlas.free(cell[i]);   // grenades and smoke use reserved cells
     cell[i] = -1;
     onDone[i] = null;
     free.push(i);
@@ -199,6 +213,8 @@ export function createPhysics(sys, o = {}) {
           if (impact > 90 && kind[i] === 1) sys._bounce(i);
           if (kind[i] === 1 && fuse[i] <= 0) continue;
           if (impact > 140 && m.spark && sys.rnd() < 0.3) sys._clink(x[i], gy, z[i], m);
+          // a brittle chunk that lands hard breaks up into pieces (index.js)
+          if (texs[i] && brittle[i] && impact > 150 && sys._shatter(i, impact)) continue;
         }
         // sliding friction while in contact; settle on a side
         const k = Math.exp(-m.friction * 10 * h);
@@ -228,14 +244,13 @@ export function createPhysics(sys, o = {}) {
   function sync(i) {
     const s = sprites[i];
     if (!s) return;
-    let k = bucketFor(z[i]);
-    if (k !== bucketOf[i]) {
+    const L = bucketFor(z[i]);
+    if (L !== bucketOf[i]) {
       s.layer.remove(s);
-      const L = buckets[k];
-      sprites[i] = L.layer.add(sys.atlas.tex, { frame: cell[i], caster: -1 });
-      bucketOf[i] = k;
+      sprites[i] = L.layer.add(texs[i] || sys.atlas.tex, { frame: texs[i] ? 0 : cell[i], caster: -1 });
+      bucketOf[i] = L;
     }
-    const L = buckets[k], sp = sprites[i];
+    const sp = sprites[i];
     sp.x = x[i] * L.p; sp.y = y[i] * L.p; sp.dz = z[i] - L.layer.z; sp.rot = a[i];
     const sw = kind[i] === 2 ? 1 + grow[i] * (1 - fuse[i] / life0[i]) : 1;
     sp.scale = scale0[i] * L.p * sw;
@@ -258,6 +273,13 @@ export function createPhysics(sys, o = {}) {
     },
     /** state of body i: { x, y, z } (null if free) */
     pos(i) { return state[i] ? { x: x[i], y: y[i], z: z[i] } : null; },
+    /** everything about body i (null if free) */
+    body(i) {
+      return state[i] ? { x: x[i], y: y[i], z: z[i], vx: vx[i], vy: vy[i], vz: vz[i], a: a[i], va: va[i], hw: hw[i], hh: hh[i], mat: mat[i],
+        tex: texs[i], texelWorld: scale0[i], kind: kind[i] } : null;
+    },
+    /** live chunks (bodies with a texture of their own), oldest first */
+    chunks() { const out = []; for (let i = 0; i < MAX; i++) if (state[i] && texs[i]) out.push(i); return out.sort((p, q) => born[p] - born[q]); },
     vel(i, X, Y, Z) { vx[i] = X; vy[i] = Y; vz[i] = Z; },
     /** set the fuse of a grenade body (0 = goes off on the next step) */
     setFuse(i, v) { if (state[i] && kind[i] === 1) fuse[i] = v; },

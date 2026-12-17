@@ -138,6 +138,7 @@ export function createPlacer() {
       let extra = null;
       if (o.each) { extra = o.each(n, fields); if (extra === false) continue; }
       add(layer, n.sprite, extra ? { ...fields, ...extra } : fields, out);
+      reqs[reqs.length - 1].kit = { kitPiece: n.piece.name, kitGroup: out };   // read by src/destruct (materials)
       out.nodes.push(n);
       for (const f of n.piece.fx || []) out.fx.push({ kind: f.kind, x: (x + (n.x + f.dx) * sx) / p, y: (y + (n.y + f.dy) * k) / p, z: layer.z + dz0 + at(n, f.dz), node: n });
       const own = n.piece.lights || [];
@@ -210,6 +211,7 @@ export function createPlacer() {
       }
       r.handle.sprites.push(s);
       if (r.fields.tags) Object.assign(s, r.fields.tags);
+      if (r.kit) Object.assign(s, r.kit);
     }
   }
 

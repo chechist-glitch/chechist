@@ -79,9 +79,9 @@ def('azulejo', { label: 'azulejo', density: 2.0, strength: 22, bond: 0.3, restit
   dust: D(0.22, 0.21, 0.2), dustAmount: 0.6, spark: null, burns: false, core: [110, 100, 88], pattern: 'grid', cell: [5, 5], thick: 1, fracture: 'crumble' });
 def('cristal', { label: 'cristal', density: 2.5, strength: 4, bond: 0.1, restitution: 0.45, friction: 0.04, drag: 0.05,
   dust: null, dustAmount: 0, spark: D(1.6, 1.8, 2.0), burns: false, core: [0, 0, 0], pattern: 'voronoi', cell: [5, 5], thick: 0, fracture: 'shatter' });
-def('metal', { label: 'metal', density: 7.8, strength: 140, bond: 1.0, restitution: 0.35, friction: 0.4, drag: 0.03,
+def('metal', { label: 'metal', density: 7.8, strength: 110, bond: 1.0, restitution: 0.35, friction: 0.4, drag: 0.03,
   dust: null, dustAmount: 0, spark: D(4.0, 2.2, 0.7), burns: false, core: [40, 40, 44], pattern: 'voronoi', cell: [10, 10], thick: 1, fracture: 'bend' });
-def('chapa', { label: 'chapa', density: 7.8, strength: 70, bond: 0.9, restitution: 0.3, friction: 0.4, drag: 0.15,
+def('chapa', { label: 'chapa', density: 7.8, strength: 55, bond: 0.9, restitution: 0.3, friction: 0.4, drag: 0.15,
   dust: null, dustAmount: 0, spark: D(4.0, 2.0, 0.6), burns: false, core: [36, 36, 40], pattern: 'voronoi', cell: [8, 8], thick: 0, fracture: 'bend' });
 def('madera', { label: 'madera', density: 0.7, strength: 25, bond: 0.5, restitution: 0.3, friction: 0.6, drag: 0.1,
   dust: D(0.14, 0.09, 0.05), dustAmount: 0.5, spark: null, burns: true, core: [92, 64, 38], pattern: 'splinter', cell: [2, 8], thick: 1, fracture: 'splinter' });
@@ -128,20 +128,27 @@ const GLOSS_LUT = new Uint8Array(256);
  * What a piece of the kit is, from its name: { base?: material for every texel, remap?: {material: material},
  * glow?: material of its emissive texels, kind?: behaviour of the whole target }. First match wins.
  * kind: 'building' (anchored at the bottom and both sides), 'sign' (neon: pops), 'screen', 'explosive' (gas),
- * 'vehicle' (burns, then explodes), 'cloth' (hangs from the top), 'cable' (held at both ends), 'prop' (stands).
+ * 'vehicle' (burns, then explodes), 'cloth' (hangs from the top), 'cable' (held at both ends), 'prop' (stands),
+ * 'fixture' (fixed to a wall: held all round).
  */
+// (whole words of the name: 'carton' is no car and 'lavanderia' no van; the street's own slab names - planta-baja,
+// corte-shopN, puerta-shopN, interior-... - are parts of the building)
+const W = (s) => new RegExp('(^|-)(' + s + ')(-|$)');
 export const PIECE_RULES = [
-  [/^edificio|^anexo|^fachada|^muro|^pared|^room|^sala|^tienda|^local|^escaparate/, { kind: 'building' }],
-  [/neon|rotulo|letrero|luminoso|cartel|lightbox|blade/, { kind: 'sign', glow: 'neon', remap: { hormigon: 'chapa', yeso: 'chapa', ladrillo: 'chapa' } }],
-  [/pantalla|anuncio|ticker|led|panel|tv|monitor/, { kind: 'screen', glow: 'pantalla' }],
-  [/bombona|butano|gas/, { kind: 'explosive', remap: { chapa: 'metal', plastico: 'metal', hormigon: 'metal' } }],
-  [/coche|car|furgo|van|taxi|vehic/, { kind: 'vehicle', remap: { metal: 'chapa', hormigon: 'chapa', yeso: 'chapa', asfalto: 'plastico', tela: 'plastico' } }],
-  [/moto|scooter|bici/, { kind: 'prop', remap: { hormigon: 'chapa', yeso: 'plastico' } }],
+  [/^edificio|^anexo|^fachada|^facade|^muro|^pared|^room|^sala|^tienda|^local|^escaparate|^planta-baja|^corte-|^puerta-|^interior|^oficina|^torre-/, { kind: 'building' }],
+  [/neon|rotulo|letrero|luminoso|cartel|lightbox|blade|^cruz|menu-/, { kind: 'sign', glow: 'neon', remap: { hormigon: 'chapa', yeso: 'chapa', ladrillo: 'chapa' } }],
+  [W('pantalla|anuncio|ticker|led|panel|tv|monitor'), { kind: 'screen', glow: 'pantalla' }],
+  [W('bombonas?|butano|gas'), { kind: 'explosive', remap: { chapa: 'metal', plastico: 'metal', hormigon: 'metal' } }],
+  [W('coche|car|furgo|furgoneta|van|taxi|vehiculo|vehicle|camion|truck'), { kind: 'vehicle', remap: { metal: 'chapa', hormigon: 'chapa', yeso: 'chapa', asfalto: 'plastico', tela: 'plastico' } }],
+  [W('moto|scooter|bici'), { kind: 'prop', remap: { hormigon: 'chapa', yeso: 'plastico' } }],
   [/toldo|awning|lona|tarp|tendedero|laundry|ropa|cortina/, { kind: 'cloth', base: 'tela', remap: { metal: 'metal' } }],
   [/cable|tendido|span|festoon|guirnalda/, { kind: 'cable', remap: { tela: 'cable', yeso: 'cable', hormigon: 'cable', madera: 'cable', plastico: 'cable', chapa: 'cable' } }],
-  [/puesto|stall|mesa|table|taburete|stool|silla|caja|crate|pallet|palet/, { kind: 'prop', remap: { hormigon: 'madera', yeso: 'madera' } }],
-  [/planta|maceta|plant|arbol|tree|jardin/, { kind: 'prop', remap: { hormigon: 'planta', yeso: 'planta', madera: 'planta' } }],
-  [/farola|lamp|semaforo|bolardo|bollard|hidrante|hydrant|valla|barandilla|escalera|balcon|parabolica|aire|deposito|placas/, { kind: 'prop', remap: { hormigon: 'metal', yeso: 'metal', chapa: 'metal' } }],
+  // things fixed to a wall: held wherever they touch the border of their slab (they fall once cut loose all round)
+  [/^balcon|^marquesina|^aire|^conducto|^parabolica|^banderola|^andamio|^farol-de-brazo|^jaula|^escala|^galeria-|^directorio$/,
+    { kind: 'fixture', remap: { hormigon: 'metal', yeso: 'metal', chapa: 'metal' } }],
+  [/puesto|stall|mesa|table|taburete|stool|silla|caja|cajas|crate|pallet|palet|carton/, { kind: 'prop', remap: { hormigon: 'madera', yeso: 'madera' } }],
+  [W('planta|maceta|plant|arbol|tree|jardin|palmera'), { kind: 'prop', remap: { hormigon: 'planta', yeso: 'planta', madera: 'planta' } }],
+  [/farola|lamp|semaforo|bolardo|bollard|hidrante|hydrant|valla|barandilla|escalera|deposito|placas/, { kind: 'prop', remap: { hormigon: 'metal', yeso: 'metal', chapa: 'metal' } }],
 ];
 
 /**
@@ -149,7 +156,8 @@ export const PIECE_RULES = [
  * @param {string} name @returns {{kind?: string, base?: string, remap?: Object, glow?: string}}
  */
 export function pieceRule(name) {
-  const n = String(name || '').toLowerCase();
+  // the back face of a piece (the kit names it '<piece>-fondo') behaves like the piece
+  const n = String(name || '').toLowerCase().replace(/-fondo$/, '');
   for (const [re, r] of PIECE_RULES) if (re.test(n)) return r;
   return {};
 }
@@ -175,6 +183,23 @@ export function classifyTexel(gloss, glowMax, rule, forced, r = 0, g = 0) {
   if (rule.remap) { const r = rule.remap[MATERIAL_LIST[id].name]; if (r) id = MATERIALS[r].id; }
   return id;
 }
+
+/**
+ * classifyTexel as a table for one rule: index (gloss << 2) | (glow > 70 ? 2 : 0) | (brick-coloured ? 1 : 0), where
+ * brick-coloured = red > 45 and green < 0.66 red. Cached on the rule (forced materials need no table).
+ * @param {Object} rule @param {number} [forced] @returns {Uint8Array}
+ */
+export function classifyLUT(rule, forced) {
+  if (forced) return (LUTS.forced[forced] || (LUTS.forced[forced] = new Uint8Array(1024).fill(forced)));
+  let lut = LUTS.byRule.get(rule);
+  if (!lut) {
+    lut = new Uint8Array(1024);
+    for (let k = 0; k < 1024; k++) lut[k] = classifyTexel(k >> 2, k & 2 ? 255 : 0, rule, 0, k & 1 ? 200 : 0, k & 1 ? 60 : 0);
+    LUTS.byRule.set(rule, lut);
+  }
+  return lut;
+}
+const LUTS = { forced: [], byRule: new Map() };
 
 /** @param {string|number} m  name or id @returns {Material} */
 export function material(m) { return typeof m === 'number' ? MATERIAL_LIST[m] : MATERIALS[m]; }
