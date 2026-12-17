@@ -105,6 +105,7 @@ export function installTraffic(engine, info, opts = {}) {
   // ------------------------------------------------------------------------------------------- motion
   let cpuMs = 0;
   scene.onUpdate((t) => {
+    t = Math.max(0, t);
     if (!enabled) return;
     const c0 = performance.now();
     const camX = engine.camera.x;

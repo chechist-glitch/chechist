@@ -281,6 +281,7 @@ export function installAmbient(engine, info, opts = {}) {
   // ----------------------------------------------------------------------------------------- run
   let enabled = true, cpuMs = 0;
   scene.onUpdate((t) => {
+    t = Math.max(0, t);          // the first frame on a real GPU can come a hair before 0 (rAF time stamp)
     if (!enabled) return;
     const c0 = performance.now();
     for (const u of updates) u(t);

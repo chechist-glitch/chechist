@@ -117,6 +117,7 @@ export function installPeople(engine, info, opts = {}) {
   const posePos = { side: true };
   /** Pose and frame of a person at time t (pure). */
   function poseOf(per, t) {
+    t = Math.max(0, t);         // the first frame of a real GPU can come a hair BEFORE t = 0 (rAF time stamp)
     const m = per.mode;
     if (m === 'walk') return per.pause > 0 ? [per.umbrella ? 'umbIdle' : 'idle', Math.floor(t * 0.8 + per.phase) & 1]
       : [per.umbrella ? 'umb' : 'walk', Math.floor(per.dist / (58 * per.s) * 8) & 7];
@@ -149,6 +150,7 @@ export function installPeople(engine, info, opts = {}) {
       return;
     }
     const an = atlas.anchor(per.outfit, pose, f);
+    if (!an) return;
     const view = POSES[pose].view;
     const fl = flip && view === 'side';
     const setPart = (sp, frame) => {
@@ -204,7 +206,7 @@ export function installPeople(engine, info, opts = {}) {
     }
     cpuMs = cpuMs * 0.9 + (performance.now() - c0) * 0.1;
   }
-  scene.onUpdate((t, dt) => { if (enabled) update(t, dt); });
+  scene.onUpdate((t, dt) => { if (enabled) update(Math.max(0, t), dt); });
 
   // ------------------------------------------------------------------------------------------- the street
   const N = (n) => Math.round(n * density);

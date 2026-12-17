@@ -144,6 +144,7 @@ export function installStreet(engine, info, opts = {}, systems = {}) {
 
   let cpuMs = 0;
   scene.onUpdate((t) => {
+    t = Math.max(0, t);
     if (!enabled) return;
     const c0 = performance.now();
     for (const u of updates) u(t);
