@@ -1,0 +1,1449 @@
+// AZAHAR - font.js: hand-designed bitmap fonts for signs (drawn into pixel-art Surfaces) and for the HUD
+// (drawn into a Canvas2D context). No font files: every glyph below is a tiny ASCII drawing.
+//
+//   FONT_TINY   3x5  capitals + digits            (proportional: I is 1 px wide, M and W are 5)
+//   FONT_SMALL  5x7  full printable ASCII, lowercase with real descenders, Spanish, HUD arrows
+//   FONT_BOLD   7x9  heavy (2 px strokes) capitals + digits, for shop signs
+//   FONT_TALL   5x11 narrow tall capitals + digits, for vertical and neon signs
+//   FONT_DISPLAY 10x14 elegant heavy capitals + digits (3 px stems), for the big shop signs and the game title
+//
+// Every font has the Spanish extras: Á É Í Ó Ú Ü Ñ ¿ ¡ º ª € (FONT_SMALL also has á é í ó ú ü ñ).
+// Fonts without lowercase draw lowercase input with their capitals; a missing accented glyph falls back to
+// its base letter and anything unknown is drawn as '?', so any string is safe to draw.
+//
+// METRICS CONVENTION (the same for Surface.text() in pix.js and for drawText2D() here):
+//   (x, y) is the TOP-LEFT corner of the CAPITAL-letter box of the first line. Capitals and digits cover the
+//   rows y .. y + font.cap - 1; accents may rise up to font.ascent rows above y and descenders (g j p q y , ;)
+//   may hang up to font.descent rows below the capitals. measureText() returns the box of the capitals only.
+//
+// HOW GLYPHS ARE STORED: `sheet(chars, top, art)` - `art` is a block of text with one line per pixel row and
+// one token per character ('#' = ink, '.' = empty, tokens separated by spaces). The token width is the
+// advance width of the glyph, `top` is the row of the first line relative to the cap line (negative = above).
+
+/**
+ * @typedef {Object} Glyph
+ * @property {number} w     advance width in px (width of the glyph cell, without tracking)
+ * @property {number} y0    row of rows[0] relative to the top of the capitals (negative = above the cap line)
+ * @property {number[]} rows  one bit mask per pixel row: bit k set = ink at column k (bit 0 = LEFTMOST column)
+ * @property {number[]} [runs]  lazily built [x, y, len, ...] horizontal ink runs (used by drawText2D)
+ */
+
+/**
+ * @typedef {Object} Font
+ * @property {string} name
+ * @property {number} cap         height of the capitals in px
+ * @property {number} xHeight     height of the lowercase x (equals cap for all-caps fonts)
+ * @property {number} ascent      rows above the cap line that accents can occupy
+ * @property {number} descent     rows below the baseline that descenders can occupy
+ * @property {number} lineHeight  default distance between the cap lines of two consecutive text lines
+ * @property {number} tracking    default gap between glyphs, px
+ * @property {boolean} upperOnly  true when the font has no lowercase letters
+ * @property {Object<string, Glyph>} glyphs  glyph table by character
+ */
+
+/** Characters that are drawn with another glyph when the font lacks them. */
+const ALIAS = {
+  '\u2019': "'", '\u2018': "'", '\u201c': '"', '\u201d': '"', '\u00b4': "'", '\u2013': '-', '\u2014': '-',
+  '\u2212': '-', '\u00a0': ' ', '\t': ' ', '\u00ab': '"', '\u00bb': '"', '\u2026': '.', '\u00b7': '.',
+  '\u00d7': 'x', '\u00b0': '\u00ba',
+};
+
+/**
+ * Parse one block of glyph art.
+ * @param {string} chars  the characters drawn in the block, in order
+ * @param {number} top    row of the first art line relative to the cap line (0 = cap line, negative = above)
+ * @param {string} art    one text line per pixel row, one '#'/'.' token per character
+ * @returns {{chars: string[], top: number, lines: string[][]}}
+ */
+function sheet(chars, top, art) {
+  const lines = art.split('\n').map((l) => l.trim()).filter((l) => l.length > 0).map((l) => l.split(/\s+/));
+  return { chars: Array.from(chars), top, lines };
+}
+
+/**
+ * Like sheet(), but the glyphs are written one BELOW the other, separated by blank lines (easier to draw for
+ * big fonts). Glyphs shorter than the tallest one of the block are padded with empty rows at the bottom.
+ * @param {string} chars  the characters drawn in the block, in order
+ * @param {number} top    row of the first art line of every glyph relative to the cap line
+ * @param {string} art    glyphs as rows of '#'/'.', separated by one or more blank lines
+ * @returns {{chars: string[], top: number, lines: string[][]}}
+ */
+function stack(chars, top, art) {
+  const blocks = art.trim().split(/\n\s*\n/).map((b) => b.split('\n').map((l) => l.trim()).filter((l) => l.length > 0));
+  const list = Array.from(chars);
+  if (blocks.length !== list.length) throw new Error(`font: stack "${chars}" has ${blocks.length} glyph blocks, expected ${list.length}`);
+  const rows = Math.max(...blocks.map((b) => b.length));
+  const lines = [];
+  for (let r = 0; r < rows; r++) lines.push(blocks.map((b) => (r < b.length ? b[r] : '.'.repeat(b[0].length))));
+  return { chars: list, top, lines };
+}
+
+/**
+ * Build a Font from its metrics and glyph sheets. Throws a descriptive Error if a sheet is malformed.
+ * @param {{name:string, cap:number, xHeight?:number, ascent:number, descent:number, lineHeight:number,
+ *          tracking?:number, space:number, upperOnly?:boolean}} m
+ * @param {Array<{chars:string[], top:number, lines:string[][]}>} sheets
+ * @returns {Font}
+ */
+function makeFont(m, sheets) {
+  /** @type {Object<string, Glyph>} */
+  const glyphs = Object.create(null);
+  for (const sh of sheets) {
+    sh.lines.forEach((tokens, r) => {
+      if (tokens.length !== sh.chars.length) {
+        throw new Error(`font ${m.name}: sheet "${sh.chars.join('')}" row ${r} has ${tokens.length} glyph cells, expected ${sh.chars.length}`);
+      }
+    });
+    sh.chars.forEach((ch, k) => {
+      const w = sh.lines[0][k].length;
+      const rows = [];
+      sh.lines.forEach((tokens, r) => {
+        const t = tokens[k];
+        if (t.length !== w) throw new Error(`font ${m.name}: glyph "${ch}" row ${r} is ${t.length} px wide, expected ${w}`);
+        let bits = 0;
+        for (let i = 0; i < w; i++) {
+          const c = t.charCodeAt(i);
+          if (c === 35) bits |= 1 << i;           // '#'
+          else if (c !== 46) throw new Error(`font ${m.name}: glyph "${ch}" has a bad character "${t[i]}"`);
+        }
+        rows.push(bits);
+      });
+      // trim empty rows at both ends (keeps the tables small and the loops short)
+      let y0 = sh.top;
+      while (rows.length > 1 && rows[0] === 0) { rows.shift(); y0++; }
+      while (rows.length > 1 && rows[rows.length - 1] === 0) rows.pop();
+      if (glyphs[ch]) throw new Error(`font ${m.name}: glyph "${ch}" is defined twice`);
+      glyphs[ch] = { w, y0, rows };
+    });
+  }
+  glyphs[' '] = { w: m.space, y0: 0, rows: [0] };
+  return {
+    name: m.name,
+    cap: m.cap,
+    xHeight: m.xHeight || m.cap,
+    ascent: m.ascent,
+    descent: m.descent,
+    lineHeight: m.lineHeight,
+    tracking: m.tracking === undefined ? 1 : m.tracking,
+    upperOnly: !!m.upperOnly,
+    glyphs,
+    _fallback: Object.create(null),
+  };
+}
+
+/**
+ * Glyph of a character in a font, with fallbacks (lowercase -> capital, accented -> base letter, unknown -> '?').
+ * @param {Font} font
+ * @param {string} ch  one character
+ * @returns {Glyph}
+ */
+export function glyphOf(font, ch) {
+  const g = font.glyphs[ch];
+  if (g) return g;
+  const fb = font._fallback[ch];
+  if (fb) return fb;
+  let found = null;
+  const tryChar = (c) => { if (!found && c && font.glyphs[c]) found = font.glyphs[c]; };
+  tryChar(ALIAS[ch]);
+  const up = ch.toUpperCase();
+  if (up.length === 1) tryChar(up);
+  const base = ch.normalize('NFD').charAt(0);
+  tryChar(base);
+  tryChar(base.toUpperCase());
+  tryChar('?');
+  if (!found) found = font.glyphs[' '];
+  font._fallback[ch] = found;
+  return found;
+}
+
+/**
+ * Size of a string in a font.
+ * @param {string} str        text; '\n' starts a new line
+ * @param {Font} [font]       default FONT_SMALL
+ * @param {number} [tracking] gap between glyphs in px (default font.tracking)
+ * @param {number} [lineHeight] distance between cap lines (default font.lineHeight)
+ * @returns {{w: number, h: number, lines: number}}  w = widest line in px (no trailing gap),
+ *          h = font.cap + (lines - 1) * lineHeight (box of the capitals; accents / descenders stick out)
+ */
+export function measureText(str, font = FONT_SMALL, tracking, lineHeight) {
+  const tr = tracking === undefined ? font.tracking : tracking;
+  const lh = lineHeight === undefined ? font.lineHeight : lineHeight;
+  let w = 0;
+  let lineW = 0;
+  let n = 0;
+  let lines = 1;
+  for (const ch of String(str)) {
+    if (ch === '\n') {
+      if (lineW > w) w = lineW;
+      lineW = 0; n = 0; lines++;
+      continue;
+    }
+    lineW += glyphOf(font, ch).w + (n > 0 ? tr : 0);
+    n++;
+  }
+  if (lineW > w) w = lineW;
+  return { w, h: font.cap + (lines - 1) * lh, lines };
+}
+
+/**
+ * Walk the ink pixels of a string. Low-level helper shared by Surface.text() and drawText2D(); most code
+ * should use those instead.
+ * @param {string} str
+ * @param {Font} font
+ * @param {number} x  left (or centre / right, see align) of the text, px
+ * @param {number} y  top of the capitals of the first line, px
+ * @param {{align?: 'left'|'center'|'right', tracking?: number, lineHeight?: number, vertical?: boolean,
+ *          spacing?: number}} o
+ *        vertical = stack the letters top to bottom (each one centred on a column whose left / centre / right
+ *        is x, by align); spacing = gap between stacked letters (default 2)
+ * @param {(g: Glyph, gx: number, gy: number) => void} emit  called once per glyph with the position of its
+ *        cell origin (gx = left column, gy = row of the cap line)
+ */
+export function layoutText(str, font, x, y, o, emit) {
+  const tr = o.tracking === undefined ? font.tracking : o.tracking;
+  const lh = o.lineHeight === undefined ? font.lineHeight : o.lineHeight;
+  const align = o.align || 'left';
+  const lines = String(str).split('\n');
+  if (o.vertical) {
+    const gap = o.spacing === undefined ? 2 : o.spacing;
+    let colX = x;
+    for (const line of lines) {
+      const gl = Array.from(line).map((ch) => glyphOf(font, ch));
+      let colW = 0;
+      for (const g of gl) if (g.w > colW) colW = g.w;
+      const left = align === 'center' ? colX - Math.floor(colW / 2) : align === 'right' ? colX - colW : colX;
+      let gy = y;
+      for (const g of gl) {
+        if (g.y0 < 0) gy += -g.y0;                       // room for the accent of a stacked capital
+        emit(g, left + Math.floor((colW - g.w) / 2), gy);
+        gy += font.cap + gap;
+      }
+      colX += colW + gap + 1;
+    }
+    return;
+  }
+  let gy = y;
+  for (const line of lines) {
+    const gl = Array.from(line).map((ch) => glyphOf(font, ch));
+    let w = 0;
+    gl.forEach((g, i) => { w += g.w + (i > 0 ? tr : 0); });
+    let gx = align === 'center' ? x - Math.floor(w / 2) : align === 'right' ? x - w : x;
+    for (const g of gl) {
+      emit(g, gx, gy);
+      gx += g.w + tr;
+    }
+    gy += lh;
+  }
+}
+
+/** Horizontal ink runs of a glyph as a flat [x, y, len, ...] list (y relative to the cap line). */
+function glyphRuns(g) {
+  if (g.runs) return g.runs;
+  const runs = [];
+  for (let r = 0; r < g.rows.length; r++) {
+    const bits = g.rows[r];
+    let i = 0;
+    while (i < g.w) {
+      if (bits & (1 << i)) {
+        let j = i + 1;
+        while (j < g.w && (bits & (1 << j))) j++;
+        runs.push(i, g.y0 + r, j - i);
+        i = j;
+      } else i++;
+    }
+  }
+  g.runs = runs;
+  return runs;
+}
+
+/**
+ * Draw text with one of the bitmap fonts into a Canvas2D context (used by the HUD). Pixels are drawn as
+ * filled rectangles of `scale` x `scale` canvas px, so the result is crisp at any integer scale.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {string} str   text; '\n' starts a new line
+ * @param {number} x     left / centre / right of the text (see align), canvas px
+ * @param {number} y     top of the capitals of the first line, canvas px
+ * @param {{font?: Font, color?: string, scale?: number, align?: 'left'|'center'|'right', tracking?: number,
+ *          lineHeight?: number, shadow?: string|null, shadowX?: number, shadowY?: number}} [o]
+ *        font: default FONT_SMALL; color: any CSS colour (default '#ffffff'); scale: canvas px per font px
+ *        (default 1); tracking / lineHeight: in FONT px; shadow: CSS colour of a hard drop shadow drawn first,
+ *        offset by (shadowX, shadowY) FONT px (default 1, 1).
+ * @returns {number} width of the widest line in canvas px
+ */
+export function drawText2D(ctx, str, x, y, o = {}) {
+  const font = o.font || FONT_SMALL;
+  const scale = o.scale || 1;
+  const m = measureText(str, font, o.tracking, o.lineHeight);
+  const pass = (ox, oy, color) => {
+    ctx.fillStyle = color;
+    // lay out in font px around the origin, then scale: alignment stays on whole font pixels
+    layoutText(str, font, 0, 0, o, (g, gx, gy) => {
+      const runs = glyphRuns(g);
+      for (let i = 0; i < runs.length; i += 3) {
+        ctx.fillRect(x + (gx + runs[i] + ox) * scale, y + (gy + runs[i + 1] + oy) * scale, runs[i + 2] * scale, scale);
+      }
+    });
+  };
+  if (o.shadow) pass(o.shadowX === undefined ? 1 : o.shadowX, o.shadowY === undefined ? 1 : o.shadowY, o.shadow);
+  pass(0, 0, o.color || '#ffffff');
+  return m.w * scale;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// FONT_TINY - 3x5 capitals and digits. Labels on small signs, plates, vending machines, HUD captions.
+// ---------------------------------------------------------------------------------------------------------
+
+/** 3x5 capitals + digits + basic punctuation + Spanish capitals. Lowercase input is drawn in capitals. @type {Font} */
+export const FONT_TINY = makeFont(
+  { name: 'tiny', cap: 5, ascent: 2, descent: 1, lineHeight: 7, tracking: 1, space: 2, upperOnly: true },
+  [
+    sheet('ABCDEFGHIJKL', 0, `
+      .#. ##. .## ##. ### ### .## #.# # ..# #.# #..
+      #.# #.# #.. #.# #.. #.. #.. #.# # ..# #.# #..
+      ### ##. #.. #.# ##. ##. #.# ### # ..# ##. #..
+      #.# #.# #.. #.# #.. #.. #.# #.# # #.# #.# #..
+      #.# ##. .## ##. ### #.. .## #.# # .#. #.# ###
+    `),
+    sheet('MNOPQRSTUVWXYZ', 0, `
+      #...# #..# .#. ##. .##. ##. .## ### #.# #.# #...# #.# #.# ###
+      ##.## ##.# #.# #.# #..# #.# #.. .#. #.# #.# #...# #.# #.# ..#
+      #.#.# #.## #.# ##. #..# ##. .#. .#. #.# #.# #.#.# .#. .#. .#.
+      #...# #..# #.# #.. #.#. #.# ..# .#. #.# #.# #.#.# #.# .#. #..
+      #...# #..# .#. #.. .#.# #.# ##. .#. ### .#. .#.#. #.# .#. ###
+    `),
+    sheet('0123456789', 0, `
+      ### .#. ### ### #.# ### ### ### ### ###
+      #.# ##. ..# ..# #.# #.. #.. ..# #.# #.#
+      #.# .#. ### .## ### ### ### .#. ### ###
+      #.# .#. #.. ..# ..# ..# #.# .#. #.# ..#
+      ### ### ### ### ..# ### ### .#. ### ###
+    `),
+    sheet('.,:;!?-+/\'"()%&*=<>#_', 0, `
+      . .. . .. # ### ... ... ..# # #.# .# #. #.# .#.. ... ... ..# #.. #.#.# ...
+      . .. # .# # ..# ... .#. ..# # #.# #. .# ..# #.#. #.# ### .#. .#. ##### ...
+      . .. . .. # .#. ### ### .#. . ... #. .# .#. .#.. .#. ... #.. ..# #.#.# ...
+      . .. # .# . ... ... .#. #.. . ... #. .# #.. #.#. #.# ### .#. .#. ##### ...
+      # .# . .# # .#. ... ... #.. . ... .# #. #.# .#.# ... ... ..# #.. #.#.# ...
+      . #. . #. . ... ... ... ... . ... .. .. ... .... ... ... ... ... ..... ###
+    `),
+    sheet('\u00ba\u00aa\u20ac\u00bf\u00a1', 0, `
+      .#. .## .### .#. #
+      #.# #.# #... ... .
+      .#. .## ###. .#. #
+      ... ... #... #.. #
+      ### ### .### ### #
+    `),
+    sheet('\u00c1\u00c9\u00cd\u00d3\u00da\u00dc\u00d1', -2, `
+      ..# ..# .# ..# ..# #.# .##.
+      ... ... .. ... ... ... ....
+      .#. ### #. .#. #.# #.# #..#
+      #.# #.. #. #.# #.# #.# ##.#
+      ### ##. #. #.# #.# #.# #.##
+      #.# #.. #. #.# #.# #.# #..#
+      #.# ### #. .#. ### ### #..#
+    `),
+  ],
+);
+
+// ---------------------------------------------------------------------------------------------------------
+// FONT_SMALL - 5x7, the workhorse: HUD text, dialogue, posters, small shop signs. Proportional.
+// Capitals and digits: rows 0-6. Lowercase: x-height 5 (rows 2-6), ascenders from row 0, descenders rows 7-8.
+// ---------------------------------------------------------------------------------------------------------
+
+/** 5x7 proportional font: printable ASCII, Spanish letters and punctuation, HUD arrows. @type {Font} */
+export const FONT_SMALL = makeFont(
+  { name: 'small', cap: 7, xHeight: 5, ascent: 3, descent: 2, lineHeight: 11, tracking: 1, space: 3 },
+  [
+    sheet('ABCDEFGHIJKLM', 0, `
+      .###. ####. .###. ####. ##### ##### .###. #...# ### ..### #...# #.... #...#
+      #...# #...# #...# #...# #.... #.... #...# #...# .#. ...#. #..#. #.... ##.##
+      #...# #...# #.... #...# #.... #.... #.... #...# .#. ...#. #.#.. #.... #.#.#
+      ##### ####. #.... #...# ####. ####. #.### ##### .#. ...#. ##... #.... #.#.#
+      #...# #...# #.... #...# #.... #.... #...# #...# .#. ...#. #.#.. #.... #...#
+      #...# #...# #...# #...# #.... #.... #...# #...# .#. #..#. #..#. #.... #...#
+      #...# ####. .###. ####. ##### #.... .###. #...# ### .##.. #...# ##### #...#
+    `),
+    sheet('NOPQRSTUVWXYZ', 0, `
+      #...# .###. ####. .###. ####. .###. ##### #...# #...# #...# #...# #...# #####
+      ##..# #...# #...# #...# #...# #...# ..#.. #...# #...# #...# #...# #...# ....#
+      #.#.# #...# #...# #...# #...# #.... ..#.. #...# #...# #...# .#.#. .#.#. ...#.
+      #..## #...# ####. #...# ####. .###. ..#.. #...# #...# #.#.# ..#.. ..#.. ..#..
+      #...# #...# #.... #.#.# #.#.. ....# ..#.. #...# .#.#. #.#.# .#.#. ..#.. .#...
+      #...# #...# #.... #..#. #..#. #...# ..#.. #...# .#.#. ##.## #...# ..#.. #....
+      #...# .###. #.... .##.# #...# .###. ..#.. .###. ..#.. #...# #...# ..#.. #####
+    `),
+    sheet('0123456789', 0, `
+      .###. ..#.. .###. .###. ...#. ##### ..##. ##### .###. .###.
+      #...# .##.. #...# #...# ..##. #.... .#... ....# #...# #...#
+      #..## ..#.. ....# ....# .#.#. ####. #.... ...#. #...# #...#
+      #.#.# ..#.. ...#. ..##. #..#. ....# ####. ..#.. .###. .####
+      ##..# ..#.. ..#.. ....# ##### ....# #...# ..#.. #...# ....#
+      #...# ..#.. .#... #...# ...#. #...# #...# ..#.. #...# ...#.
+      .###. .###. ##### .###. ...#. .###. .###. ..#.. .###. .##..
+    `),
+    sheet('abcdefghijklm', 0, `
+      ..... #.... ..... ....# ..... ..## ..... #.... # ..# #... # .....
+      ..... #.... ..... ....# ..... .#.. ..... #.... . ... #... # .....
+      .###. ####. .###. .#### .###. ###. .#### ####. # ..# #..# # ##.#.
+      ....# #...# #...# #...# #...# .#.. #...# #...# # ..# #.#. # #.#.#
+      .#### #...# #.... #...# ##### .#.. #...# #...# # ..# ##.. # #.#.#
+      #...# #...# #...# #...# #.... .#.. #...# #...# # ..# #.#. # #.#.#
+      .#### ####. .###. .#### .###. .#.. .#### #...# # ..# #..# # #.#.#
+      ..... ..... ..... ..... ..... .... ....# ..... . ..# .... . .....
+      ..... ..... ..... ..... ..... .... .###. ..... . ##. .... . .....
+    `),
+    sheet('nopqrstuvwxyz', 0, `
+      ..... ..... ..... ..... .... ..... .#.. ..... ..... ..... ..... ..... .....
+      ..... ..... ..... ..... .... ..... .#.. ..... ..... ..... ..... ..... .....
+      ####. .###. ####. .#### #.## .#### ###. #...# #...# #...# #...# #...# #####
+      #...# #...# #...# #...# ##.. #.... .#.. #...# #...# #...# .#.#. #...# ...#.
+      #...# #...# #...# #...# #... .###. .#.. #...# #...# #.#.# ..#.. #...# ..#..
+      #...# #...# #...# #...# #... ....# .#.. #...# .#.#. #.#.# .#.#. #...# .#...
+      #...# .###. ####. .#### #... ####. ..## .#### ..#.. .#.#. #...# .#### #####
+      ..... ..... #.... ....# .... ..... .... ..... ..... ..... ..... ....# .....
+      ..... ..... #.... ....# .... ..... .... ..... ..... ..... ..... .###. .....
+    `),
+    sheet('!"#$%&\'()*+,-./', 0, `
+      # #.# .#.#. ..#.. ##..# .##.. # .# #. ..... ..... .. ... . ..#
+      # #.# .#.#. .#### ##.#. #..#. # #. .# ..#.. ..#.. .. ... . ..#
+      # ... ##### #.#.. ...#. #.#.. . #. .# #.#.# ..#.. .. ... . .#.
+      # ... .#.#. .###. ..#.. .#... . #. .# .###. ##### .. ### . .#.
+      # ... ##### ..#.# .#... #.#.# . #. .# #.#.# ..#.. .. ... . .#.
+      . ... .#.#. ####. .#.## #..#. . #. .# ..#.. ..#.. .. ... . #..
+      # ... .#.#. ..#.. #..## .##.# . .# #. ..... ..... .# ... # #..
+      . ... ..... ..... ..... ..... . .. .. ..... ..... #. ... . ...
+    `),
+    sheet(':;<=>?@[\\]^_`{|}~', 0, `
+      . .. ...# .... #... .###. .###. ## #.. ## .#. ..... #. ..# # #.. .....
+      . .. ..#. .... .#.. #...# #...# #. #.. .# #.# ..... .# .#. # .#. .....
+      . .. .#.. #### ..#. ....# #.### #. .#. .# ... ..... .. .#. # .#. .#...
+      # .# #... .... ...# ...#. #.#.# #. .#. .# ... ..... .. #.. # ..# #.#.#
+      . .. .#.. #### ..#. ..#.. #.### #. .#. .# ... ..... .. .#. # .#. ...#.
+      . .. ..#. .... .#.. ..... #.... #. ..# .# ... ..... .. .#. # .#. .....
+      # .# ...# .... #... ..#.. .#### ## ..# ## ... ..... .. ..# # #.. .....
+      . #. .... .... .... ..... ..... .. ... .. ... ##### .. ... . ... .....
+    `),
+    sheet('\u00c1\u00c9\u00cd\u00d3\u00da\u00dc\u00d1', -3, `
+      ...#. ...#. ..# ...#. ...#. ..... .##.#
+      ..#.. ..#.. .#. ..#.. ..#.. .#.#. #..#.
+      ..... ..... ... ..... ..... ..... .....
+      .###. ##### ### .###. #...# #...# #...#
+      #...# #.... .#. #...# #...# #...# ##..#
+      #...# #.... .#. #...# #...# #...# #.#.#
+      ##### ####. .#. #...# #...# #...# #..##
+      #...# #.... .#. #...# #...# #...# #...#
+      #...# #.... .#. #...# #...# #...# #...#
+      #...# ##### ### .###. .###. .###. #...#
+    `),
+    sheet('\u00e1\u00e9\u00ed\u00f3\u00fa\u00fc\u00f1', -1, `
+      ...#. ...#. .# ...#. ...#. ..... .##.#
+      ..#.. ..#.. #. ..#.. ..#.. .#.#. #..#.
+      ..... ..... .. ..... ..... ..... .....
+      .###. .###. #. .###. #...# #...# ####.
+      ....# #...# #. #...# #...# #...# #...#
+      .#### ##### #. #...# #...# #...# #...#
+      #...# #.... #. #...# #...# #...# #...#
+      .#### .###. #. .###. .#### .#### #...#
+    `),
+    sheet('\u00bf\u00a1\u00ba\u00aa\u20ac\u00b0\u00b7\u00ab\u00bb\u2026\u00d7', 0, `
+      ..... . .#. .## ..### .#. . ..... ..... ..... ...
+      ..... . #.# #.# .#... #.# . ..... ..... ..... ...
+      ..#.. # .#. .## ####. .#. . ..... ..... ..... ...
+      ..... . ... ... .#... ... # .#..# #..#. ..... #.#
+      ..#.. # ### ### ####. ... . #..#. .#..# ..... .#.
+      .#... # ... ... .#... ... . .#..# #..#. ..... #.#
+      #.... # ... ... ..### ... . ..... ..... #.#.# ...
+      #...# # ... ... ..... ... . ..... ..... ..... ...
+      .###. # ... ... ..... ... . ..... ..... ..... ...
+    `),
+    sheet('\u2190\u2192\u2191\u2193\u2013\u2014\u2022', 0, `
+      ....... ....... ..#.. ..#.. .... ...... ..
+      ..#.... ....#.. .###. ..#.. .... ...... ..
+      .#..... .....#. #.#.# ..#.. .... ...... ##
+      ####### ####### ..#.. ..#.. #### ###### ##
+      .#..... .....#. ..#.. #.#.# .... ...... ..
+      ..#.... ....#.. ..#.. .###. .... ...... ..
+      ....... ....... ..#.. ..#.. .... ...... ..
+    `),
+  ],
+);
+
+// ---------------------------------------------------------------------------------------------------------
+// FONT_BOLD - heavy 7x9 capitals with 2 px strokes: BAR LA GOTA, FARMACIA, CHURROS 24H ...
+// ---------------------------------------------------------------------------------------------------------
+
+/** 7x9 heavy capitals + digits + punctuation + Spanish capitals (2 px strokes). Lowercase is drawn in capitals. @type {Font} */
+export const FONT_BOLD = makeFont(
+  { name: 'bold', cap: 9, ascent: 3, descent: 1, lineHeight: 13, tracking: 1, space: 4, upperOnly: true },
+  [
+    sheet('ABCDEFGHI', 0, `
+      ..###.. ######. .#####. ######. ###### ###### .#####. ##...## ##
+      .#####. ##...## ##...## ##...## ##.... ##.... ##...## ##...## ##
+      ##...## ##...## ##..... ##...## ##.... ##.... ##..... ##...## ##
+      ##...## ##...## ##..... ##...## ##.... ##.... ##..... ##...## ##
+      ##...## ######. ##..... ##...## #####. #####. ##.#### ####### ##
+      ####### ##...## ##..... ##...## ##.... ##.... ##...## ##...## ##
+      ##...## ##...## ##..... ##...## ##.... ##.... ##...## ##...## ##
+      ##...## ##...## ##...## ##...## ##.... ##.... ##...## ##...## ##
+      ##...## ######. .#####. ######. ###### ##.... .#####. ##...## ##
+    `),
+    sheet('JKLMNOPQR', 0, `
+      ....## ##...## ##.... ##.....## ##...## .#####. ######. .#####. ######.
+      ....## ##..##. ##.... ###...### ###..## ##...## ##...## ##...## ##...##
+      ....## ##.##.. ##.... ####.#### ####.## ##...## ##...## ##...## ##...##
+      ....## ####... ##.... ##.###.## ##.#### ##...## ##...## ##...## ##...##
+      ....## ###.... ##.... ##..#..## ##..### ##...## ######. ##...## ######.
+      ....## ####... ##.... ##.....## ##...## ##...## ##..... ##...## ##.##..
+      ##..## ##.##.. ##.... ##.....## ##...## ##...## ##..... ##.#.## ##..##.
+      ##..## ##..##. ##.... ##.....## ##...## ##...## ##..... ##..##. ##...##
+      .####. ##...## ###### ##.....## ##...## .#####. ##..... .###.## ##...##
+    `),
+    sheet('STUVWXYZ', 0, `
+      .#####. ###### ##...## ##...## ##.....## ##...## ##..## #######
+      ##...## ..##.. ##...## ##...## ##.....## ##...## ##..## .....##
+      ##..... ..##.. ##...## ##...## ##.....## .##.##. ##..## ....##.
+      ###.... ..##.. ##...## ##...## ##..#..## ..###.. .####. ...##..
+      .#####. ..##.. ##...## ##...## ##.###.## ..###.. ..##.. ..##...
+      ....### ..##.. ##...## .##.##. ####.#### ..###.. ..##.. .##....
+      .....## ..##.. ##...## .##.##. ###...### .##.##. ..##.. ##.....
+      ##...## ..##.. ##...## ..###.. ##.....## ##...## ..##.. ##.....
+      .#####. ..##.. .#####. ..###.. ##.....## ##...## ..##.. #######
+    `),
+    sheet('0123456789', 0, `
+      .#####. ..##.. .#####. .#####. ....### ####### .#####. ####### .#####. .#####.
+      ##...## .###.. ##...## ##...## ...#### ##..... ##...## .....## ##...## ##...##
+      ##...## ####.. .....## .....## ..##.## ##..... ##..... .....## ##...## ##...##
+      ##...## ..##.. .....## .....## .##..## ######. ##..... ....##. ##...## ##...##
+      ##...## ..##.. ....##. ..####. ##...## .....## ######. ...##.. .#####. .######
+      ##...## ..##.. ..###.. .....## ####### .....## ##...## ...##.. ##...## .....##
+      ##...## ..##.. .##.... .....## .....## .....## ##...## ..##... ##...## .....##
+      ##...## ..##.. ##..... ##...## .....## ##...## ##...## ..##... ##...## ##...##
+      .#####. ###### ####### .#####. .....## .#####. .#####. ..##... .#####. .#####.
+    `),
+    sheet('.,:;!?-+/\'"()', 0, `
+      .. .. .. .. ## .#####. ..... ...... ....## ## ##.## .## ##.
+      .. .. .. .. ## ##...## ..... ...... ....## ## ##.## ##. .##
+      .. .. .. .. ## .....## ..... ..##.. ...##. ## ##.## ##. .##
+      .. .. ## ## ## ....##. ..... ..##.. ...##. .. ..... ##. .##
+      .. .. ## ## ## ...##.. ##### ###### ..##.. .. ..... ##. .##
+      .. .. .. .. ## ...##.. ##### ###### ..##.. .. ..... ##. .##
+      .. .. .. .. .. ....... ..... ..##.. .##... .. ..... ##. .##
+      ## ## ## ## ## ...##.. ..... ..##.. .##... .. ..... ##. .##
+      ## ## ## ## ## ...##.. ..... ...... ##.... .. ..... .## ##.
+      .. #. .. #. .. ....... ..... ...... ...... .. ..... ... ...
+    `),
+    sheet('&%\u20ac*=#', 0, `
+      ..###... .##...## ...####. ...... ..... .##.##.
+      .##.##.. #..#.##. ..##..## ..##.. ..... .##.##.
+      .##.##.. #..#.##. .##..... #.##.# ##### #######
+      ..###... .##.##.. #####... .####. ##### .##.##.
+      .###..## ...##... .##..... #.##.# ..... .##.##.
+      ##.##.#. ..##.##. #####... ..##.. ##### #######
+      ##..###. .##.#..# .##..... ...... ##### .##.##.
+      ##...##. .##.#..# ..##..## ...... ..... .##.##.
+      .####.## ##...##. ...####. ...... ..... .......
+    `),
+    sheet('\u00ba\u00aa\u00bf\u00a1', 0, `
+      .###. .#### ...##.. ##
+      ##.## ##.## ...##.. ##
+      ##.## ##.## ....... ..
+      .###. .#### ...##.. ##
+      ..... ..... ...##.. ##
+      ##### ##### ..##... ##
+      ..... ..... .##.... ##
+      ..... ..... ##...## ##
+      ..... ..... .#####. ##
+    `),
+    sheet('\u00c1\u00c9\u00cd\u00d3\u00da\u00dc\u00d1', -3, `
+      ....##. ...##. .## ....##. ....##. .##.##. .###..#
+      ...##.. ..##.. ##. ...##.. ...##.. .##.##. #..###.
+      ....... ...... ... ....... ....... ....... .......
+      ..###.. ###### ##. .#####. ##...## ##...## ##...##
+      .#####. ##.... ##. ##...## ##...## ##...## ###..##
+      ##...## ##.... ##. ##...## ##...## ##...## ####.##
+      ##...## ##.... ##. ##...## ##...## ##...## ##.####
+      ##...## #####. ##. ##...## ##...## ##...## ##..###
+      ####### ##.... ##. ##...## ##...## ##...## ##...##
+      ##...## ##.... ##. ##...## ##...## ##...## ##...##
+      ##...## ##.... ##. ##...## ##...## ##...## ##...##
+      ##...## ###### ##. .#####. .#####. .#####. ##...##
+    `),
+  ],
+);
+
+// ---------------------------------------------------------------------------------------------------------
+// FONT_TALL - narrow, tall capitals (5x11, 1 px strokes): vertical signs, neon tubes, HOTEL / PENSION.
+// ---------------------------------------------------------------------------------------------------------
+
+/** 5x11 condensed capitals + digits + punctuation + Spanish capitals (1 px strokes). Lowercase is drawn in capitals. @type {Font} */
+export const FONT_TALL = makeFont(
+  { name: 'tall', cap: 11, ascent: 3, descent: 1, lineHeight: 15, tracking: 1, space: 3, upperOnly: true },
+  [
+    sheet('ABCDEFGHIJKLM', 0, `
+      .###. ####. .###. ####. #### #### .###. #...# # ...# #...# #... #...#
+      #...# #...# #...# #...# #... #... #...# #...# # ...# #...# #... ##.##
+      #...# #...# #.... #...# #... #... #.... #...# # ...# #..#. #... ##.##
+      #...# #...# #.... #...# #... #... #.... #...# # ...# #..#. #... #.#.#
+      #...# #...# #.... #...# #... #... #.... #...# # ...# #.#.. #... #.#.#
+      ##### ####. #.... #...# ###. ###. #.### ##### # ...# ##... #... #.#.#
+      #...# #...# #.... #...# #... #... #...# #...# # ...# #.#.. #... #...#
+      #...# #...# #.... #...# #... #... #...# #...# # ...# #..#. #... #...#
+      #...# #...# #.... #...# #... #... #...# #...# # ...# #..#. #... #...#
+      #...# #...# #...# #...# #... #... #...# #...# # #..# #...# #... #...#
+      #...# ####. .###. ####. #### #... .###. #...# # .##. #...# #### #...#
+    `),
+    sheet('NOPQRSTUVWXYZ', 0, `
+      #...# .###. ####. .###. ####. .###. ##### #...# #...# #...# #...# #...# #####
+      ##..# #...# #...# #...# #...# #...# ..#.. #...# #...# #...# #...# #...# ....#
+      ##..# #...# #...# #...# #...# #.... ..#.. #...# #...# #...# #...# #...# ....#
+      #.#.# #...# #...# #...# #...# #.... ..#.. #...# #...# #...# .#.#. #...# ...#.
+      #.#.# #...# #...# #...# #...# #.... ..#.. #...# #...# #...# .#.#. .#.#. ...#.
+      #.#.# #...# ####. #...# ####. .###. ..#.. #...# #...# #.#.# ..#.. .#.#. ..#..
+      #..## #...# #.... #...# #.#.. ....# ..#.. #...# #...# #.#.# .#.#. ..#.. .#...
+      #..## #...# #.... #...# #.#.. ....# ..#.. #...# .#.#. #.#.# .#.#. ..#.. .#...
+      #...# #...# #.... #.#.# #..#. ....# ..#.. #...# .#.#. ##.## #...# ..#.. #....
+      #...# #...# #.... #..#. #..#. #...# ..#.. #...# ..#.. ##.## #...# ..#.. #....
+      #...# .###. #.... .##.# #...# .###. ..#.. .###. ..#.. #...# #...# ..#.. #####
+    `),
+    sheet('0123456789', 0, `
+      .###. ..#.. .###. .###. ...#. ##### .###. ##### .###. .###.
+      #...# .##.. #...# #...# ..##. #.... #...# ....# #...# #...#
+      #...# #.#.. ....# ....# ..##. #.... #.... ....# #...# #...#
+      #...# ..#.. ....# ....# .#.#. #.... #.... ...#. #...# #...#
+      #...# ..#.. ....# ....# .#.#. ####. #.... ...#. #...# #...#
+      #...# ..#.. ...#. .###. #..#. ....# ####. ..#.. .###. .####
+      #...# ..#.. ..#.. ....# #..#. ....# #...# ..#.. #...# ....#
+      #...# ..#.. .#... ....# ##### ....# #...# ..#.. #...# ....#
+      #...# ..#.. #.... ....# ...#. ....# #...# .#... #...# ....#
+      #...# ..#.. #.... #...# ...#. #...# #...# .#... #...# #...#
+      .###. ##### ##### .###. ...#. .###. .###. .#... .###. .###.
+    `),
+    sheet('.,:;!?-+/\'"()&\u20ac', 0, `
+      . .. . .. # .###. ... ..... ...# # #.# .# #. .##.. ..###
+      . .. . .. # #...# ... ..... ...# # #.# #. .# #..#. .#...
+      . .. . .. # ....# ... ..... ...# # #.# #. .# #..#. #....
+      . .. # .# # ....# ... ..#.. ..#. . ... #. .# #..#. #....
+      . .. . .. # ...#. ... ..#.. ..#. . ... #. .# .##.. ###..
+      . .. . .. # ..#.. ### ##### ..#. . ... #. .# #..#. #....
+      . .. . .. # ..#.. ... ..#.. .#.. . ... #. .# #.#.# ###..
+      . .. . .. # ..#.. ... ..#.. .#.. . ... #. .# #..#. #....
+      . .. # .# . ..... ... ..... .#.. . ... #. .# #..#. #....
+      . .. . .. . ..... ... ..... #... . ... #. .# #..#. .#...
+      # .# . .# # ..#.. ... ..... #... . ... .# #. .##.# ..###
+      . #. . #. . ..... ... ..... .... . ... .. .. ..... .....
+    `),
+    sheet('\u00ba\u00aa\u00bf\u00a1', 0, `
+      .#. .## ..#.. #
+      #.# #.# ..... .
+      #.# #.# ..#.. #
+      .#. .## ..#.. #
+      ... ... ..#.. #
+      ### ### .#... #
+      ... ... #.... #
+      ... ... #.... #
+      ... ... #.... #
+      ... ... #...# #
+      ... ... .###. #
+    `),
+    sheet('\u00c1\u00c9\u00cd\u00d3\u00da\u00dc\u00d1', -3, `
+      ...#. ..#. .# ...#. ...#. ..... .##.#
+      ..#.. .#.. #. ..#.. ..#.. .#.#. #..#.
+      ..... .... .. ..... ..... ..... .....
+      .###. #### #. .###. #...# #...# #...#
+      #...# #... #. #...# #...# #...# ##..#
+      #...# #... #. #...# #...# #...# ##..#
+      #...# #... #. #...# #...# #...# #.#.#
+      #...# #... #. #...# #...# #...# #.#.#
+      ##### ###. #. #...# #...# #...# #.#.#
+      #...# #... #. #...# #...# #...# #..##
+      #...# #... #. #...# #...# #...# #..##
+      #...# #... #. #...# #...# #...# #...#
+      #...# #... #. #...# #...# #...# #...#
+      #...# #### #. .###. .###. .###. #...#
+    `),
+  ],
+);
+
+// ---------------------------------------------------------------------------------------------------------
+// FONT_DISPLAY - 10x14 heavy capitals with 3 px stems, 2 px bars and rounded bowls: the big shop signs
+// (BAR LA GOTA, FARMACIA ...) and the game title. Draw it with tracking 2 (its default).
+// ---------------------------------------------------------------------------------------------------------
+
+const D_A = `
+...###...
+...###...
+..#####..
+..#####..
+..##.##..
+.###.###.
+.###.###.
+.###.###.
+#########
+#########
+###...###
+###...###
+###...###
+###...###`;
+const D_E = `
+#########
+#########
+###......
+###......
+###......
+###......
+#######..
+#######..
+###......
+###......
+###......
+###......
+#########
+#########`;
+const D_I = `
+###
+###
+###
+###
+###
+###
+###
+###
+###
+###
+###
+###
+###
+###`;
+const D_O = `
+..######..
+.########.
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+.########.
+..######..`;
+const D_U = `
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+.########.
+..######..`;
+const D_N = `
+###....###
+####...###
+####...###
+#####..###
+#####..###
+######.###
+######.###
+###.######
+###.######
+###..#####
+###..#####
+###...####
+###...####
+###....###`;
+/** Put an accent (rows of '#'/'.') above a glyph: accent rows, one empty row, then the letter. */
+const accent = (acc, glyph, pad = 0) => {
+  const g = glyph.trim().split('\n').map((l) => '.'.repeat(pad) + l + '.'.repeat(pad));
+  const w = g[0].length;
+  const a = acc.trim().split('\n').map((l) => { const left = (w - l.length) >> 1; return '.'.repeat(left) + l + '.'.repeat(w - l.length - left); });
+  while (a.length < 3) a.unshift('.'.repeat(w));
+  return [...a, '.'.repeat(w), ...g].join('\n');
+};
+const ACUTE = `
+..###
+.###.
+###..`;
+const UMLAUT = `
+##..##
+##..##`;
+const TILDE = `
+.###..##
+##..###.`;
+
+/** 10x14 heavy display capitals + digits + punctuation + Spanish capitals. Lowercase is drawn in capitals. @type {Font} */
+export const FONT_DISPLAY = makeFont(
+  { name: 'display', cap: 14, ascent: 4, descent: 2, lineHeight: 20, tracking: 2, space: 5, upperOnly: true },
+  [
+    stack('ABCDEFGHIJ', 0, `${D_A}
+
+########..
+#########.
+###....###
+###....###
+###....###
+###...###.
+########..
+########..
+###...###.
+###....###
+###....###
+###....###
+#########.
+########..
+
+..######..
+.########.
+###....###
+###....###
+###.......
+###.......
+###.......
+###.......
+###.......
+###.......
+###....###
+###....###
+.########.
+..######..
+
+#######...
+########..
+###...###.
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+###...###.
+########..
+#######...
+${D_E}
+
+#########
+#########
+###......
+###......
+###......
+###......
+#######..
+#######..
+###......
+###......
+###......
+###......
+###......
+###......
+
+..######..
+.########.
+###....###
+###....###
+###.......
+###.......
+###.......
+###..#####
+###..#####
+###....###
+###....###
+###....###
+.########.
+..######..
+
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+##########
+##########
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+${D_I}
+
+.....###
+.....###
+.....###
+.....###
+.....###
+.....###
+.....###
+.....###
+.....###
+.....###
+###..###
+###..###
+########
+.######.
+`),
+    stack('KLMNOPQRS', 0, `
+###....###
+###...###.
+###..###..
+###.###...
+######....
+#####.....
+#####.....
+######....
+###.###...
+###.###...
+###..###..
+###...###.
+###....###
+###....###
+
+###......
+###......
+###......
+###......
+###......
+###......
+###......
+###......
+###......
+###......
+###......
+###......
+#########
+#########
+
+###.......###
+####.....####
+#####...#####
+######.######
+###.#####.###
+###..###..###
+###...#...###
+###.......###
+###.......###
+###.......###
+###.......###
+###.......###
+###.......###
+###.......###
+${D_N}
+${D_O}
+
+########..
+#########.
+###....###
+###....###
+###....###
+###....###
+#########.
+########..
+###.......
+###.......
+###.......
+###.......
+###.......
+###.......
+
+..######..
+.########.
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+###....###
+###.##.###
+###.######
+###..####.
+.#########
+..####.###
+
+########..
+#########.
+###....###
+###....###
+###....###
+###....###
+#########.
+########..
+###.###...
+###..###..
+###..###..
+###...###.
+###...###.
+###....###
+
+..######..
+.########.
+###....###
+###....###
+###.......
+####......
+.#######..
+..#######.
+......####
+.......###
+###....###
+###....###
+.########.
+..######..
+`),
+    stack('TUVWXYZ', 0, `
+#########
+#########
+...###...
+...###...
+...###...
+...###...
+...###...
+...###...
+...###...
+...###...
+...###...
+...###...
+...###...
+...###...
+${D_U}
+
+###...###
+###...###
+###...###
+###...###
+.###.###.
+.###.###.
+.###.###.
+.###.###.
+..##.##..
+..#####..
+..#####..
+...###...
+...###...
+...###...
+
+###.......###
+###.......###
+###.......###
+###.......###
+###.......###
+###.......###
+###.......###
+###...#...###
+###..###..###
+###.#####.###
+######.######
+#####...#####
+####.....####
+###.......###
+
+###...###
+###...###
+.###.###.
+.###.###.
+..#####..
+..#####..
+...###...
+...###...
+..#####..
+..#####..
+.###.###.
+.###.###.
+###...###
+###...###
+
+###...###
+###...###
+###...###
+.###.###.
+.###.###.
+..#####..
+..#####..
+...###...
+...###...
+...###...
+...###...
+...###...
+...###...
+...###...
+
+#########
+#########
+......###
+.....###.
+.....###.
+....###..
+...###...
+...###...
+..###....
+.###.....
+.###.....
+###......
+#########
+#########
+`),
+    stack('0123456789', 0, `
+..#####..
+.#######.
+###...###
+###...###
+###...###
+###...###
+###...###
+###...###
+###...###
+###...###
+###...###
+###...###
+.#######.
+..#####..
+
+..###..
+.####..
+#####..
+#####..
+..###..
+..###..
+..###..
+..###..
+..###..
+..###..
+..###..
+..###..
+#######
+#######
+
+..#####..
+.#######.
+###...###
+###...###
+......###
+......###
+.....###.
+....###..
+...###...
+..###....
+.###.....
+###......
+#########
+#########
+
+..#####..
+.#######.
+###...###
+......###
+......###
+.....###.
+...####..
+...####..
+.....###.
+......###
+......###
+###...###
+.#######.
+..#####..
+
+.....####.
+....#####.
+....#####.
+...##.###.
+...##.###.
+..##..###.
+..##..###.
+.##...###.
+##....###.
+##########
+##########
+......###.
+......###.
+......###.
+
+#########
+#########
+###......
+###......
+###......
+#######..
+########.
+.....####
+......###
+......###
+###...###
+###...###
+.#######.
+..#####..
+
+..#####..
+.#######.
+###...###
+###......
+###......
+#######..
+########.
+###..####
+###...###
+###...###
+###...###
+###...###
+.#######.
+..#####..
+
+#########
+#########
+......###
+......###
+.....###.
+.....###.
+....###..
+....###..
+...###...
+...###...
+...###...
+..###....
+..###....
+..###....
+
+..#####..
+.#######.
+###...###
+###...###
+###...###
+.###.###.
+..#####..
+.#######.
+###...###
+###...###
+###...###
+###...###
+.#######.
+..#####..
+
+..#####..
+.#######.
+###...###
+###...###
+###...###
+###...###
+####..###
+.########
+..#######
+......###
+......###
+###...###
+.#######.
+..#####..
+`),
+    stack('.,:!\u00a1?\u00bf-\'&/+\u00ba\u00aa\u20ac', 0, `
+...
+...
+...
+...
+...
+...
+...
+...
+...
+...
+...
+###
+###
+###
+
+...
+...
+...
+...
+...
+...
+...
+...
+...
+...
+...
+###
+###
+###
+.##
+##.
+
+...
+...
+...
+...
+###
+###
+###
+...
+...
+...
+...
+###
+###
+###
+
+###
+###
+###
+###
+###
+###
+###
+###
+###
+.#.
+...
+###
+###
+###
+
+###
+###
+###
+...
+.#.
+###
+###
+###
+###
+###
+###
+###
+###
+###
+
+..#####..
+.#######.
+###...###
+###...###
+......###
+.....###.
+....###..
+...###...
+...###...
+...###...
+.........
+...###...
+...###...
+...###...
+
+...###...
+...###...
+...###...
+.........
+...###...
+...###...
+...###...
+..###....
+.###.....
+###......
+###...###
+###...###
+.#######.
+..#####..
+
+......
+......
+......
+......
+......
+......
+######
+######
+
+###
+###
+###
+.##
+.#.
+
+..#####....
+.#######...
+###...###..
+###...###..
+###...###..
+.###.###...
+..#####....
+.######.###
+###..######
+###...####.
+###....###.
+###...####.
+.##########
+..#####.###
+
+....###
+....###
+....###
+...###.
+...###.
+...###.
+..###..
+..###..
+..###..
+.###...
+.###...
+###....
+###....
+###....
+
+........
+........
+........
+...##...
+...##...
+...##...
+########
+########
+...##...
+...##...
+...##...
+
+.####.
+##..##
+##..##
+##..##
+.####.
+......
+######
+
+.####.
+....##
+.#####
+##..##
+.#####
+......
+######
+
+...######.
+..########
+.###....##
+.###......
+.###......
+#######...
+#######...
+.###......
+#######...
+#######...
+.###......
+.###....##
+..########
+...######.
+`),
+    stack('\u00c1\u00c9\u00cd\u00d3\u00da\u00dc\u00d1', -4, [
+      accent(ACUTE, D_A), accent(ACUTE, D_E), accent(ACUTE, D_I, 1), accent(ACUTE, D_O), accent(ACUTE, D_U),
+      accent(UMLAUT, D_U), accent(TILDE, D_N),
+    ].join('\n\n')),
+  ],
+);
+
+/** All fonts by name, for tools and galleries. */
+export const FONTS = { tiny: FONT_TINY, small: FONT_SMALL, bold: FONT_BOLD, tall: FONT_TALL, display: FONT_DISPLAY };
