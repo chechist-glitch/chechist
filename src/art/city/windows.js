@@ -22,7 +22,7 @@ export const WINDOW_KINDS = ['sash', 'grid', 'french', 'steel', 'ribbon', 'plain
 const ROOM_GLOW = { warm: 'warm', sheer: 'warm', silhouette: 'warm', cold: 'fluor', tv: 'tv', blind: 'warm', shade: 'warm', magenta: 'magenta', litshutter: 'warm', amber: 'amber' };
 const DEEP_OK = { warm: 1, silhouette: 1, cold: 1, tv: 1, magenta: 1, amber: 1 };
 /** Margins (px) and depth (world px behind the wall slab) of the room card of a deep window. */
-const CARD = { mx: 6, mt: 2, mb: 5, dz: 7 };
+const CARD = { mx: 9, mt: 2, mb: 5, dz: 10 };
 
 /** @returns {boolean} true if the state is a lit one */
 export const isLit = (state) => !!ROOM_GLOW[state];

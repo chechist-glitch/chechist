@@ -220,8 +220,10 @@ export class SpriteList {
       const ws = wl + dz;
       if (ws < 8) continue;                                   // (almost) behind the camera
 
-      // pixel volume: how many slices, how far apart
+      // pixel volume: how many slices, how far apart. ex = the exploded drawing of this sprite: the global
+      // engine.volumes.explode times its own (1 + sprite.gap) - the latter leaves dz alone
       let nS = 1, table = null, spacing = 0, level = -1;
+      const ex = s.gap > 0 ? explode * (1 + s.gap) : explode;
       if (tex.relief) {
         level = 0;
         if (slicing && s.relief > 0) {
@@ -232,7 +234,7 @@ export class SpriteList {
             if (Math.floor(hmax / st + LEVEL_ROUND) + 1 > maxSlices) st = hmax / (maxSlices - 1);
             table = levelsOf(tex, fr, st);
             nS = table.n;
-            spacing = st * sc * s.relief * explode / p;       // world px of depth between two slices
+            spacing = st * sc * s.relief * ex / p;            // world px of depth between two slices
             let H = (nS - 1) * spacing;
             if (ws - H < 16) { nS = Math.max(1, Math.floor((ws - 16) / spacing) + 1); H = (nS - 1) * spacing; }
             if (nS < 2 || maxOff * H / (ws - H) < SLICE_MIN_SHIFT) { nS = 1; table = null; spacing = 0; }
@@ -282,12 +284,12 @@ export class SpriteList {
       this.sprites++;
       if (nS === 1) { this.count++; continue; }
 
-      // the stack: slice 0 (the full silhouette, farthest) first. explode > 1 pulls the LEVELS apart: a face goes
-      // to explode x its height and the slices under it (the side of that flat layer) stay packed behind it, so
+      // the stack: slice 0 (the full silhouette, farthest) first. ex > 1 pulls the LEVELS apart: a face goes
+      // to ex x its height and the slices under it (the side of that flat layer) stay packed behind it, so
       // every layer keeps its own thickness and gaps open up between the layers (an exploded drawing)
       const box = table.box, lv = table.lv, up = table.up;
-      const slabs = explode > 1 && nS === table.n;
-      const unit = slabs ? spacing / explode : spacing, gap = slabs ? explode - 1 : 0;
+      const slabs = ex > 1 && nS === table.n;
+      const unit = slabs ? spacing / ex : spacing, gap = slabs ? ex - 1 : 0;
       let w = o, made = 0;
       for (let k = 0; k < nS; k++) {
         const b = k * 4;

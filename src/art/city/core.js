@@ -789,22 +789,69 @@ export function ledMatrix(s, x, y, cols, rows, str, o = {}) {
  *           'warning' | 'vehicle' | 'fg' }
  * @property {{kind: string, dx: number, dy: number, dz: number}[]} [fx]  places where the scene may spawn an
  *           effect: 'steam' | 'drip' | 'smoke' | 'spark' | 'beacon' (far city: a blinking warning light)
+ * @property {number} [gap]  the exploded drawing of this slab (sprite.gap) - with gapAnchor, gapAir, gapBack,
+ *           gapSpread: see "The exploded drawing of a slab" above flattenPiece
  * @property {boolean} [casts]  suggested shadow caster
  * @property {Object} [info]  generator-specific facts (sizes, rows, where things are)
  * @property {boolean} [ground]  a ground tile for scene.addGround, not a layer sprite (ground.js)
  */
 
+// ---------------------------------------------------------------------------------------------------------
+// The exploded drawing of a slab: piece.gap
+// ---------------------------------------------------------------------------------------------------------
+//
+// A Piece may carry  gap  (and optionally gapAnchor, gapAir, gapBack, gapSpread). It is drawn with sprite.gap = gap:
+// every flat level of the slab is pulled apart from the next one (a face of level L sits L x (1 + gap) texels in
+// front of the slab's back instead of L), each layer keeping its own thickness - cut-paper cards with air between
+// them, a visible cut edge and a contact shadow. The DEPTH MAP of the slab (gapDepth) moves everything that hangs
+// on it the same way, so the painter's order of the kit still holds:
+//   gapAnchor  the level that stays where it was authored (default 0; facades use LV.wall: the wall face stays put,
+//              recesses sink BEHIND it, frames / sills / cornices come forward)
+//   a child at authored dz (level Lc = -dz / perLevel) moves to where level Lc of the stretched slab is; beyond the
+//   slab's top level it keeps going at gapSpread x (default 1); behind level 0 (rooms behind glass, roof sets) it
+//   follows the sunk glass and stretches by gapBack (default 1)
+//   gapAir     world px of extra air between the slab and every child in front of it (brackets, standoffs)
+// Lights and fx of a slab move with the same map. Pieces without gap are untouched (identity).
+
+/** Global factor on every piece.gap (1 = as authored, 0 = the old packed volumes). placePiece's o.gap multiplies it. */
+export const GAP_SCALE = { value: 1 };
+
 /**
- * Piece tree -> flat draw list, FAR to NEAR (descending dz; the root itself is at dz 0, so parts with dz > 0
- * come before it). x, y: each slab's ANCHOR relative to the root anchor in texels, +y up; dz in world px.
- * @param {Piece} piece
- * @returns {{piece: Piece, sprite: Object, x: number, y: number, dz: number, ax: number, ay: number}[]}
+ * Depth map of a slab with piece.gap: authored dz relative to the slab's reference plane -> drawn dz.
+ * @param {Piece} p @param {number} d  world px, negative = nearer @param {number} u  world px of depth per level
+ * @param {number} [k]  factor on p.gap
+ * @returns {number}
  */
-export function flattenPiece(piece) {
+export function gapDepth(p, d, u = DZ_PER_LEVEL, k = 1) {
+  const g = p.gap > 0 ? p.gap * k * GAP_SCALE.value : 0;
+  if (!g) return d;
+  const E = 1 + g;
+  const a = p.gapAnchor || 0;
+  const top = Math.max(a, p.sprite && p.sprite.relief ? p.sprite.relief.max : LV.max);
+  const L = -d / u;
+  if (L < 0) return a * u * (E - 1) + d * (p.gapBack || 1);
+  if (L <= top) return -(a * u + (L - a) * u * E);
+  return -(a * u + (top - a) * u * E + (L - top) * u * (p.gapSpread || 1));
+}
+
+/**
+ * Piece tree -> flat draw list, FAR to NEAR (descending dz; the root's reference plane is dz 0, so parts with dz > 0
+ * come before it). x, y: each slab's ANCHOR relative to the root anchor in texels, +y up; dz in world px: where its
+ * SPRITE goes (pieces with gap are re-based by gapDepth, see above); ref = the slab's reference plane (what its own
+ * lights / fx / parts dz are relative to, before gapDepth).
+ * @param {Piece} piece
+ * @param {number} [u]  world px of depth per level (default DZ_PER_LEVEL: the facade layer at scale 1)
+ * @param {number} [k]  factor on every piece.gap (default 1)
+ * @returns {{piece: Piece, sprite: Object, x: number, y: number, dz: number, ref: number, ax: number, ay: number}[]}
+ */
+export function flattenPiece(piece, u = DZ_PER_LEVEL, k = 1) {
   const out = [];
-  const walk = (p, x, y, dz) => {
-    out.push({ piece: p, sprite: p.sprite, x, y, dz, ax: p.ax, ay: p.ay, i: out.length });
-    if (p.parts) for (const c of p.parts) walk(c.piece, x + c.dx, y + c.dy, dz + c.dz);
+  const walk = (p, x, y, ref) => {
+    out.push({ piece: p, sprite: p.sprite, x, y, dz: ref + gapDepth(p, 0, u, k), ref, ax: p.ax, ay: p.ay, i: out.length });
+    if (p.parts) {
+      const air = p.gap > 0 && p.gapAir ? p.gapAir * k * GAP_SCALE.value : 0;
+      for (const c of p.parts) walk(c.piece, x + c.dx, y + c.dy, ref + gapDepth(p, c.dz, u, k) - (c.dz < 0 ? air : 0));
+    }
   };
   walk(piece, 0, 0, 0);
   return out.sort((a, b) => b.dz - a.dz || a.i - b.i);
@@ -812,14 +859,14 @@ export function flattenPiece(piece) {
 
 /**
  * Every light of a Piece tree, re-based on the root anchor (dx, dy, x2, y2 in texels, +y up; dz in world px).
- * @param {Piece} piece
+ * @param {Piece} piece @param {number} [u] @param {number} [k]  as flattenPiece
  * @returns {Object[]} copies of the light specs
  */
-export function pieceLights(piece) {
+export function pieceLights(piece, u = DZ_PER_LEVEL, k = 1) {
   const out = [];
-  for (const n of flattenPiece(piece)) {
+  for (const n of flattenPiece(piece, u, k)) {
     for (const l of n.piece.lights || []) {
-      const c = { ...l, dx: n.x + l.dx, dy: n.y + l.dy, dz: n.dz + (l.dz || 0) };
+      const c = { ...l, dx: n.x + l.dx, dy: n.y + l.dy, dz: n.ref + gapDepth(n.piece, l.dz || 0, u, k) };
       if (l.x2 !== undefined) { c.x2 = n.x + l.x2; c.y2 = n.y + l.y2; }
       out.push(c);
     }
@@ -828,9 +875,9 @@ export function pieceLights(piece) {
 }
 
 /** Every fx spot of a Piece tree, re-based on the root anchor like pieceLights. @param {Piece} piece */
-export function pieceFx(piece) {
+export function pieceFx(piece, u = DZ_PER_LEVEL, k = 1) {
   const out = [];
-  for (const n of flattenPiece(piece)) for (const f of n.piece.fx || []) out.push({ ...f, dx: n.x + f.dx, dy: n.y + f.dy, dz: n.dz + (f.dz || 0) });
+  for (const n of flattenPiece(piece, u, k)) for (const f of n.piece.fx || []) out.push({ ...f, dx: n.x + f.dx, dy: n.y + f.dy, dz: n.ref + gapDepth(n.piece, f.dz || 0, u, k) });
   return out;
 }
 
@@ -844,11 +891,13 @@ export function pieceFx(piece) {
  * @param {number} x  LAYER PX of the root anchor  @param {number} y  LAYER PX, +y up, 0 = the layer's ground line
  * @param {{dz?: number, flipX?: boolean, scale?: number, caster?: number, tint?: number[], emissive?: number,
  *          lights?: boolean|((light: Object) => boolean), lightGain?: number, radiusGain?: number,
- *          castShadow?: boolean, flicker?: boolean, sprite?: Object}} [o]
+ *          castShadow?: boolean, flicker?: boolean, gap?: number, sprite?: Object}} [o]
  *        dz: offset of the whole piece from the layer plane; flipX: mirror the piece about its anchor (parts,
  *        lights and spot directions included); caster: caster channel for the ROOT slab (others cast nothing);
  *        lights: false = none, or a filter (e.g. l => l.tag === 'street'); lightGain / radiusGain: multipliers;
  *        castShadow: for the lights (default: only tags 'street' and 'shop' cast); flicker: false = no drivers;
+ *        gap: factor on the exploded drawing of the pieces that carry piece.gap (default 1, 0 = packed volumes as
+ *        authored; sprites, parts, lights and fx all follow gapDepth);
  *        sprite: extra fields for every layer.add (order, relief, step ...)
  * @returns {{sprites: Object[], lights: Object[], fx: {kind: string, x: number, y: number, z: number}[]}}
  *          the live engine objects, and the fx spots in WORLD coordinates
@@ -862,13 +911,17 @@ export function placePiece(layer, piece, x, y, o = {}) {
   const out = { sprites: [], lights: [], fx: [] };
   const wantLights = o.lights !== false && scene && typeof scene.addLight === 'function';
   let seq = 0;
-  for (const n of flattenPiece(piece)) {
+  const gk = o.gap === undefined ? 1 : o.gap;
+  const u = k / p;                                  // world px of depth per level of a slab on this layer
+  const at = (n, d) => n.ref + gapDepth(n.piece, d || 0, u, gk);
+  for (const n of flattenPiece(piece, u, gk)) {
+    const g = n.piece.gap > 0 ? n.piece.gap * gk * GAP_SCALE.value : 0;
     const sprite = layer.add(n.sprite, {
-      ...o.sprite, x: x + n.x * sx, y: y + n.y * k, ax: n.ax, ay: n.ay, dz: dz0 + n.dz, flipX: !!o.flipX, scale: k,
+      gap: g, ...o.sprite, x: x + n.x * sx, y: y + n.y * k, ax: n.ax, ay: n.ay, dz: dz0 + n.dz, flipX: !!o.flipX, scale: k,
       caster: n.piece === piece && o.caster !== undefined ? o.caster : -1, tint: o.tint, emissive: o.emissive,
     });
     out.sprites.push(sprite);
-    for (const f of n.piece.fx || []) out.fx.push({ kind: f.kind, x: (x + (n.x + f.dx) * sx) / p, y: (y + (n.y + f.dy) * k) / p, z: layer.z + dz0 + n.dz + (f.dz || 0) });
+    for (const f of n.piece.fx || []) out.fx.push({ kind: f.kind, x: (x + (n.x + f.dx) * sx) / p, y: (y + (n.y + f.dy) * k) / p, z: layer.z + dz0 + at(n, f.dz) });
     const own = n.piece.lights || [];
     if (!wantLights || !own.length) continue;
     // a slab whose lights all flicker the same way (a neon sign) flickers with them
@@ -878,7 +931,7 @@ export function placePiece(layer, piece, x, y, o = {}) {
       seq++;
       if (typeof o.lights === 'function' && !o.lights(l)) continue;
       const spec = {
-        type: l.type || 'point', x: (x + (n.x + l.dx) * sx) / p, y: (y + (n.y + l.dy) * k) / p, z: layer.z + dz0 + n.dz + (l.dz || 0),
+        type: l.type || 'point', x: (x + (n.x + l.dx) * sx) / p, y: (y + (n.y + l.dy) * k) / p, z: layer.z + dz0 + at(n, l.dz),
         color: l.color, intensity: (l.intensity === undefined ? 1 : l.intensity) * (o.lightGain === undefined ? 1 : o.lightGain),
         radius: (l.radius || 80) * (o.radiusGain === undefined ? 1 : o.radiusGain), volumetric: l.volumetric || 0,
         castShadow: o.castShadow === undefined ? l.tag === 'street' || l.tag === 'shop' : o.castShadow,

@@ -24,7 +24,7 @@ import { paintWindow, paintDoor, paintShutter, isLit } from './windows.js';
 import { buildShop, SHOP_TYPES } from './shops.js';
 import { makeBladeSign, makeNeonSign, makeAdPanel, makeHangingSign, makeLedTicker, makeLightbox, makeSignStack, SIGN_TEXTS } from './signs.js';
 import { makeBalcony, makeACUnit, makeFireEscape, makeLadder, makeDish, makeLaundryLine, makePlanter, makeBracketLamp, makeDuctRun,
-  makeCanopy, makeRailing, makeCage, makeMezzanine, makeScaffold, potPlant, gasBottle, chair, crateStack, plasticStool, rubbishBag,
+  makeCanopy, makeRailing, makeCage, makeMezzanine, makeScaffold, makePipeRun, potPlant, gasBottle, chair, crateStack, plasticStool, rubbishBag,
   garment } from './attachments.js';
 import { makeRoofSet, ROOF_DZ } from './roofs.js';
 
@@ -650,6 +650,38 @@ function additions(ctx) {
       const yb = Math.min(c.y + c.h + 26, ctx.yF(c.f) + (c.f === 1 ? 72 : 80));
       if (place(ctx, p, c.cx + r.pick([-3, 0, 3]), yb, DZ_FLUSH, 'ac', ['bulk', 'sign', 'duct', 'ac'], 0)) c.taken = true;
     }
+  }
+}
+
+/**
+ * Services that stick out: pipe runs along the top of the facade and across a storey (sometimes running past the
+ * corner onto the neighbour), and extra lamps on wall arms over the piers of the ground floor.
+ */
+function overhead(ctx) {
+  const { W, nUp, rnd, def } = ctx;
+  const r = rnd.fork('overhead');
+  const seedOf = () => r.int(1, 999999);
+  const want = def.pipesTop === undefined ? 0.75 : def.pipesTop;
+  if (r.chance(want)) {
+    const over = r.chance(0.5) ? r.int(8, 30) : 0;
+    const left = r.chance(0.5);
+    const w = W - r.int(10, 40) + over;
+    const x = left ? -over : r.int(4, Math.max(4, W - w));
+    const y = (ctx.roofY || 0) + r.int(6, 14);
+    place(ctx, makePipeRun(seedOf(), { w }), x, y, DZ_FLUSH - 1, 'duct', ['scaf', 'sign'], 0);
+  }
+  for (let f = 1; f <= nUp; f++) {
+    if (!r.chance(def.pipesMid === undefined ? 0.3 : def.pipesMid)) continue;
+    const w = r.int(Math.round(W * 0.3), Math.round(W * 0.8));
+    const x = r.chance(0.3) ? -r.int(6, 20) : r.int(0, W - w);
+    if (place(ctx, makePipeRun(seedOf(), { w, n: r.int(1, 2) }), x, ctx.yF(f) + 1, DZ_FLUSH - 1, 'duct', ['scaf', 'sign', 'bulk', 'ac'], 0)) break;
+  }
+  // lamps on wall arms over the piers
+  for (const pr of ctx.piers || []) {
+    if (pr.w < 3 || !r.chance(def.armLamps === undefined ? 0.3 : def.armLamps)) continue;
+    const side = pr.x + pr.w / 2 < W / 2 ? 'left' : 'right';
+    const lamp = makeBracketLamp(seedOf(), { side, color: r.pick(['sodium', 'sodium', 'warm', 'cool']), arm: r.int(18, 30) });
+    place(ctx, lamp, Math.round(pr.x + pr.w / 2), ctx.gy - r.int(2, 10), DZ_FLUSH, 'sign', SOLID, 1);
   }
 }
 
@@ -1440,6 +1472,33 @@ function galleryUnit(ctx, f, i, y, r) {
 // ---------------------------------------------------------------------------------------------------------
 
 /**
+ * How far the flat layers of a building are pulled apart (piece.gap, see "The exploded drawing of a slab" in
+ * core.js). facade: the wall slab, anchored at the wall face - window and door recesses sink behind it, frames,
+ * pilasters, sills and cornices come forward; part: every slab hung on it (balconies, AC units, signs, canopies,
+ * stairs, ducts) and their own parts; air: world px of standoff between a slab and the parts in front of it;
+ * back: stretch of what sits behind the glass (rooms, the roof set).
+ */
+export const BUILDING_GAP = Object.freeze({ facade: 2.2, part: 1.4, air: 3.5, back: 1.6 });
+
+/** Give the wall slab and every part under it its exploded drawing (parts that already carry a gap keep it). */
+function explodeTree(root, k) {
+  if (!(k > 0)) return;
+  const G = BUILDING_GAP;
+  root.gap = G.facade * k;
+  root.gapAnchor = LV.wall;
+  root.gapAir = G.air * k;
+  root.gapBack = G.back;
+  const walk = (p) => {
+    for (const c of p.parts || []) {
+      const q = c.piece;
+      if (q.gap === undefined) { q.gap = G.part * k; q.gapAir = G.air * k * 0.6; }
+      walk(q);
+    }
+  };
+  walk(root);
+}
+
+/**
  * One building facade of the street: the wall slab (facade plane) with everything bolted to it as child slabs.
  * Anchor: bottom-left (the pavement line at the left end of the facade).
  * @param {number} seed
@@ -1454,6 +1513,9 @@ function galleryUnit(ctx, f, i, y, r) {
  * @param {boolean|string} [o.billboard]  force (true or a brand of AD_BRANDS) or forbid (false) a roof billboard
  * @param {boolean} [o.scaffold]  force / forbid a scaffold over one end of the facade
  * @param {string} [o.name]
+ * @param {Set<string>} [o.usedText]  texts already on the street: blade signs and sign stacks avoid them and add
+ *        their own (share one Set between the buildings of a street so that no two say the same)
+ * @param {number} [o.gap]      factor on BUILDING_GAP (default 1; 0 = the packed volumes of the first kit)
  * @returns {Object} Piece, plus `info`: { style, floors, w, h, shops: string[], roofY: rows from the top of the
  *          sprite to the roof line }
  */
@@ -1465,7 +1527,7 @@ export function makeBuilding(seed, o = {}) {
   const nUp = o.floors ? Math.max(1, Math.min(5, Math.round(o.floors) - 1)) : rnd.int(def.up[0], def.up[1]);
   const W = Math.max(230, Math.min(460, Math.round(o.w || rnd.int(def.w[0], def.w[1]))));
   const ctx = {
-    seed: rnd.seed, rnd, style, o, def, W, nUp, cells: [], claims: [], usedText: new Set(),
+    seed: rnd.seed, rnd, style, o, def, W, nUp, cells: [], claims: [], usedText: o.usedText instanceof Set ? o.usedText : new Set(),
     lit: o.lit === undefined ? 0.42 : o.lit, deep: o.deep === undefined ? 0.5 : o.deep,
   };
   ctx.g = bayGrid(W, def.edge, def.bay);
@@ -1486,8 +1548,10 @@ export function makeBuilding(seed, o = {}) {
   if (def.after) def.after(ctx);
   additions(ctx);
   signage(ctx);
+  overhead(ctx);
   if (o.roof !== false) roofTop(ctx);
   const p = b.done();
+  explodeTree(p, o.gap === undefined ? 1 : o.gap);
   p.info = { style, floors: nUp + 1, w: W, h: H, shops: ctx.segs.filter((g) => g.kind === 'shop').map((g) => g.type), roofY: ctx.roofY || 0 };
   return p;
 }

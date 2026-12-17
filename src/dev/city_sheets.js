@@ -674,7 +674,7 @@ export function sheetCheck() {
   let ok = r1.sprites.length === nodes.length && r1.lights.length === ls.length;
   for (let i = 1; i < r1.sprites.length; i++) if (r1.sprites[i].dz > r1.sprites[i - 1].dz) ok = false;
   const root = r1.sprites.find((s) => s.sd === b.sprite);
-  ok = ok && root && root.x === 1000 && root.y === 0 && root.dz === 0 && root.caster === 2 && r1.sprites.filter((s) => s.caster !== -1).length === 1;
+  ok = ok && root && root.x === 1000 && root.y === 0 && Math.abs(root.dz - nodes.find((n) => n.piece === b).dz) < 1e-9 && root.caster === 2 && r1.sprites.filter((s) => s.caster !== -1).length === 1;
   if (ls.length) ok = ok && Math.abs(r1.lights[0].x - (1000 + ls[0].dx) / p) < 1e-6 && Math.abs(r1.lights[0].y - ls[0].dy / p) < 1e-6 && Math.abs(r1.lights[0].z - (38.4 + ls[0].dz)) < 1e-6;
   const r2 = placePiece(layer, b, 1000, 0, { flipX: true, lights: (l) => l.tag === 'shop' || l.tag === 'street' });
   if (ls.length) ok = ok && r2.lights.length === ls.filter((l) => l.tag === 'shop' || l.tag === 'street').length;

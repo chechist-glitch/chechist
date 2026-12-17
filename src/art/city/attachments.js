@@ -1117,3 +1117,56 @@ export function makeScaffold(seed, o = {}) {
   }
   return b.done();
 }
+
+/**
+ * Pipes running ALONG a facade: one to three horizontal pipes of different sizes on steel stays, each a round stack
+ * of shrinking flat levels (revolveH) on its own standoff, so the bundle reads as pipes at several depths. Flanges,
+ * straps, a valve wheel, rust runs and, now and then, an elbow that drops into the wall or a dripping joint.
+ * Anchor: TOP-LEFT (the top of the highest stay). fx: 'drip' / 'steam' at leaky joints.
+ * @param {number} seed
+ * @param {{w?: number, n?: number, R?: string[], name?: string}} [o]  w: length px (default 160); n: pipes (1 .. 3)
+ * @returns {Object} Piece
+ */
+export function makePipeRun(seed, o = {}) {
+  const rnd = new Rng(seed);
+  const w = Math.max(24, Math.round(o.w || 160));
+  const n = Math.max(1, Math.min(3, o.n || rnd.int(1, 3)));
+  const R0 = o.R || rnd.pick([M.metal, M.metalPale, M.rustDark, M.paintGreen, M.metal]);
+  const pipes = [];
+  let y = 3;
+  for (let i = 0; i < n; i++) {
+    const r = i === 0 ? rnd.pick([3.5, 4.5, 5.5]) : rnd.pick([2.5, 3, 3.5]);
+    pipes.push({ y: y + r, r, base: i === 0 ? 4 : 1 + rnd.int(0, 2), R: i && rnd.chance(0.4) ? rnd.pick([M.paintYellow, M.paintRed, M.metalPale, M.copper]) : R0 });
+    y += Math.ceil(2 * r) + rnd.int(1, 3);
+  }
+  const h = y + 4;
+  const b = new Slab(o.name || 'tuberias', w, h, { ax: 0, ay: h, casts: true });
+  const s = b.s;
+  // stays: a wall plate and an arm per pipe, every 28 .. 40 px
+  for (let x = rnd.int(4, 12); x < w - 4; x += rnd.int(28, 40)) {
+    s.rect(x, 0, 3, h - 2, { c: IRON[2], h: 1, g: GLOSS.iron }).vline(x, 0, h - 2, IRON[3]);
+    for (const p of pipes) s.rect(x - 1, Math.round(p.y + p.r) - 1, 5, 2, { c: IRON[1], h: p.base, g: GLOSS.iron });
+  }
+  for (const p of pipes) {
+    const levels = Math.max(2, Math.round(p.r));
+    revolveH(s, 0, w - 1, p.y, p.r, levels, p.base, p.R, { g: GLOSS.metal });
+    // flanges and straps
+    for (let x = rnd.int(10, 30); x < w - 6; x += rnd.int(36, 60)) {
+      s.rect(x, Math.floor(p.y - p.r) - 1, 2, Math.ceil(2 * p.r) + 2, { c: p.R[3], h: p.base + levels + 1, g: GLOSS.metal });
+      s.vline(x + 1, Math.floor(p.y - p.r) - 1, Math.ceil(2 * p.r) + 2, { c: p.R[1], atop: true });
+      if (rnd.chance(0.25)) { rustRun(s, x + 1, Math.ceil(p.y + p.r), rnd.int(6, 16), rnd.int(1, 9999), 1); b.fxAt(x + 1, p.y + p.r + 1, 'drip', -4); }
+    }
+  }
+  // a valve wheel on the big pipe
+  if (rnd.chance(0.5)) {
+    const p = pipes[0];
+    const vx = rnd.int(16, w - 16);
+    s.rect(vx - 1, Math.floor(p.y - p.r) - 4, 3, 4, { c: IRON[2], h: p.base + 3, g: GLOSS.iron });
+    s.circle(vx, Math.floor(p.y - p.r) - 6, 3, { c: M.paintRed[2], h: p.base + 5, g: GLOSS.paint });
+    s.px(vx, Math.floor(p.y - p.r) - 6, { c: M.paintRed[0], h: p.base + 5 });
+  }
+  s.noise(0, 0, w, h, [null, null, null, null, { sh: -0.45, atop: true }], { sx: 18, sy: 6, seed: rnd.int(1, 9999) });
+  edges(s, { top: 0.5, left: 0.3, bottom: -0.6, right: -0.3 });
+  if (rnd.chance(0.3)) b.fxAt(rnd.int(10, w - 10), 2, 'steam', -8);
+  return b.done();
+}

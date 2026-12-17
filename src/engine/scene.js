@@ -27,6 +27,15 @@
  * @property {number} relief   depth multiplier of the PIXEL VOLUME of a sprite whose SpriteData has heights
  *                             (sd.relief): scales the spacing of its slices. 1 = as authored (one texel of height is
  *                             as deep as a texel is wide), 0 = draw it as one flat instance. Ignored by flat sprites.
+ * @property {number} gap      the EXPLODED DRAWING of this sprite alone (default 0 = off): extra empty depth opened in
+ *                             front of every flat layer of its volume, in units of that layer's own height. A face of
+ *                             level L moves from L to L x (1 + gap) texels in front of the stack's back, the slices
+ *                             under it (the side of that layer) stay packed right behind it - so every layer keeps
+ *                             its own thickness and shows a gap of air, its cut edge and a contact shadow against
+ *                             the layer behind. Unlike engine.volumes.explode it does NOT touch dz: parts placed
+ *                             in front of the sprite must allow for its deeper relief themselves (placePiece of the
+ *                             city kit does, see piece.gap in src/art/city/core.js). It combines with the global
+ *                             explode (factor explode x (1 + gap)). Ignored by flat sprites.
  * @property {number|undefined} step  slice spacing of this sprite's volume in texels of height (default:
  *                             engine.volumes.step). Larger = fewer, thicker slices.
  * @property {number|undefined} bump  multiplies engine.volumes.bump for this sprite (default 1): how much of the
@@ -145,7 +154,7 @@ export class Layer {
    *        with a toSprite() method returning SpriteData.
    * @param {Partial<Sprite>} [o]  x, y (LAYER PX of the anchor), frame = 0, ax, ay, flipX = false, rot = 0, scale = 1,
    *        tint = [1,1,1], alpha = 1, emissive = 1, caster = -1, order = 0, visible = true, blend = 'opaque',
-   *        dz = 0, relief = 1, step = undefined, bump = undefined,
+   *        dz = 0, relief = 1, gap = 0, step = undefined, bump = undefined,
    *        holo = 0, driver = null
    * @returns {Sprite} live object
    * COST: O(1) (a push). Thousands of adds per frame are fine: the renderer re-sorts a layer only when its order
@@ -166,6 +175,7 @@ export class Layer {
       caster: o.caster === undefined ? -1 : o.caster,
       dz: o.dz || 0,
       relief: o.relief === undefined ? 1 : o.relief,
+      gap: o.gap > 0 ? o.gap : 0,
       step: o.step,
       bump: o.bump,
       order: o.order || 0,

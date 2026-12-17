@@ -26,13 +26,13 @@ import { makeAwning, makeCanopy } from './attachments.js';
 export const SHOP_TYPES = ['bar', 'food', 'pharmacy', 'repair', 'laundromat', 'pawn', 'noodle', 'hotel', 'arcade', 'grocer', 'locutorio', 'closed'];
 
 /** dz of the room card / of the mid card behind a shopfront (world px, positive = behind the wall slab). */
-export const CARD_DZ = 10;
-export const MID_DZ = 4;
+export const CARD_DZ = 18;
+export const MID_DZ = 7;
 
 const FASCIA = 24;     // rows above the opening (the sign zone)
 const RISER = 13;      // height of the stall riser under a shop window
 const PIER = 7;        // wall left standing at both ends of the bay
-const MX = 8;          // card margins: sides, top, bottom
+const MX = 14;         // card margins: sides, top, bottom
 const MT = 4;
 const MB = 6;
 const K = 0.5;         // base emission of interior walls

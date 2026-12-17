@@ -26,7 +26,8 @@
 // only peek out where the slices in front slide off. Each slice is an ordinary flat instance: true perspective, its own
 // depth in the G-buffer, lit there, and nearer slices throw screen-space contact shadows on farther ones. Parts
 // that stand off by more than a dozen texels (balconies, signs on brackets, foliage clumps) are separate sprites
-// with their own dz. Sprites of a layer draw sorted by dz (far first), then order, then insertion; the slices of
+// with their own dz; sprite.gap pulls the flat layers of ONE stack apart (cut-paper cards with air between them,
+// each keeping its own thickness), like the global exploded drawing but without touching dz. Sprites of a layer draw sorted by dz (far first), then order, then insertion; the slices of
 // one sprite draw far to near in one piece - so a part must sit at or in front of the surface it overlaps.
 //
 // DESTRUCTION (API for later stages; nothing here is O(scene) per call):
@@ -341,7 +342,9 @@ export function createEngine(canvas, opts = {}) {
      *   explode   the exploded drawing (default 1 = off): multiplies every dz and the height of every FACE, so the
      *              flat layers are pulled apart and can be seen. Above 1 the slices under a face (the side of that
      *              layer) stay packed behind it: every layer keeps its own thickness and gaps open up between the
-     *              layers. Below 1 it simply scales all depths (0 = everything flat on its layer plane)
+     *              layers. Below 1 it simply scales all depths (0 = everything flat on its layer plane).
+     *              Per sprite: sprite.gap opens the same gaps for one sprite only and leaves its dz alone
+     *              (factor explode x (1 + gap); see scene.js and piece.gap in src/art/city/core.js)
      */
     volumes: { enabled: true, step: 1, maxSlices: QUALITY.high.maxSlices, bump: 0.25, sideTint: [0.60, 0.58, 0.66], sideGlow: 0.6, explode: 1 },
     /** when true the engine may lower / raise quality.scale to hold the frame rate (stage E2; stored only for now) */
