@@ -25,7 +25,7 @@
 // nearest first within opts.blastBudgetMs per update (default 4 ms; opts.immediate = all at once): uploads are batched to one rectangle per touched texture per frame.
 
 import { Target } from './target.js';
-import { createAtlas } from './atlas.js';
+import { createAtlas, SMALL_CELLS } from './atlas.js';
 import { createPhysics } from './physics.js';
 import { createFx } from './fx.js';
 import { MATERIAL_LIST, MATERIALS } from './materials.js';
@@ -88,6 +88,8 @@ export function createDestruct(engine, opts = {}) {
   const tmp = { x: 0, y: 0, z: 0 }, tmp2 = { x: 0, y: 0 };
 
   drawGrenade(atlas);
+  drawSmokeVoxels(atlas);
+  sys.smokeCells = [1, 2, 3, SMALL_CELLS, SMALL_CELLS + 1];
 
   function emit(name, e) {
     const l = listeners[name];
@@ -148,7 +150,7 @@ export function createDestruct(engine, opts = {}) {
       if (As[si + 3] && Ns[si + 3] < minCode) minCode = Ns[si + 3];
     }
     if (minCode === 255) minCode = 0;
-    const popped = t.popped || (t.group && t.group.popped);
+    const popped = t.popped || (t.group && t.group.popped && t.group.targets.length <= 8);
     const px = new Uint8Array(w * h * 12);     // per texel: albedo rgba, normal rgba (A = piece height), emissive rgb + 0
     for (const c of cells) {
       const cm = MATERIAL_LIST[t.cMat[c]];
@@ -224,7 +226,7 @@ export function createDestruct(engine, opts = {}) {
             if (taken.has(b) || !ratioOf.has(b) || t.cMat[b] !== t.cMat[c]) continue;
             const o = b * 4;
             const nx0 = Math.min(bx0, t.cBox[o]), ny0 = Math.min(by0, t.cBox[o + 1]), nx1 = Math.max(bx1, t.cBox[o + 2]), ny1 = Math.max(by1, t.cBox[o + 3]);
-            if (nx1 - nx0 > 26 || ny1 - ny0 > 26) continue;
+            if (nx1 - nx0 > 18 || ny1 - ny0 > 18) continue;
             bx0 = nx0; by0 = ny0; bx1 = nx1; by1 = ny1;
             taken.add(b); cells.push(b);
           }
@@ -330,7 +332,9 @@ export function createDestruct(engine, opts = {}) {
 
   /** A neon / screen bursts: chispazo, stutter, dark. The whole sign (its group) goes out with it. */
   function pop(t, c) {
-    const g = t.group;
+    // a small piece (a neon sign: its box, tubes and lettering) goes dark as a whole; in a building only this slab
+    // and the lights that sit on it
+    const g = t.group && t.group.targets.length <= 8 ? t.group : null;
     if (t.popped || (g && g.popped)) return;
     t.popped = true;
     if (g) g.popped = true;
@@ -344,7 +348,8 @@ export function createDestruct(engine, opts = {}) {
     col = mx > 0.02 ? col.map((v) => v / mx) : [0.7, 0.9, 1];
     fx.zap(tmp.x, tmp.y, tmp.z, col, 1.2);
     const sprites = g ? g.targets.map((x) => x.sprite) : [t.sprite];
-    const lights = g ? g.lights : t.lights;
+    const pool = g ? g.lights : t.group ? t.group.lights : t.lights;
+    const lights = g ? pool : pool.filter((l) => l.x >= t.X0 - 4 && l.x <= t.X1 + 4 && l.y >= t.Y0 - 4 && l.y <= t.Y1 + 4);
     const set = (e, li) => { for (const s of sprites) { s.emissive = e; s.driver = null; } for (const l of lights) l.enabled = li; };
     set(2.2, true);
     later(0.05, () => set(0.15, false));
@@ -469,7 +474,7 @@ export function createDestruct(engine, opts = {}) {
     const t0 = performance.now();
     const X = e.x, Y = e.y, Z = e.z, R = e.radius || 60, E = e.energy === undefined ? 100 : e.energy;
     sys.stats.explosions++;
-    if (!e.quiet) fx.explosion(X, Y, Z, R, E);
+    if (!e.quiet) { fx.explosion(X, Y, Z, R, E); voxelSmoke(X, Y, Z, R, E); bounceLight(X, Y, Z, R, E); }
     phys.blast(X, Y, Z, R * 1.8, E * 4);
     // the flash, the push and the shake are now; the slabs break over the next update(s) within the time budget
     hitAll(sys.targets, X, Y, Z, R, E, false, null, opts.immediate !== true);
@@ -480,6 +485,52 @@ export function createDestruct(engine, opts = {}) {
     emit('shake', { strength, x: X, y: Y, z: Z });
     emit('explode', { x: X, y: Y, z: Z, radius: R, energy: E, chain: !!e.chain });
     sys.stats.lastExplodeMs = performance.now() - t0;
+  }
+
+  /**
+   * SMOKE THAT STARTS AS VOXELS: the first puffs of a blast are little stacks of flat layers (the same lonchas as
+   * everything else: chunky, pixel-sharp, lit and shadowed like a wall), that rise and swell; each one hands over
+   * to a soft particle of its size when it dies, so the cloud goes from voxels to smooth smoke in about a second.
+   */
+  function voxelSmoke(X, Y, Z, R, E) {
+    const n = Math.min(26, Math.round(8 + 10 * E / 100));
+    for (let k = 0; k < n; k++) {
+      const ang = rnd() * Math.PI * 2, sp = R * (0.4 + 1.2 * rnd());
+      const cell = sys.smokeCells[Math.floor(rnd() * sys.smokeCells.length)];
+      const big = cell >= SMALL_CELLS, half = (big ? 12 : 6) * (0.6 + 0.5 * rnd());
+      const life = 0.5 + 0.8 * rnd();
+      phys.add({ x: X + Math.cos(ang) * R * 0.2, y: Y + 6 + rnd() * R * 0.3, z: Z - 3 - rnd() * 12, vx: Math.cos(ang) * sp, vy: Math.abs(Math.sin(ang)) * sp * 0.6 + 30,
+        vz: (rnd() - 0.6) * 60, a: rnd() * 6.28, va: (rnd() - 0.5) * 2, hw: half, hh: half, mat: 0, cell, kind: 2, fuse: life, grow: 0.8 + rnd(),
+        texelWorld: half / (big ? 12 : 6), drag: 0,
+        onDone: (x, y, z, size) => fx.puff(x, y, z, size * 2.4) });
+    }
+  }
+
+  /**
+   * The blast lights the street like a real light source would after bouncing: besides the flash, short-lived
+   * fill lights on the surfaces it hits (the wall behind, the ground under it), tinted by what they are made of -
+   * a cheap one-bounce stand-in for ray-traced light. Uses the dynamic light budget of fx.js.
+   */
+  function bounceLight(X, Y, Z, R, E) {
+    const k = Math.min(2, E / 100);
+    // the wall behind the blast: the nearest facade wall face within reach
+    let wall = null;
+    for (const w of sys.walls) if (w.z > Z - 2 && w.z - Z < R * 2 && X >= w.x0 && X <= w.x1 && (!wall || w.z < wall.z)) wall = w;
+    if (wall) {
+      const c = surfaceColor(wall.target, X, Y);
+      fx.glowLight(X, Y + R * 0.4, wall.z - 14, [c[0], c[1], c[2]], 2.2 * k, R * 5, 0.5);
+    }
+    const c = [1, 0.7, 0.45];
+    fx.glowLight(X, sys.groundAt(X, Z) + 6, Z - 20, c, 1.4 * k, R * 4, 0.4);
+  }
+  /** fireball light reflected by the colour of a slab at (X, Y): orange x albedo, normalised */
+  function surfaceColor(t, X, Y) {
+    const q = t.worldToTexel(X, Y, { x: 0, y: 0 });
+    const tx = Math.max(0, Math.min(t.fw - 1, q.x | 0)), ty = Math.max(0, Math.min(t.fh - 1, q.y | 0));
+    const sd = t.sprite.tex.data, i = ((t.fr.y + ty) * sd.w + t.fr.x + tx) * 4;
+    const r = 0.4 + sd.albedo[i] / 255, g = 0.4 + sd.albedo[i + 1] / 255, b = 0.4 + sd.albedo[i + 2] / 255;
+    const m = Math.max(r, g, b);
+    return [r / m, 0.55 * g / m, 0.3 * b / m];
   }
 
   /**
@@ -682,4 +733,30 @@ function drawGrenade(atlas) {
     sd.normal[k + 2] = ch === 'l' || ch === 'O' ? 170 : 110; sd.normal[k + 3] = ch === 'O' ? 12 : 8;
   }));
   atlas.touch(0);
+}
+
+/** Paint the smoke voxels: 3 small (16) and 2 big (32) cells of chunky grey blobs made of 2x2 blocks, each block a
+ *  plateau 1..4 texels high (lighter at the top-left), so the puff is a little stack of flat layers. */
+function drawSmokeVoxels(atlas) {
+  const sd = atlas.sd, W = sd.w;
+  let seed = 9;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  for (const cell of [1, 2, 3, SMALL_CELLS, SMALL_CELLS + 1]) {
+    const r = atlas.rect(cell), S = r.s, c = S / 2, R0 = S * 0.42;
+    for (let by = 0; by < S; by += 2) for (let bx = 0; bx < S; bx += 2) {
+      const dx = bx + 1 - c, dy = by + 1 - c;
+      const lumpy = R0 * (0.75 + 0.35 * Math.sin(Math.atan2(dy, dx) * 3 + cell) + 0.15 * rnd());
+      const d = Math.hypot(dx, dy);
+      if (d > lumpy) continue;
+      const h = Math.max(1, Math.round(4 * (1 - d / lumpy) + rnd()));
+      const shade = 0.75 + 0.25 * (-(dx + dy) / (2 * R0)) + 0.1 * rnd();
+      const v = Math.max(40, Math.min(150, 105 * shade));
+      for (let yy = 0; yy < 2; yy++) for (let xx = 0; xx < 2; xx++) {
+        const k = ((r.y + by + yy) * W + r.x + bx + xx) * 4;
+        sd.albedo[k] = v; sd.albedo[k + 1] = v * 0.97; sd.albedo[k + 2] = v * 0.93; sd.albedo[k + 3] = 255;
+        sd.normal[k] = 128; sd.normal[k + 1] = 128; sd.normal[k + 2] = 8; sd.normal[k + 3] = 4 * h;
+      }
+    }
+    atlas.touch(cell);
+  }
 }

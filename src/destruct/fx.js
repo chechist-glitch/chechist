@@ -9,7 +9,7 @@
 //   fires      burning spots (wood, cloth, plastic, plants, a car): flames + smoke + a flickering light, for seconds
 // Light budget: at most MAX_LIGHTS dynamic lights at once (the oldest is dropped).
 
-const MAX_LIGHTS = 8;
+const MAX_LIGHTS = 10;
 
 export function createFx(sys) {
   const engine = sys.engine, scene = engine.scene, rnd = sys.rnd;
@@ -45,8 +45,8 @@ export function createFx(sys) {
       P.x = X + (rnd() - 0.5) * spread; P.y = Y + (rnd() - 0.5) * spread; P.z = Z - 2 - rnd() * 6;
       P.vx = (rnd() - 0.5) * 60; P.vy = 8 + rnd() * 30;
       P.life = 3 + rnd() * 5; P.size = [size * (0.5 + 0.5 * rnd()), size * (2.2 + rnd() * 1.5)];
-      const k = 0.8 + 0.4 * rnd();
-      P.color = [color[0] * k, color[1] * k, color[2] * k]; P.alpha = [0.55, 0];
+      const k = (0.8 + 0.4 * rnd()) * 2.2;
+      P.color = [color[0] * k, color[1] * k, color[2] * k]; P.alpha = [0.6, 0];
       P.gravity = -3; P.drag = 1.8; P.turbulence = 14; P.shape = 'soft'; P.lit = true; P.blend = 'alpha';
       spawn(P);
     }
@@ -77,9 +77,9 @@ export function createFx(sys) {
       const ang = rnd() * Math.PI * 2, sp = R * (0.6 + 1.6 * rnd());
       P.x = X + Math.cos(ang) * R * 0.15; P.y = Y + 6 + Math.sin(ang) * R * 0.12; P.z = Z - 4 - rnd() * 10;
       P.vx = Math.cos(ang) * sp; P.vy = Math.sin(ang) * sp * 0.7 + R * 0.8;
-      P.life = 0.25 + 0.45 * rnd(); P.size = [R * 0.25, R * (0.55 + 0.4 * rnd())];
+      P.life = 0.3 + 0.6 * rnd(); P.size = [R * 0.2, R * (0.5 + 0.45 * rnd())];
       const hot = rnd();
-      P.color = hot < 0.35 ? [6.0, 4.6, 2.6] : [4.2, 1.7, 0.45]; P.alpha = [0.95, 0];
+      P.color = hot < 0.25 ? [2.4, 1.7, 0.8] : hot < 0.7 ? [1.9, 0.75, 0.18] : [1.2, 0.32, 0.07]; P.alpha = [0.85, 0];
       P.gravity = -60; P.drag = 3.2; P.turbulence = 30; P.shape = 'soft'; P.lit = false; P.blend = 'add';
       spawn(P);
     }
@@ -90,8 +90,8 @@ export function createFx(sys) {
       P.x = X + Math.cos(ang) * R * 0.3; P.y = Y + 10 + rnd() * R * 0.4; P.z = Z - 2 - rnd() * 14;
       P.vx = Math.cos(ang) * sp; P.vy = Math.abs(Math.sin(ang)) * sp * 0.5 + 25 + rnd() * 35;
       P.life = 3.5 + rnd() * 4; P.size = [R * 0.35, R * (1.3 + rnd())];
-      const g = 0.05 + 0.04 * rnd();
-      P.color = [g, g * 0.96, g * 0.92]; P.alpha = [0.75, 0];
+      const g = 0.16 + 0.1 * rnd();
+      P.color = [g, g * 0.95, g * 0.9]; P.alpha = [0.8, 0];
       P.gravity = -14; P.drag = 1.4; P.turbulence = 26; P.shape = 'soft'; P.lit = true; P.blend = 'alpha';
       spawn(P);
     }
@@ -104,6 +104,20 @@ export function createFx(sys) {
       P.gravity = 8; P.drag = 1.0; P.turbulence = 40; P.shape = 'pixel'; P.lit = false; P.blend = 'add';
       spawn(P);
     }
+  }
+
+  /** One soft smoke puff (the hand-over of a voxel puff), lit, slow, long. */
+  function puff(X, Y, Z, size) {
+    P.x = X; P.y = Y; P.z = Z - 1; P.vx = (rnd() - 0.5) * 20; P.vy = 18 + rnd() * 16;
+    P.life = 3 + rnd() * 3; P.size = [size, size * 2.2];
+    const g = 0.2 + 0.08 * rnd(); P.color = [g, g * 0.96, g * 0.92]; P.alpha = [0.85, 0];
+    P.gravity = -10; P.drag = 1.2; P.turbulence = 22; P.shape = 'soft'; P.lit = true; P.blend = 'alpha';
+    spawn(P);
+  }
+
+  /** A short-lived fill light (light bounced off a surface): rises fast, fades over `life` seconds. */
+  function glowLight(X, Y, Z, color, intensity, radius, life) {
+    addLight({ type: 'point', x: X, y: Y, z: Z, color, intensity, radius, size: radius * 0.1, castShadow: false, volumetric: 0.5 }, life, 'bounce');
   }
 
   /** A short chispazo: a bright small flash of a colour + sparks (neon tubes bursting, cables, metal). */
@@ -129,7 +143,8 @@ export function createFx(sys) {
       L.t += dt;
       const q = L.t / L.life;
       if (q >= 1) { scene.removeLight(L.light); if (L.fire) L.fire.light = null; lights.splice(i, 1); continue; }
-      if (L.kind === 'flash') L.light.intensity = L.i0 * (1 - q) * (1 - q);
+      if (L.kind === 'bounce') L.light.intensity = L.i0 * Math.min(1, q * 12) * (1 - q) * (1 - q);
+      else if (L.kind === 'flash') L.light.intensity = L.i0 * (1 - q) * (1 - q);
       else if (L.kind === 'fireball') L.light.intensity = L.i0 * (1 - q) * (0.75 + 0.25 * Math.sin(L.t * 47) * Math.sin(L.t * 31));
       else if (L.kind === 'fire') {
         const f = L.fire, fade = f ? Math.min(1, (f.life - f.t) / 1.0, f.t / 0.3) : 0;
@@ -148,13 +163,13 @@ export function createFx(sys) {
         P.x = f.x + (rnd() - 0.5) * 12 * s; P.y = f.y + rnd() * 3; P.z = f.z - 2 - rnd() * 4;
         P.vx = (rnd() - 0.5) * 16; P.vy = 30 + rnd() * 40 * s;
         P.life = 0.35 + rnd() * 0.45; P.size = [5 * s, 1.5 * s];
-        P.color = rnd() < 0.3 ? [5.0, 3.4, 1.4] : [3.6, 1.3, 0.3]; P.alpha = [0.9, 0];
+        P.color = rnd() < 0.3 ? [2.4, 1.6, 0.7] : [1.8, 0.6, 0.15]; P.alpha = [0.85, 0];
         P.gravity = -50; P.drag = 1.5; P.turbulence = 40; P.shape = 'soft'; P.lit = false; P.blend = 'add';
         spawn(P);
         if (rnd() < 0.25) {
           P.x = f.x + (rnd() - 0.5) * 8 * s; P.y = f.y + 18 * s; P.z = f.z - 3;
           P.vx = (rnd() - 0.5) * 12; P.vy = 20 + rnd() * 20; P.life = 2.5 + rnd() * 2; P.size = [8 * s, 30 * s];
-          const g = 0.045; P.color = [g, g, g]; P.alpha = [0.6, 0];
+          const g = 0.14; P.color = [g, g, g]; P.alpha = [0.65, 0];
           P.gravity = -10; P.drag = 1.0; P.turbulence = 20; P.shape = 'soft'; P.lit = true; P.blend = 'alpha';
           spawn(P);
         }
@@ -163,5 +178,5 @@ export function createFx(sys) {
     }
   }
 
-  return { explosion, sparks, dust, glitter, zap, fire, update, get fires() { return fires.length; }, get lights() { return lights.length; } };
+  return { explosion, puff, glowLight, sparks, dust, glitter, zap, fire, update, get fires() { return fires.length; }, get lights() { return lights.length; } };
 }

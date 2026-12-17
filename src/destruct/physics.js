@@ -28,7 +28,7 @@ export function createPhysics(sys, o = {}) {
   const MAX = o.max || 2000;
   const f32 = () => new Float32Array(MAX);
   const x = f32(), y = f32(), z = f32(), vx = f32(), vy = f32(), vz = f32(), a = f32(), va = f32();
-  const hw = f32(), hh = f32(), still = f32(), fuse = f32(), born = f32(), pileH = f32(), scale0 = f32(), drag = f32();
+  const grow = f32(), life0 = f32(), hw = f32(), hh = f32(), still = f32(), fuse = f32(), born = f32(), pileH = f32(), scale0 = f32(), drag = f32();
   const mat = new Uint8Array(MAX), state = new Uint8Array(MAX), kind = new Uint8Array(MAX), bucketOf = new Int8Array(MAX).fill(-1);
   const cell = new Int32Array(MAX).fill(-1), pileKey = new Int32Array(MAX);
   const sprites = new Array(MAX).fill(null);
@@ -78,7 +78,7 @@ export function createPhysics(sys, o = {}) {
     }
     x[i] = b.x; y[i] = b.y; z[i] = b.z; vx[i] = b.vx || 0; vy[i] = b.vy || 0; vz[i] = b.vz || 0;
     a[i] = b.a || 0; va[i] = b.va || 0; hw[i] = b.hw; hh[i] = b.hh; mat[i] = b.mat || 0;
-    kind[i] = b.kind || 0; fuse[i] = b.fuse || 0; cell[i] = b.cell; born[i] = time; still[i] = 0; pileH[i] = 0;
+    kind[i] = b.kind || 0; fuse[i] = b.fuse || 0; life0[i] = b.fuse || 1; grow[i] = b.grow || 0; cell[i] = b.cell; born[i] = time; still[i] = 0; pileH[i] = 0;
     scale0[i] = b.texelWorld;              // world px per texel of the piece
     const m = MATERIAL_LIST[mat[i]];
     drag[i] = b.drag !== undefined ? b.drag : m.drag;
@@ -98,7 +98,7 @@ export function createPhysics(sys, o = {}) {
     const s = sprites[i];
     if (s) s.layer.remove(s);
     sprites[i] = null;
-    if (kind[i] === 0) sys.atlas.free(cell[i]);
+    if (kind[i] === 0) sys.atlas.free(cell[i]);   // grenades and smoke use reserved cells
     cell[i] = -1;
     onDone[i] = null;
     free.push(i);
@@ -117,9 +117,12 @@ export function createPhysics(sys, o = {}) {
     vx[i] = vy[i] = vz[i] = va[i] = 0;
     // raise the pile under it by its thickness (so the next pieces land on top)
     const key = Math.floor(x[i] / PILE) * 65536 + Math.floor(z[i] / PILE);
-    const h = Math.min(hh[i], hw[i]) * 1.4;
-    piles.set(key, Math.min(60, (piles.get(key) || 0) + h));
-    pileKey[i] = key; pileH[i] = h;
+    // a pile only grows where pieces really stack: a thin layer per piece, and never taller than ~1/4 m
+    const h = Math.min(hh[i], hw[i], 3) * 0.45;
+    const cur = piles.get(key) || 0;
+    const add = Math.max(0, Math.min(10, cur + h) - cur);
+    piles.set(key, cur + add);
+    pileKey[i] = key; pileH[i] = add;
     sync(i);
   }
 
@@ -148,6 +151,15 @@ export function createPhysics(sys, o = {}) {
     const walls = sys.walls;
     for (let i = 0; i < MAX; i++) {
       if (state[i] !== 1) continue;
+      if (kind[i] === 2) {
+        // a voxel puff of smoke: rises, slows, swells; at the end of its life it hands over to a soft particle
+        const k = Math.exp(-1.6 * h);
+        vx[i] *= k; vz[i] *= k; vy[i] = vy[i] * k + 26 * h;
+        x[i] += vx[i] * h; y[i] += vy[i] * h; z[i] += vz[i] * h; a[i] += va[i] * h;
+        fuse[i] -= h;
+        if (fuse[i] <= 0) { const cb = onDone[i]; const X = x[i], Y = y[i], Z = z[i], S = hw[i] * (1 + grow[i]); remove(i); if (cb) cb(X, Y, Z, S); }
+        continue;
+      }
       const m = MATERIAL_LIST[mat[i]];
       vy[i] -= G * h;
       if (drag[i] > 0) { const k = Math.exp(-drag[i] * h); vx[i] *= k; vy[i] *= k; vz[i] *= k; va[i] *= Math.exp(-drag[i] * 0.5 * h); }
@@ -191,7 +203,10 @@ export function createPhysics(sys, o = {}) {
         // sliding friction while in contact; settle on a side
         const k = Math.exp(-m.friction * 10 * h);
         vx[i] *= k; vz[i] *= k;
-        const side = Math.round(a[i] / (Math.PI / 2)) * (Math.PI / 2);
+        // settle on its long side: of the two nearest quarter turns, the one that lies flatter
+        let side = Math.round(a[i] / (Math.PI / 2)) * (Math.PI / 2);
+        if (hw[i] < hh[i] * 0.8 && (Math.round(side / (Math.PI / 2)) & 1) === 0) side += (a[i] > side ? 1 : -1) * Math.PI / 2;
+        else if (hh[i] < hw[i] * 0.8 && (Math.round(side / (Math.PI / 2)) & 1) === 1) side += (a[i] > side ? 1 : -1) * Math.PI / 2;
         va[i] = va[i] * Math.exp(-6 * h) + (side - a[i]) * 40 * h;
         const sp = vx[i] * vx[i] + vy[i] * vy[i] + vz[i] * vz[i];
         if (sp < 400 && Math.abs(va[i]) < 1.2) still[i] += h; else still[i] = 0;
@@ -199,7 +214,13 @@ export function createPhysics(sys, o = {}) {
       if (kind[i] === 1) {
         fuse[i] -= h;
         if (fuse[i] <= 0) { const cb = onDone[i]; const X = x[i], Y = y[i], Z = z[i]; remove(i); if (cb) cb(X, Y, Z); continue; }
-      } else if (still[i] > 0.3) { a[i] = Math.round(a[i] / (Math.PI / 2)) * (Math.PI / 2); sleep(i); continue; }
+      } else if (still[i] > 0.3) {
+        let q = Math.round(a[i] / (Math.PI / 2));
+        if ((hw[i] < hh[i] * 0.8 && (q & 1) === 0) || (hh[i] < hw[i] * 0.8 && (q & 1) === 1)) q += 1;
+        a[i] = q * (Math.PI / 2);
+        y[i] = sys.groundAt(x[i], z[i]) + pileAt(x[i], z[i]) + ((q & 1) ? hw[i] : hh[i]);
+        sleep(i); continue;
+      }
       if (y[i] < -300 || z[i] < -110 || z[i] > 3000) remove(i);
     }
   }
@@ -216,10 +237,11 @@ export function createPhysics(sys, o = {}) {
     }
     const L = buckets[k], sp = sprites[i];
     sp.x = x[i] * L.p; sp.y = y[i] * L.p; sp.dz = z[i] - L.layer.z; sp.rot = a[i];
-    sp.scale = scale0[i] * L.p;
+    const sw = kind[i] === 2 ? 1 + grow[i] * (1 - fuse[i] / life0[i]) : 1;
+    sp.scale = scale0[i] * L.p * sw;
     // LOD: tiny on screen -> one flat instance
     const px = Math.max(hw[i], hh[i]) * 2 * parallax(z[i]) * sys.pxPerRef();
-    sp.relief = px < 3 || (asleep > 1400 && state[i] === 2) ? 0 : 1;
+    sp.relief = kind[i] === 2 ? 1 : px < 3 || (asleep > 1400 && state[i] === 2) ? 0 : 1;
   }
 
   return {

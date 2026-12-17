@@ -104,6 +104,8 @@ function buildDestructScene(engine) {
     void X0;
   }
 
+  console.log('[destruct] spots ' + JSON.stringify(Object.fromEntries(Object.entries(spots).map(([k, v]) => [k, v && v.map(Math.round)]))));
+
   // ---- demos (deterministic, driven by the scene clock so that t= shots replay them)
   const demo = params.get('demo');
   const throwAt = (to, from = [to[0] - 220, 70, -40], T = 0.9, contact = false) => {
