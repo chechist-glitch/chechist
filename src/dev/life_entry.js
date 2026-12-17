@@ -2,7 +2,7 @@
 // on top, each one switchable.
 //
 // URL parameters: the ones of engine_entry.js (x, y, zoom, t, cine, debug, q, hud, ...) plus
-//   smoke=0 | people=0 | amb=0 | rain=0 | ground=0 | shade=0 | traffic=0 | street=0   start with that system off
+//   smoke=0 | people=0 | amb=0 | rain=0 | ground=0 | shade=0 | traffic=0 | street=0 | rooms=0   start with it off
 //   panel=1                                                     a small panel of check boxes (on / off at run time)
 // Keys: 1..9 toggle the systems in the order of the panel.
 // window.__life = the life object (life.set(name, on), life.stats()).
@@ -13,7 +13,7 @@ import { buildMarket } from '../world/market.js';
 import { installLife, SYSTEMS } from '../life/index.js';
 
 const params = new URLSearchParams(location.search);
-const KEYS = { smoke: 'smoke', people: 'people', ambient: 'amb', rain: 'rain', ground: 'ground', shade: 'shade', traffic: 'traffic', street: 'street' };
+const KEYS = { smoke: 'smoke', people: 'people', ambient: 'amb', rain: 'rain', ground: 'ground', shade: 'shade', traffic: 'traffic', street: 'street', rooms: 'rooms' };
 
 startDev((engine) => {
   const info = buildMarket(engine);

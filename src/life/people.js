@@ -78,6 +78,7 @@ export function installPeople(engine, info, opts = {}) {
       mode: o.mode || 'walk', x0: o.x0 === undefined ? -400 : o.x0, x1: o.x1 === undefined ? 2000 : o.x1,
       dist: r() * 400, phase: r() * 10, rate: r.range(0.8, 1.3), s, p, outfit, parts: [], lod: !!o.lod, umbrella: !!o.umbrella,
       pause: 0, nextStop: r.range(6, 30), seedR: r, smokeT: r() * 3, Y: o.Y || 0, cut: o.cut === true ? 37 : (o.cut || 0),
+      bounce: !!o.bounce,
     };
     const dz0 = o.dz0 || 0;
     if (per.lod) {
@@ -138,6 +139,7 @@ export function installPeople(engine, info, opts = {}) {
   }
 
   function place(per, t) {
+    if (per.hidden) { for (const sp of per.parts) sp.visible = false; return; }
     const [pose, f] = poseOf(per, t);
     const p = per.p, sc = per.s * p, flip = per.dir < 0;
     const x = per.X * p, y = per.Y * p;
@@ -198,7 +200,9 @@ export function installPeople(engine, info, opts = {}) {
           per.dist += per.speed * dt;
           per.nextStop -= dt;
           if (per.nextStop <= 0 && !per.lod) per.pause = per.seedR.range(1.5, 5);
-          if (per.X > per.x1) per.X -= per.x1 - per.x0;
+          if (per.bounce) {                           // inside a room: turn round at the walls
+            if (per.X > per.x1) { per.X = per.x1; per.dir = -1; } else if (per.X < per.x0) { per.X = per.x0; per.dir = 1; }
+          } else if (per.X > per.x1) per.X -= per.x1 - per.x0;
           else if (per.X < per.x0) per.X += per.x1 - per.x0;
         }
       }
@@ -214,9 +218,17 @@ export function installPeople(engine, info, opts = {}) {
   function buildStreet() {
   // facade side, behind the stalls (z 9): walkers and people at the shop doors
   const back = band('ppl_back', 9);
-  for (let i = 0; i < N(16); i++) addPerson({ layer: back, X: -300 + rnd() * 2200, dz0: -(i % 7) * 1.7, umbrella: rnd() < 0.15 });
-  [[255, 'phone'], [372, 'idle'], [598, 'smoke'], [612, 'talk'], [985, 'talk'], [1000, 'talk'], [1225, 'phone'], [1340, 'smoke']].forEach(([X, mode], i) =>
-    addPerson({ layer: back, X, mode, dir: i % 2 ? -1 : 1, dz0: -2 - (i % 4) * 1.6 }));
+  for (let i = 0; i < N(22); i++) addPerson({ layer: back, X: -300 + rnd() * 2200, dz0: -(i % 7) * 1.7, umbrella: rnd() < 0.15 });
+  // at the shop doors (info.shops of the street): someone on the phone, smoking, a pair talking; a doorman at the club
+  const DOOR = ['phone', 'smoke', 'talk', 'idle', 'phone', 'talk', 'smoke', 'idle'];
+  ((info && info.shops) || []).forEach((sh, i) => {
+    const dx = sh.doorX + (sh.doorW || 36) * (i % 2 ? 1.3 : -0.3);
+    if (sh.kind === 'club') { addPerson({ layer: back, X: sh.doorX + (sh.doorW || 36) + 8, mode: 'idleF', outfit: 5, dz0: -2 }); return; }
+    if (i % 3 === 2) return;
+    const mode = DOOR[i % DOOR.length];
+    addPerson({ layer: back, X: dx, mode, dir: i % 2 ? -1 : 1, dz0: -2 - (i % 4) * 1.6 });
+    if (mode === 'talk') addPerson({ layer: back, X: dx + (i % 2 ? -18 : 18), mode: 'talk', dir: i % 2 ? 1 : -1, dz0: -2.8 - (i % 4) * 1.6 });
+  });
   // stall keepers behind the counters (front view) and their customers
   const staff = band('ppl_stalls', -4);
   // the stalls are read back from the scene (scan.js); each already has a vendor painted in its middle third, so
@@ -229,7 +241,7 @@ export function installPeople(engine, info, opts = {}) {
   });
   // the sidewalk in front of the stalls (z -9): the main crowd, customers, groups
   const front = band('ppl_front', -9);
-  for (let i = 0; i < N(22); i++) addPerson({ layer: front, X: -300 + rnd() * 2200, dz0: -(i % 9) * 1.7, umbrella: rnd() < (scene.rain.intensity > 0 ? 0.45 : 0.05) });
+  for (let i = 0; i < N(30); i++) addPerson({ layer: front, X: -300 + rnd() * 2200, dz0: -(i % 9) * 1.7, umbrella: rnd() < (scene.rain.intensity > 0 ? 0.45 : 0.05) });
   const groups = [];
   M.stalls.forEach(({ X, kind }, i) => {
     if (kind !== 'fruit') groups.push([X - 22, 'eat', 1], [X + 26, 'eat', -1]);
@@ -251,7 +263,7 @@ export function installPeople(engine, info, opts = {}) {
     for (let i = 0; i < N(4); i++) addPerson({ layer: far, X: alley[0] + (rnd() - 0.5) * 30, mode: i < 2 ? 'idle' : 'walk', lod: true, dz0: -i * 1.7, x0: alley[0] - 25, x1: alley[0] + 25, speed: 18 });
   }
   const row2 = band('ppl_row2', 322);
-  for (let i = 0; i < N(18); i++) addPerson({ layer: row2, X: -400 + rnd() * 2400, lod: true, dz0: -(i % 6) * 1.7, mode: rnd() < 0.2 ? 'idle' : 'walk' });
+  for (let i = 0; i < N(24); i++) addPerson({ layer: row2, X: -400 + rnd() * 2400, lod: true, dz0: -(i % 6) * 1.7, mode: rnd() < 0.2 ? 'idle' : 'walk' });
   }
 
   // ------------------------------------------------------------------------------------------- rooms
@@ -267,7 +279,7 @@ export function installPeople(engine, info, opts = {}) {
   const ROOM_POSE = {
     'sentado': 'sit', 'tumbado': 'sit', 'de pie': 'idle', 'detrás del mostrador': 'serve', 'jugando': 'play', 'portero': 'idleF',
     'bajando': 'idle', 'cajera': 'serve', 'hablando': 'talk', 'comiendo': 'eat', 'cocinando': 'cook', 'fumando': 'smoke', 'móvil': 'phone',
-    stand: 'idle', idle: 'idle', sit: 'sit', serve: 'serve', cook: 'cook', talk: 'talk', phone: 'phone', eat: 'eat', front: 'idleF', play: 'play',
+    stand: 'idle', idle: 'idle', sit: 'sit', serve: 'serve', cook: 'cook', talk: 'talk', phone: 'phone', eat: 'eat', front: 'idleF', play: 'play', smoke: 'smoke', walk: 'walk', 'andando': 'walk',
   };
   const BEHIND = new Set(['serve', 'cook']);
   function populateRoom(room, o = {}) {
@@ -283,7 +295,8 @@ export function installPeople(engine, info, opts = {}) {
       let L, dz0;
       if (o.layer) { L = o.layer; dz0 = zRel - (L.z - FAC) - 1.5 - (i % 3) * 0.2; }
       else { L = band('ppl_room_' + Math.round(FAC + zRel), FAC + zRel); dz0 = -i * 1.7; }
-      made.push(addPerson({ layer: L, X: sp.x, Y: sp.y || 0, mode, dir: sp.dir || (i % 2 ? -1 : 1), dz0, cut: BEHIND.has(mode) ? (o.cut === undefined ? 46 : o.cut) : 0, seed: (o.seed || 1) * 7919 + i * 104729 }));
+      made.push(addPerson({ layer: L, X: sp.x, Y: sp.y || 0, mode, dir: sp.dir || (i % 2 ? -1 : 1), dz0, cut: BEHIND.has(mode) ? (o.cut === undefined ? 46 : o.cut) : 0, seed: (o.seed || 1) * 7919 + i * 104729,
+        x0: sp.x0 !== undefined ? sp.x0 : sp.x - 30, x1: sp.x1 !== undefined ? sp.x1 : sp.x + 30, bounce: mode === 'walk', speed: sp.speed || (mode === 'walk' ? 22 : undefined) }));
     });
     return made;
   }
@@ -292,6 +305,8 @@ export function installPeople(engine, info, opts = {}) {
   function set(on) {
     enabled = on;
     for (const k in layers) layers[k].visible = on;
+    // people on layers of others (in the rooms, on the facade): their own sprites
+    for (const per of people) if (layers[per.layer.name] !== per.layer) for (const sp of per.parts) sp.visible = on;
   }
   return {
     people, atlas, layers, addPerson, populateRoom, set,
