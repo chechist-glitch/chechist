@@ -289,8 +289,10 @@ export function installPeople(engine, info, opts = {}) {
     const made = [];
     spots.forEach((sp, i) => {
       const ps = String(sp.pose || '').toLowerCase();
-      const mode = ROOM_POSE[ps] || (/sentad|tumbad/.test(ps) ? 'sit' : /cocin/.test(ps) ? 'cook' : /camarer|mostrador|cajer|dependient|barra/.test(ps) ? 'serve'
-        : /jug/.test(ps) ? 'play' : /portero|esper/.test(ps) ? 'idleF' : /habl/.test(ps) ? 'talk' : /com/.test(ps) ? 'eat' : 'idle');
+      const mode = ROOM_POSE[ps] || (/sentad|tumbad/.test(ps) ? 'sit' : /cocin/.test(ps) ? 'cook'
+        : /camarer|mostrador|cajer|dependient|farmac|recepcion/.test(ps) ? 'serve' : /jug/.test(ps) ? 'play'
+        : /portero|esper|trabaj|encargad/.test(ps) ? 'idleF' : /habl/.test(ps) ? 'talk' : /comprand/.test(ps) ? 'phone'
+        : /comiend/.test(ps) ? 'eat' : 'idle');
       const zRel = sp.zRel || 40;
       let L, dz0;
       if (o.layer) { L = o.layer; dz0 = zRel - (L.z - FAC) - 1.5 - (i % 3) * 0.2; }

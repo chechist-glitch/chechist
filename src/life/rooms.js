@@ -39,16 +39,18 @@ export function installRooms(engine, info, opts = {}, systems = {}) {
   const shops = (info && info.shops) || [], rooms = (info && info.rooms) || [];
   const made = [];
   const plumes = [];
-  let real = 0, placeholders = 0;
+  let nReal = 0, placeholders = 0;
 
   /** Fill one shop: a real room (spots / fx) or the placeholder scene of its kind. */
   function populate(slot, room = rooms.find((r) => r.id === slot.id)) {
     if (!facade || !ppl) return [];
     const seed = 31 + shops.indexOf(slot) * 17;
-    if (room && (room.spots || room.layers)) {
-      real++;
-      const people = ppl.populateRoom(room, { layer: facade, seed });
-      if (amb && room.fx) amb.roomFx(room, slot, { layer: facade });
+    // buildMarket gives { id, room: makeRoom(...), sprites ... } for a real room, { id, sprites, light } for a placeholder
+    const real = room && (room.room || (room.spots || room.layers ? room : null));
+    if (real && (real.spots || real.layers)) {
+      nReal++;
+      const people = ppl.populateRoom(real, { layer: facade, seed });
+      if (amb && real.fx) amb.roomFx(real, slot, { layer: facade });
       made.push(...people);
       return people;
     }
@@ -77,5 +79,5 @@ export function installRooms(engine, info, opts = {}, systems = {}) {
     for (const per of made) per.hidden = !on;
     for (const p of plumes) p.enabled = on;
   }
-  return { set, populate, stats: () => ({ shops: shops.length, real, placeholders, people: made.length, plumes: plumes.length }) };
+  return { set, populate, stats: () => ({ shops: shops.length, real: nReal, placeholders, people: made.length, plumes: plumes.length }) };
 }
