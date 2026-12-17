@@ -9,13 +9,15 @@
 // that screenshots at a fixed t are reproducible.
 
 import { installSmoke } from './smoke.js';
+import { installPeople } from './people.js';
 
-export const SYSTEMS = ['smoke'];
+export const SYSTEMS = ['smoke', 'people'];
 
 export function installLife(engine, info, opts = {}) {
   const systems = {};
   const on = (k) => opts[k] !== false;
   systems.smoke = installSmoke(engine, info, opts);
+  systems.people = installPeople(engine, info, opts);
 
   const state = {};
   for (const k in systems) { state[k] = true; if (!on(k)) { systems[k].set(false); state[k] = false; } }
