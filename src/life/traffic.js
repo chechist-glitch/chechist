@@ -75,14 +75,16 @@ export function installTraffic(engine, info, opts = {}) {
   }
 
   // ------------------------------------------------------------------------------------------- the lanes
+  // (vehicles with lettering - truck, ambulance, freighter - only drive to the right: a mirrored sprite would mirror
+  //  the words)
   const laneR = band('trf_laneR', -104), laneL = band('trf_laneL', -38);
   const R = [
     ['boxy', 150, 0, 0, true], ['truck', 105, 900, 4, true], ['wedge', 190, 1700, 6, false], ['moto', 230, 2300, 1, false],
-    ['classic', 135, 3000, 2, true],
+    ['classic', 135, 3000, 2, true], ['ambulance', 210, 2650, 5, false],
   ];
   R.forEach(([kind, speed, phase, paint, ex]) => addSheetVehicle({ kind, layer: laneR, dir: 1, speed, phase, tint: kind === 'truck' ? [0.95, 0.95, 0.98] : PAINTS[paint], exhaust: ex }));
   const Lq = [
-    ['ambulance', 210, 300, 5, false], ['wedge', 175, 1300, 7, false], ['boxy', 140, 2000, 3, true], ['moto', 200, 2700, 8, false],
+    ['classic', 150, 300, 9, true], ['wedge', 175, 1300, 7, false], ['boxy', 140, 2000, 3, true], ['moto', 200, 2700, 8, false],
   ];
   Lq.forEach(([kind, speed, phase, paint, ex]) => addSheetVehicle({ kind, layer: laneL, dir: -1, speed, phase, tint: kind === 'ambulance' ? [1, 1, 1] : PAINTS[paint], exhaust: ex }));
   addKitVehicle(makeCar(71, { body: 'saloon', roof: 'taxi', side: 'right', lights: 'on' }), laneR, 1, 160, 3500, true);
@@ -92,9 +94,9 @@ export function installTraffic(engine, info, opts = {}) {
   // ------------------------------------------------------------------------------------------- the air
   const air1 = band('trf_air1', 250), air2 = band('trf_air2', 700, false), air3 = band('trf_air3', 1500, false);
   [[air1, 'flyer', 1, 120, 0, 330, 1], [air1, 'flyer', -1, 150, 1800, 410, 6], [air1, 'hauler', 1, 70, 900, 470, 4],
-    [air2, 'flyer', -1, 160, 400, 520, 7], [air2, 'flyer', 1, 140, 2200, 620, 2], [air2, 'hauler', -1, 80, 3000, 700, 4],
+    [air2, 'flyer', -1, 160, 400, 520, 7], [air2, 'flyer', 1, 140, 2200, 620, 2], [air2, 'hauler', 1, 80, 3000, 700, 4],
     [air3, 'flyer', 1, 220, 600, 820, 0], [air3, 'flyer', -1, 260, 1600, 900, 5], [air3, 'flyer', 1, 200, 2900, 1000, 1],
-    [air3, 'hauler', -1, 120, 2100, 1080, 4]]
+    [air3, 'hauler', 1, 120, 2100, 1080, 4]]
     .forEach(([layer, kind, dir, speed, phase, y, paint]) => {
       const lit = layer.lit;
       addSheetVehicle({ kind, layer, dir, speed, phase, y, tint: lit ? PAINTS[paint] : PAINTS[paint].map((c) => c * 0.35), lights: lit, loop: 1.6 });

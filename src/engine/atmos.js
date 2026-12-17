@@ -51,6 +51,9 @@ export const POST_DEFAULTS = {
   /** smoke / steam plumes (scene.addPlume): opacity, how much the light of the scene around them colours them,
    *  how much the volumetric shafts light them, gain of the key lights on them */
   plumes: 1, plumeGlow: 0.9, plumeShafts: 1.2, plumeLight: 1.0,
+  /** plume look 2 (0 = the first look): diffuse (big soft billows, wider and softer, long soft dying), extra
+   *  opacity, puffing (the sources puff and the plumes breathe with the gusts) */
+  plumeDiffuse: 0, plumeOpacity: 0, plumePuff: 0,
   /** rain extras, all 0 = off (as before): splashes on the ground at intensity 1, their period (s), crown size
    *  (world px) and brightness; rain curtains inside the light shafts (0..1) */
   splashes: 0, splashPeriod: 0.5, splashSize: 3.2, splashBrightness: 3.0, rainCurtains: 0,
@@ -694,6 +697,7 @@ export function installAtmosphere(engine) {
     setPLights(p);
     p.f4('u_plume', post.plumes, post.plumeGlow, post.plumeShafts, post.plumeLight);
     p.f1('u_glowNorm', glowNormFrame);
+    p.f4('u_plumeLook', post.plumeDiffuse || 0, post.plumeOpacity || 0, post.plumePuff || 0, 0);
     glx.bindTex(4, T.vol2.tex[0]);
     glx.bindTex(5, glowPyr[0].tex[0]);
     gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);

@@ -550,6 +550,7 @@ uniform sampler2D u_g3;
 uniform sampler2D u_glow;
 uniform sampler2D u_vol;
 uniform vec4 u_plume;
+uniform vec4 u_plumeLook;   // (diffuse 0..1, extra opacity, puffing 0..1, 0); 0 = the first look
 uniform float u_glowNorm;
 uniform vec3 u_ambient;
 in vec2 v_l;
@@ -595,10 +596,19 @@ void main() {
   vec2 w = vec2(fbm(q * 0.6 + vec2(0.0, t * 0.11), sd + 11), fbm(q * 0.6 + vec2(5.2, -t * 0.09), sd + 17)) - 0.5;
   q += w * (0.9 + 0.8 * vc);
   float n = fbm(q, sd);
-  float profile = exp(-u * u * 1.9) * smoothstep(-0.02, 0.07, v) * (1.0 - smoothstep(0.45, 1.0, v));
-  float breakup = mix(0.18, 0.55, vc);                              // the column tears into wisps as it rises
-  float dens = profile * smoothstep(breakup - 0.25 * soft, breakup + 0.45 + 0.35 * soft, n) * (1.3 - 0.5 * vc);
-  float a = 1.0 - exp(-dens * v_b.y * 3.0);
+  float dif = u_plumeLook.x;
+  if (dif > 0.0) n = mix(n, 0.6 * fbm(q * 0.42 + vec2(1.7, -t * 0.05), sd + 5) + 0.4 * n, dif);   // big soft billows
+  float top = 1.0 - smoothstep(mix(0.45, 0.12, dif), 1.0, v);
+  float profile = exp(-u * u * mix(1.9, 1.15, dif)) * smoothstep(-0.02, 0.07, v) * top * top * (3.0 - 2.0 * top) / max(mix(1.0, 3.0 - 2.0 * top, dif), 1e-3);
+  float breakup = mix(0.18, 0.55, vc) - 0.12 * dif;                 // the column tears into wisps as it rises
+  float dens = profile * smoothstep(breakup - 0.25 * soft - 0.3 * dif, breakup + 0.45 + 0.35 * soft + 0.5 * dif, n) * (1.3 - 0.5 * vc);
+  dens *= 1.0 - 0.55 * dif * vc;                                    // it thins out as it spreads: a long, soft dying
+  if (u_plumeLook.z > 0.0) {
+    // dynamic: the source puffs (thicker bands rise with the gas) and the whole plume breathes with the gusts
+    float puff = sin((y - t * v_b.x) * 0.045 + ph * 5.0 + sin(t * 0.7 + ph) * 1.5);
+    dens *= 1.0 + u_plumeLook.z * (0.55 * puff + 0.3 * sin(t * 0.9 + ph * 3.0));
+  }
+  float a = 1.0 - exp(-max(dens, 0.0) * v_b.y * 3.0 * (1.0 + u_plumeLook.y));
   // soft where it meets the scene (a stall roof, the ground)
   float zs = texelFetch(u_g3, ivec2(gl_FragCoord.xy), 0).r;
   a *= clamp((zs - v_d.z) / 10.0 + 0.3, 0.0, 1.0) * v_d.w * u_plume.x;
@@ -633,7 +643,10 @@ void main() {
   vec2 suv = gl_FragCoord.xy * u_res.zw;
   vec3 glow = textureLod(u_glow, suv, 0.0).rgb * u_glowNorm;
   vec3 sh = textureLod(u_vol, suv, 0.0).rgb;
-  vec3 col = v_c.rgb * (u_ambient * 1.6 + light * u_plume.w + glow * u_plume.y) + sh * u_plume.z * (1.0 + 2.0 * (1.0 - a));
+  // denser gas (look 2) is lit by less of each light: it scatters more of it away before it reaches the camera
+  float kl = 1.0 / (1.0 + 0.6 * u_plumeLook.y);
+  if (u_plumeLook.y > 0.0) light /= 1.0 + dot(light, vec3(0.333)) * 0.6 * u_plumeLook.y;   // soft ceiling right at a lamp
+  vec3 col = v_c.rgb * (u_ambient * 1.6 + (light * u_plume.w + glow * u_plume.y) * kl) + sh * u_plume.z * kl * (1.0 + 2.0 * (1.0 - a));
   if (v_c.a < 0.5) col = v_c.rgb;
   float T = fogTransmittance(P);
   col = col * T + u_fogColor * (1.0 - T) * 0.5;
