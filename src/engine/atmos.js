@@ -110,8 +110,9 @@ export const PLUME_DEFAULTS = {
   kind: 'steam',
   /** extra depth sheets: the plume is drawn `sheets` times, spread over `depth` world px of z (volume by layers) */
   sheets: 1, depth: 8,
-  /** false = unlit (colour shown as is); opacity multiplier */
-  lit: true, alpha: 1, seed: 0,
+  /** false = unlit (colour shown as is); opacity multiplier; soft 0..1 = less detail and softer edges (smoke right
+   *  in front of the lens, out of focus) */
+  lit: true, alpha: 1, seed: 0, soft: 0,
 };
 const MAX_PLUMES = 128;
 
@@ -685,7 +686,7 @@ export function installAtmosphere(engine) {
       plumeData[o] = pl.x; plumeData[o + 1] = pl.y; plumeData[o + 2] = z; plumeData[o + 3] = pl.h;
       plumeData[o + 4] = pl.w; plumeData[o + 5] = pl.spread; plumeData[o + 6] = pl.wind; plumeData[o + 7] = pl.density / Math.sqrt(Math.max(1, pl.sheets | 0));
       plumeData[o + 8] = pl.color[0]; plumeData[o + 9] = pl.color[1]; plumeData[o + 10] = pl.color[2]; plumeData[o + 11] = (pl.seed + k * 0.381966) % 1;
-      plumeData[o + 12] = pl.rise; plumeData[o + 13] = pl.kind === 'smoke' ? 1 : 0; plumeData[o + 14] = pl.lit ? 1 : 0; plumeData[o + 15] = pl.alpha;
+      plumeData[o + 12] = pl.rise; plumeData[o + 13] = (pl.kind === 'smoke' ? 1 : 0) + 2 * Math.round(Math.max(0, Math.min(1, pl.soft || 0)) * 8); plumeData[o + 14] = pl.lit ? 1 : 0; plumeData[o + 15] = pl.alpha;
     }
     const p = P.plume.use();
     r.setFrameUniforms(p);

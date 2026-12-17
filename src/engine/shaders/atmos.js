@@ -578,6 +578,8 @@ void main() {
   float v = y / h;
   if (v <= -0.02 || v >= 1.0) discard;
   float t = u_time;
+  float kindv = mod(v_b.w, 2.0);
+  float soft = floor(v_b.w / 2.0 + 0.01) / 8.0;               // out-of-focus plumes: less detail, softer edges
   int sd = int(v_b.z * 997.0);
   float ph = v_b.z * 6.2831853;
   float vc = clamp(v, 0.0, 1.0);
@@ -588,14 +590,14 @@ void main() {
   float u = x / max(halfw, 1.0);
   if (abs(u) > 2.2) discard;
   // advection: noise space rises with the gas; features grow as the column widens
-  float sc = 1.0 / (6.0 + 0.55 * halfw);
+  float sc = 1.0 / (6.0 + 0.55 * halfw) * (1.0 - 0.55 * soft);
   vec2 q = vec2(x * sc, (y - t * v_b.x) * sc * 0.8) + vec2(ph * 3.0, 0.0);
   vec2 w = vec2(fbm(q * 0.6 + vec2(0.0, t * 0.11), sd + 11), fbm(q * 0.6 + vec2(5.2, -t * 0.09), sd + 17)) - 0.5;
   q += w * (0.9 + 0.8 * vc);
   float n = fbm(q, sd);
   float profile = exp(-u * u * 1.9) * smoothstep(-0.02, 0.07, v) * (1.0 - smoothstep(0.45, 1.0, v));
   float breakup = mix(0.18, 0.55, vc);                              // the column tears into wisps as it rises
-  float dens = profile * smoothstep(breakup, breakup + 0.45, n) * (1.3 - 0.5 * vc);
+  float dens = profile * smoothstep(breakup - 0.25 * soft, breakup + 0.45 + 0.35 * soft, n) * (1.3 - 0.5 * vc);
   float a = 1.0 - exp(-dens * v_b.y * 3.0);
   // soft where it meets the scene (a stall roof, the ground)
   float zs = texelFetch(u_g3, ivec2(gl_FragCoord.xy), 0).r;
@@ -607,7 +609,7 @@ void main() {
   vec3 light = vec3(0.0);
   vec2 sdir = vec2(0.0, 1.0);
   float best = 0.0;
-  float g = v_b.w > 0.5 ? 0.35 : 0.55;                              // steam scatters forward more than smoke
+  float g = kindv > 0.5 ? 0.35 : 0.55;                              // steam scatters forward more than smoke
   for (int i = 0; i < u_plN; i++) {
     vec3 d = u_plPos[i].xyz - P;
     float d2 = dot(d, d);

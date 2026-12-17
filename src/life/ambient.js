@@ -2,8 +2,7 @@
 //
 //   installAmbient(engine, info, opts) -> { set(on), stats(), roomFx(room, slot) }
 //
-//   traffic     cars, a van and scooters pass on the far lane with their headlamps on (volumetric spots through
-//               the rain), tail lamps, exhaust plumes; pure functions of time, looping out of frame
+//   (the traffic is its own system: traffic.js)
 //   drones      small quadcopters with blinking navigation LEDs; a police drone sweeps the street with a spot
 //   neons       some of the small sign slabs of the facades get a dying-neon / buzz driver (with their light)
 //   LEDs        running LED strips under the stall canopies, scrolling tickers, wall screens whose ads rotate
@@ -15,8 +14,6 @@
 
 import { createSpriteData } from '../art/spritedata.js';
 import { FONT_TINY, layoutText } from '../art/font.js';
-import { makeCar, makeVan, makeScooter } from '../art/city/vehicles.js';
-import { placePiece, LIGHT } from '../art/city/core.js';
 import { P as parallax, LAYER_Z } from '../world/layout.js';
 
 // --------------------------------------------------------------------------------------- a tiny sheet builder
@@ -240,37 +237,6 @@ export function installAmbient(engine, info, opts = {}) {
     });
   }
 
-  // ----------------------------------------------------------------------------------------- traffic
-  const traffic = band('amb_traffic', -108);
-  const pT = parallax(traffic.z);
-  const LOOP = [-900, 2600];
-  const vehicles = [];
-  const addVehicle = (piece, dir, speed, phase, exhaust) => {
-    const r = placePiece(traffic, piece, 0, -4 * pT, { caster: -1, lights: (l) => l.tag === 'vehicle' || l.type === 'spot', lightGain: 1.4 });
-    const v = { r, dir, speed, phase, sx: r.sprites.map((s) => s.x), lx: r.lights.map((l) => l.x), pl: null, X: 0 };
-    for (const l of r.lights) { if (l.type === 'spot') l.volumetric = 0.7; lights.push(l); }
-    if (exhaust) {
-      v.pl = scene.addPlume({ x: 0, y: 6, z: traffic.z + 4, h: 46, w: 5, spread: 4.5, wind: -dir * 1.4, rise: 9, density: 0.4, kind: 'smoke', color: [0.62, 0.62, 0.66], sheets: 1 });
-      plumes.push(v.pl);
-    }
-    vehicles.push(v);
-  };
-  addVehicle(makeCar(71, { body: 'saloon', roof: 'taxi', side: 'right', lights: 'on' }), 1, 150, 0, true);
-  addVehicle(makeVan(72, { livery: 2, side: 'left', lights: 'on' }), -1, 120, 1700, true);
-  addVehicle(makeScooter(73, { delivery: true, side: 'right', lights: 'on' }), 1, 210, 2300, false);
-  addVehicle(makeCar(74, { body: 'hatch', side: 'left', lights: 'on' }), -1, 165, 600, true);
-  updates.push((t) => {
-    const L = LOOP[1] - LOOP[0];
-    for (const v of vehicles) {
-      const d = (v.speed * t + v.phase) % L;
-      const X = v.dir > 0 ? LOOP[0] + d : LOOP[1] - d;
-      v.X = X;
-      v.r.sprites.forEach((s, i) => { s.x = v.sx[i] + X * pT; s.y = -4 * pT + Math.sin(t * 23 + v.phase) * 0.15; });
-      v.r.lights.forEach((l, i) => { l.x = v.lx[i] + X; });
-      if (v.pl) { v.pl.x = X - v.dir * 34; v.pl.enabled = enabled; }
-    }
-  });
-
   // ----------------------------------------------------------------------------------------- drones
   const air = band('amb_drones', 140);
   const pD = parallax(air.z);
@@ -340,6 +306,6 @@ export function installAmbient(engine, info, opts = {}) {
   }
   return {
     set, roomFx, layers,
-    stats: () => ({ layers: Object.keys(layers).length, lights: lights.length, flickers: drivers.length, vehicles: vehicles.length, sway: swaying.length, atlas: `${sd.w}x${sd.h}`, cpuMs: +cpuMs.toFixed(3) }),
+    stats: () => ({ layers: Object.keys(layers).length, lights: lights.length, flickers: drivers.length, sway: swaying.length, atlas: `${sd.w}x${sd.h}`, cpuMs: +cpuMs.toFixed(3) }),
   };
 }

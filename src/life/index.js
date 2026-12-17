@@ -14,8 +14,10 @@ import { installAmbient } from './ambient.js';
 import { installRain } from './rain.js';
 import { installGround } from './asphalt.js';
 import { installShade } from './shade.js';
+import { installTraffic } from './traffic.js';
+import { installStreet } from './street.js';
 
-export const SYSTEMS = ['smoke', 'people', 'ambient', 'rain', 'ground', 'shade'];
+export const SYSTEMS = ['smoke', 'people', 'ambient', 'rain', 'ground', 'shade', 'traffic', 'street'];
 
 export function installLife(engine, info, opts = {}) {
   const systems = {};
@@ -26,6 +28,8 @@ export function installLife(engine, info, opts = {}) {
   systems.rain = installRain(engine, info, opts);
   systems.ground = installGround(engine, info, opts);
   systems.shade = installShade(engine, info, opts);
+  systems.traffic = installTraffic(engine, info, opts);
+  systems.street = installStreet(engine, info, opts, systems);
 
   const state = {};
   for (const k in systems) { state[k] = true; if (!on(k)) { systems[k].set(false); state[k] = false; } }
