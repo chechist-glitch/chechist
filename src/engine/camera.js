@@ -16,6 +16,8 @@ import { CAM_D, VIEW_H, EYE_Y, SHIFT_Y } from '../constants.js';
  * @property {number} shiftY  lens shift in reference px (default SHIFT_Y = -70: frame centre 70 px below the horizon)
  * @property {number} aspect  frame width / height; written by engine.resize
  * @property {number} pitch   CINE LENS (lens.js): radians, + = the camera looks up (verticals converge upwards)
+ * @property {number} yaw     radians, + = the camera looks to the right (turn about the vertical axis; with a
+ *                            sideways move of x it makes an exact orbit, see lens.js)
  * @property {number} roll    radians, + = the world appears turned clockwise (dutch angle)
  * @property {number} fisheye barrel distortion: the corners are pulled in by this fraction (0 = none, 0.1 subtle,
  *                            0.25 strong). The three are applied to the finished picture, exactly (see lens.js);
@@ -24,7 +26,7 @@ import { CAM_D, VIEW_H, EYE_Y, SHIFT_Y } from '../constants.js';
 
 /** @returns {Camera} */
 export function createCamera() {
-  return { x: 0, y: EYE_Y, zoom: 1, shiftY: SHIFT_Y, aspect: 16 / 9, pitch: 0, roll: 0, fisheye: 0 };
+  return { x: 0, y: EYE_Y, zoom: 1, shiftY: SHIFT_Y, aspect: 16 / 9, pitch: 0, yaw: 0, roll: 0, fisheye: 0 };
 }
 
 /** Height of the frame in reference px. @param {Camera} cam */

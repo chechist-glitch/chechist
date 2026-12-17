@@ -7,14 +7,14 @@
 //   ], { shake: 0.6, seed: 3 });
 //   rig.apply(engine.camera, timeSeconds);    // every frame, before engine.draw
 //
-// Keys: t (seconds) plus any of x, y, zoom, shiftY, pitch, roll (DEGREES here; the camera stores radians), fisheye.
+// Keys: t (seconds) plus any of x, y, zoom, shiftY, pitch, yaw, roll (DEGREES here; the camera stores radians), fisheye.
 // A field missing from a key keeps the value it has at that moment (the previous key's, or the camera's). Values
 // move along a cubic through the keys (Catmull-Rom tangents, so the camera never stops at a key unless the key says
 // hold: true) and come to rest at the first and the last key. `ease` on a key (0..1, default 0) slows the camera
 // into that key. Hand-held drift (shake 0..1) adds slow, deterministic wander on position, pitch and roll - the
 // breathing of a camera operator, not an earthquake.
 
-const FIELDS = ['x', 'y', 'zoom', 'shiftY', 'pitch', 'roll', 'fisheye'];
+const FIELDS = ['x', 'y', 'zoom', 'shiftY', 'pitch', 'yaw', 'roll', 'fisheye'];
 const DEG = Math.PI / 180;
 
 /**
@@ -27,7 +27,7 @@ const DEG = Math.PI / 180;
  */
 export function createRig(keys, o = {}) {
   if (!keys || !keys.length) throw new Error('createRig: at least one key');
-  const base = { x: 0, y: 166, zoom: 1, shiftY: -70, pitch: 0, roll: 0, fisheye: 0, ...(o.from || {}) };
+  const base = { x: 0, y: 166, zoom: 1, shiftY: -70, pitch: 0, yaw: 0, roll: 0, fisheye: 0, ...(o.from || {}) };
   const ks = keys.slice().sort((a, b) => a.t - b.t).map((k) => ({ ...k }));
   let prev = base;
   for (const k of ks) {
@@ -79,7 +79,7 @@ export function createRig(keys, o = {}) {
     apply(cam, t) {
       const s = sample(t);
       cam.x = s.x; cam.y = s.y; cam.zoom = Math.max(0.05, s.zoom); cam.shiftY = s.shiftY;
-      cam.pitch = s.pitch * DEG; cam.roll = s.roll * DEG; cam.fisheye = Math.max(0, s.fisheye);
+      cam.pitch = s.pitch * DEG; cam.yaw = s.yaw * DEG; cam.roll = s.roll * DEG; cam.fisheye = Math.max(0, s.fisheye);
       return cam;
     },
   };
@@ -100,4 +100,44 @@ export function rigMargins(engine, rig, steps = 60) {
     mx = Math.max(mx, m.x); my = Math.max(my, m.y);
   }
   return { x: mx, y: my };
+}
+
+/**
+ * Camera SHAKE for gameplay hits (shots, landings, explosions): "trauma" that the caller adds and that decays on its
+ * own; the shake is trauma^2 times smooth deterministic noise, so small hits barely move the frame and big ones
+ * rattle it. Unlike the slow hand-held drift of createRig this is fast (about 14 Hz) and dies out in ~0.4 s.
+ *
+ *   const shake = createShake({ seed: 7 });
+ *   shake.add(0.3);                         // on a shot; Destruccion's `shake {strength}` event maps here too
+ *   const s = shake.sample(time, dt);       // every step: { x, y, roll, pitch } offsets (px, px, rad, rad)
+ *
+ * @param {Object} [o]
+ * @param {number} [o.seed=1]
+ * @param {number} [o.decay=2.2]   trauma lost per second
+ * @param {number} [o.freq=14]     noise frequency, Hz
+ * @param {number} [o.px=5]        largest position offset at trauma 1, reference px
+ * @param {number} [o.roll=1.6]    largest roll at trauma 1, degrees
+ * @param {number} [o.pitch=0.8]   largest pitch at trauma 1, degrees
+ * @returns {{trauma:number, add:(k:number) => void, sample:(t:number, dt:number) => {x:number, y:number, roll:number, pitch:number}}}
+ */
+export function createShake(o = {}) {
+  const seed = (o.seed | 0) || 1, decay = o.decay === undefined ? 2.2 : o.decay, freq = o.freq || 14;
+  const px = o.px === undefined ? 5 : o.px, rollMax = (o.roll === undefined ? 1.6 : o.roll) * DEG;
+  const pitchMax = (o.pitch === undefined ? 0.8 : o.pitch) * DEG;
+  // smooth 1D value noise per channel
+  const h = (i, ch) => { const v = Math.sin((i + ch * 101.7 + seed * 17.13) * 12.9898) * 43758.5453; return (v - Math.floor(v)) * 2 - 1; };
+  const noise = (t, ch) => { const i = Math.floor(t), f = t - i, u = f * f * (3 - 2 * f); return h(i, ch) * (1 - u) + h(i + 1, ch) * u; };
+  const out = { x: 0, y: 0, roll: 0, pitch: 0 };
+  const sh = {
+    trauma: 0,
+    add(k) { sh.trauma = Math.min(1, sh.trauma + Math.max(0, +k || 0)); },
+    sample(t, dt) {
+      sh.trauma = Math.max(0, sh.trauma - decay * (dt || 0));
+      const a = sh.trauma * sh.trauma, ft = t * freq;
+      out.x = px * a * noise(ft, 0); out.y = px * a * noise(ft, 1);
+      out.roll = rollMax * a * noise(ft, 2); out.pitch = pitchMax * a * noise(ft, 3);
+      return out;
+    },
+  };
+  return sh;
 }

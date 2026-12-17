@@ -1,0 +1,120 @@
+// AZAHAR art - player: a tiny raster for one CEL (one flat layer of one pose): colour, gloss, emission and an
+// integer height LEVEL per texel. Coordinates are px with the origin at the character's feet (centre of the
+// collision box bottom), +x = forward (the character faces right), +y = up. Shapes are filled by coverage of the
+// texel centre - hard pixel edges, no anti-aliasing - and later outlined (selective outline: a darker shade of
+// the texel's own colour on the silhouette).
+
+/** Material: { c: [r, g, b] 0..255, g: gloss 0..255, e: [r, g, b] emission or null, lv: height level } */
+export const mat = (hex, o = {}) => {
+  const n = parseInt(hex.slice(1), 16);
+  return { c: [n >> 16 & 255, n >> 8 & 255, n & 255], g: o.g || 0, e: o.e ? mat(o.e).c : null, lv: o.lv === undefined ? 2 : o.lv, ol: o.ol };
+};
+export const shade = (m, k, o = {}) => ({ ...m, c: m.c.map((v) => Math.max(0, Math.min(255, Math.round(v * k)))), ...o });
+
+export class Cel {
+  /** @param {number} w @param {number} h @param {number} ox @param {number} oy  texel of the origin (feet) */
+  constructor(w, h, ox, oy) {
+    this.w = w; this.h = h; this.ox = ox; this.oy = oy;
+    this.c = new Uint8ClampedArray(w * h * 4);     // rgba
+    this.e = new Uint8ClampedArray(w * h * 3);
+    this.g = new Uint8Array(w * h);
+    this.lv = new Uint8Array(w * h);
+    this.noOl = new Uint8Array(w * h);             // texels that keep their colour on the silhouette
+  }
+  /** texel index of a point (x, y up), or -1 */
+  idx(x, y) {
+    const tx = Math.floor(this.ox + x), ty = Math.floor(this.oy - y);
+    return tx < 0 || ty < 0 || tx >= this.w || ty >= this.h ? -1 : ty * this.w + tx;
+  }
+  /** paint texel i with material m */
+  put(i, m) {
+    if (i < 0) return;
+    const o = i * 4;
+    this.c[o] = m.c[0]; this.c[o + 1] = m.c[1]; this.c[o + 2] = m.c[2]; this.c[o + 3] = 255;
+    const e = m.e || [0, 0, 0];
+    this.e[i * 3] = e[0]; this.e[i * 3 + 1] = e[1]; this.e[i * 3 + 2] = e[2];
+    this.g[i] = m.g; this.lv[i] = m.lv; this.noOl[i] = m.ol === false ? 1 : 0;
+  }
+  /** a texel by point */
+  dot(x, y, m) { this.put(this.idx(x, y), m); }
+  /** run fn(i, cx, cy) for every texel whose centre (in origin space) lies in the box */
+  _box(x0, y0, x1, y1, fn) {
+    const tx0 = Math.max(0, Math.floor(this.ox + x0)), tx1 = Math.min(this.w - 1, Math.ceil(this.ox + x1));
+    const ty0 = Math.max(0, Math.floor(this.oy - y1)), ty1 = Math.min(this.h - 1, Math.ceil(this.oy - y0));
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) fn(ty * this.w + tx, tx + 0.5 - this.ox, this.oy - ty - 0.5);
+  }
+  disc(cx, cy, r, m) {
+    this._box(cx - r, cy - r, cx + r, cy + r, (i, x, y) => { if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r) this.put(i, m); });
+  }
+  /** a limb: segment a -> b with radius ra at a and rb at b (rounded ends) */
+  capsule(ax, ay, bx, by, ra, rb, m, test) {
+    const r = Math.max(ra, rb), dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1e-9;
+    this._box(Math.min(ax, bx) - r, Math.min(ay, by) - r, Math.max(ax, bx) + r, Math.max(ay, by) + r, (i, x, y) => {
+      let t = ((x - ax) * dx + (y - ay) * dy) / L2;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const px = ax + dx * t - x, py = ay + dy * t - y, rr = ra + (rb - ra) * t;
+      if (px * px + py * py <= rr * rr && (!test || test(x, y, t))) this.put(i, m);
+    });
+  }
+  /** filled polygon [[x, y], ...] (even-odd) */
+  poly(pts, m, test) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    this._box(x0, y0, x1, y1, (i, x, y) => {
+      let inside = false;
+      for (let a = 0, b = pts.length - 1; a < pts.length; b = a++) {
+        const [xa, ya] = pts[a], [xb, yb] = pts[b];
+        if ((ya > y) !== (yb > y) && x < (xb - xa) * (y - ya) / (yb - ya) + xa) inside = !inside;
+      }
+      if (inside && (!test || test(x, y))) this.put(i, m);
+    });
+  }
+  /** a 1-texel line (Bresenham on the texel grid) */
+  line(ax, ay, bx, by, m) {
+    let x = Math.floor(this.ox + ax), y = Math.floor(this.oy - ay);
+    const x1 = Math.floor(this.ox + bx), y1 = Math.floor(this.oy - by);
+    const dx = Math.abs(x1 - x), dy = -Math.abs(y1 - y), sx = x < x1 ? 1 : -1, sy = y < y1 ? 1 : -1;
+    let err = dx + dy;
+    for (let n = 0; n < 400; n++) {
+      if (x >= 0 && y >= 0 && x < this.w && y < this.h) this.put(y * this.w + x, m);
+      if (x === x1 && y === y1) break;
+      const e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x += sx; }
+      if (e2 <= dx) { err += dx; y += sy; }
+    }
+  }
+  /** recolour already painted texels inside a test (details on top of a shape: seams, highlights) */
+  recolor(test, m, keepLevel = true) {
+    for (let ty = 0; ty < this.h; ty++) for (let tx = 0; tx < this.w; tx++) {
+      const i = ty * this.w + tx;
+      if (!this.c[i * 4 + 3]) continue;
+      if (!test(tx + 0.5 - this.ox, this.oy - ty - 0.5)) continue;
+      const lv = this.lv[i];
+      this.put(i, m);
+      if (keepLevel && m.lv === undefined) this.lv[i] = lv;
+    }
+  }
+  /** Selective outline: silhouette texels (4-neighbour of empty) get a darker shade of their colour and level-1. */
+  outline(k = 0.5) {
+    const { w, h, c } = this, edge = [];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!c[i * 4 + 3] || this.noOl[i]) continue;
+      const empty = (xx, yy) => xx < 0 || yy < 0 || xx >= w || yy >= h || !c[(yy * w + xx) * 4 + 3];
+      if (empty(x - 1, y) || empty(x + 1, y) || empty(x, y - 1) || empty(x, y + 1)) edge.push(i);
+    }
+    for (const i of edge) {
+      c[i * 4] *= k; c[i * 4 + 1] *= k; c[i * 4 + 2] *= k;
+      this.lv[i] = Math.max(1, this.lv[i] - 1);
+    }
+  }
+  /** bounding box of the painted texels, or null */
+  bbox() {
+    let x0 = this.w, y0 = this.h, x1 = -1, y1 = -1;
+    for (let y = 0; y < this.h; y++) for (let x = 0; x < this.w; x++) {
+      if (!this.c[(y * this.w + x) * 4 + 3]) continue;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+  }
+}
