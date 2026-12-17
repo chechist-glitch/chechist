@@ -122,7 +122,7 @@ void main() {
     if (d2 >= r2) continue;
     float win = 1.0 - d2 / r2;
     float att = win * win / (1.0 + d2 / (u_ldir.w * u_ldir.w));
-    if (u_lpos2.w > 0.5 && u_lpos2.w < 1.5) att *= smoothstep(u_lcone.x, u_lcone.y, dot(-d * inversesqrt(max(d2, 1e-4)), u_ldir.xyz));
+    if (u_lpos2.w > 0.5 && u_lpos2.w < 1.5) att *= smoothstep(u_lcone.x - 0.2, u_lcone.y + 0.06, dot(-d * inversesqrt(max(d2, 1e-4)), u_ldir.xyz));
     if (att < 0.0005) continue;
     float dens = exp(-max(S.y, 0.0) * u_fog.y);
     if (u_vol.z > 0.0) {
@@ -247,7 +247,8 @@ void main() {
   float T = fogTransmittance(P);
   vec3 glow = textureLod(u_glow, v_uv, 0.0).rgb;
   col = col * T + (u_fogColor + glow * u_mix.x) * (1.0 - T);
-  col += shafts(z) * u_mix.y;
+  vec3 sh = shafts(z) * u_mix.y;
+  col += sh / (1.0 + dot(sh, vec3(0.3333)) / max(u_mix.z, 1e-3));   // soft ceiling: beams tint the air, never whitewash the art
   o_color = vec4(col, z);
 }`;
 
@@ -290,7 +291,10 @@ void main() {
   float gloss = g2.b;
   float zg = g3.r;
   float wg = u_cam.w + zg;
-  vec2 warp = vec2(N.x, -N.z) * u_refl.z * mix(0.12, 1.0, smoothstep(0.6, 0.95, gloss));   // only smooth water bends the image
+  float flatN = smoothstep(0.55, 0.9, N.y);                 // tilted rim texels neither bend nor mirror the image
+  vec2 warp = vec2(N.x, -N.z) * u_refl.z * mix(0.12, 1.0, smoothstep(0.6, 0.95, gloss)) * flatN;
+  float wl = length(warp);
+  if (wl > 0.2) warp *= 0.2 / wl;
 
   float zHit = -1.0;
   vec2 fHit = vec2(0.0);
@@ -315,7 +319,7 @@ void main() {
   float cosT = clamp(normalize(cameraPos() - P).y, 0.0, 1.0);
   float f0 = mix(0.05, 0.42, smoothstep(0.55, 0.98, gloss));
   float fres = f0 + (1.0 - f0) * pow(1.0 - cosT, 5.0);
-  float R = clamp(fres * mix(0.3, 1.0, gloss) * u_refl.x, 0.0, 0.92);
+  float R = clamp(fres * mix(0.3, 1.0, gloss) * mix(0.3, 1.0, flatN) * u_refl.x, 0.0, 0.92);
 
   // what a ray that leaves the picture sees: hazy sky
   vec3 miss = mix(u_fogColor, skyGradient(-y0 / u_cam.w), 0.4);

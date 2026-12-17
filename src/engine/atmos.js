@@ -35,9 +35,9 @@ export const POST_DEFAULTS = {
   /** how much the haze glows with the light of the scene (0 = plain fog colour only) */
   scatter: 1.0,
   /** volumetric light: global strength, and how much drifting smoke texture the shafts show (0..1) */
-  shafts: 1.0, shaftNoise: 0.5,
+  shafts: 0.6, shaftMax: 0.3, shaftNoise: 0.5,
   /** wet ground: reflection strength, roughness blur, how far ripples bend the image */
-  reflections: 1.0, reflectionBlur: 1.0, ripple: 22,
+  reflections: 1.0, reflectionBlur: 1.0, ripple: 3,
   /** lens: 0 = everything sharp. World depths focusNear..focusFar are perfectly sharp. dofNear / dofFar = blur
    *  growth in front of / behind that zone, dofMaxNear / dofMaxFar = largest blur radius, bokeh = highlight boost */
   dof: 1, focusNear: -34, focusFar: 64, dofNear: 14, dofFar: 5.5, dofMaxNear: 11, dofMaxFar: 4.2, bokeh: 0.5,
@@ -414,7 +414,7 @@ export function installAtmosphere(engine) {
     glx.bindTex(3, T.gbuffer.tex[3]);
     glx.bindTex(4, T.vol2.tex[0]);
     glx.bindTex(5, glowPyr[0].tex[0]);
-    p.f4('u_mix', post.scatter * glowNorm, 1, 0, 0);
+    p.f4('u_mix', post.scatter * glowNorm, 1, post.shaftMax, 0);
     glx.drawFullscreen();
     T.hdrA.generateMips();
   }
