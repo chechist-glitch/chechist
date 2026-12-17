@@ -55,6 +55,46 @@ node tools/cine.cjs src/dev/market_entry.js opening /tmp/opening 24 1280 536
 - En un navegador sin GPU (SwiftShader) la calle va a 3–7 s por frame. Con una GPU de verdad debería
   ir en tiempo real, pero aún no se ha medido.
 
+## Rendimiento (medido el 18-12-2026 en una RTX 2080 Ti)
+
+Medido con `node tools/bench.cjs` (Chromium sin ventana sobre la GPU de verdad: ANGLE / D3D11). Cada número es
+el tiempo de un fotograma entero, CPU más GPU, esperando a que la GPU acabe.
+
+| Toma | 1280×536 | 1920×804 | 2560×1072 | draws | lonchas | luces |
+|---|---|---|---|---|---|---|
+| Calle, x = 800 | 6,3 ms (158 fps) | 8,5–10,4 ms (~100–118 fps) | — | 204 | 1286 | 51 |
+| Calle, plano `opening` (peor caso) | — | 12,4 ms (81 fps) | — | 211 | 1771 | 49 |
+| Calle, plano `rise` / `market` | — | 8,8 / 10,2 ms | — | 217 / 213 | 1309 / 1595 | 53 / 51 |
+| Juego, x = 620 | 7,4 ms (135 fps) | 10,4 ms (96 fps) | 13,7 ms (73 fps) | 185 | 784 | 38 |
+| Juego, dentro de un local | — | 8,2 ms (122 fps) | — | 118 | 222 | 18 |
+
+- La CPU no es el problema: 1–2 ms por fotograma. Todo el peso está en la GPU y crece con los píxeles.
+- Las lonchas son casi la mitad del coste: el peor plano baja de 12,4 a 6,7 ms con `vol=0`. El resto se lo
+  llevan las luces y el posproceso. Solapamiento medio de lonchas: 8–9 capas por píxel (máximo 71).
+- Calidad `medium` (80 % de resolución): 8,2 ms en el peor plano; `low` (60 %): 5,8 ms.
+- Jugando en tiempo real a 60 Hz va a 60 fps clavados. Había un tirón de 30–60 ms la primera vez que se veía
+  cada parte de la calle (la GPU prepara texturas al primer uso). `game.warm()` recorre la calle durante la
+  carga y lo quita. La carga tarda unos 10–14 s, casi todo en generar la calle.
+- Carga: el primer fotograma tarda unos 3 s (shaders).
+
+Presupuestos propuestos, para que en una gráfica de gama media (unas 3–4 veces más lenta que esta) vaya a 60 fps
+en calidad `medium` a 1920×804:
+
+| Por fotograma | Tope | Ahora (peor caso) |
+|---|---|---|
+| Draws | 250 | 217 |
+| Lonchas visibles | 1800 | 1771 |
+| Solapamiento medio de lonchas | 9 por píxel | 9,3 |
+| Luces visibles | 56, de ellas como mucho 8 con sombra | 53 |
+| Luces por local (CONTRATO.md) | 6, 2 con sombra | — |
+| Tiempo en esta GPU a 1920×804, `high` | 10 ms | 12,4 ms |
+
+- El plano `opening` se pasa: es el único que sobra de lonchas y de tiempo. Lo más barato es poner
+  `step: 2` o `relief: 0` en las piezas lejanas o pequeñas (consejo del kit de ciudad).
+- El jugador (muñeco, disparos y su luz de relleno) añade 4–5 draws, 33 lonchas y 1 luz; mientras dispara,
+  1–2 luces más (una con sombra).
+- Pendiente: que el motor baje solo la calidad si una máquina no llega (`autoQuality`).
+
 ## Pendiente
 
 - Unir las cuatro ramas hijas cuando tengan avances.

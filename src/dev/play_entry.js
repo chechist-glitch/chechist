@@ -147,6 +147,7 @@ function main() {
       return { ...engine.stats, glError: engine.gl.getError(), phase: game.rooms.phase, state: game.player.state, x: game.player.x, y: game.player.y };
     },
   };
+  if (params.get('warm') !== '0') game.warm();
   game.draw();
   const s = engine.stats;
   console.log('[play] shops', front.shops.map((q) => q.id + ' door ' + q.doorX + '+' + q.doorW).join(', '));

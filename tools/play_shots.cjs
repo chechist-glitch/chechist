@@ -6,6 +6,7 @@
  *
  *   node tools/play_shots.cjs --out <dir> --times "0.6,2.6,4.5" [--entry src/dev/play_entry.js]
  *        [--query "script=tour"] [--size 1280x536] [--prefix f] [--cost]   (cost: what the player adds per frame)
+ *        [--gpu 1]   draw on this machine's GPU (ANGLE / D3D11) instead of SwiftShader: seconds instead of minutes
  *
  * Writes <dir>/<prefix>NN_<t>.png and prints the engine stats of each frame.
  */
@@ -25,7 +26,7 @@ async function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'azahar-play-'));
   const html = path.join(tmp, 'index.html');
   await buildHtml({ entry: args.entry || 'src/dev/play_entry.js', out: html, template: 'src/dev/blank.html' });
-  const browser = await chromium.launch({ args: CHROMIUM_ARGS });
+  const browser = await chromium.launch({ args: args.gpu && String(args.gpu) !== '0' ? ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-webgl'] : CHROMIUM_ARGS });
   let fail = 0;
   try {
     const page = await (await browser.newContext({ viewport: { width: w, height: h } })).newPage();

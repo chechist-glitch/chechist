@@ -70,6 +70,23 @@ export function createGame(engine, o = {}) {
       engine.update(t, dt);
     },
     draw() { director.apply(); engine.draw(loop.t); },
+    /**
+     * Draw the whole set once behind the loading screen, so the first look at every part of the street does not
+     * stall in the middle of play (the GPU realises textures, mipmaps and shader states on their first use: up to
+     * ~0.6 s measured on a desktop GPU). Sweeps the camera over the director bounds, then puts it back.
+     */
+    warm(o = {}) {
+      const b = director.bounds || { x0: player.x - 600, x1: player.x + 600 };
+      const step = o.step || 320, gl = engine.gl, px = new Uint8Array(4);
+      const cam = engine.camera, keep = { ...cam };
+      for (let x = b.x0; x <= b.x1 + step - 1; x += step) {
+        director.apply();
+        cam.x = Math.min(x, b.x1);
+        engine.draw(loop.t);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      }
+      Object.assign(cam, keep);
+    },
     advance(seconds) { return loop.advance(seconds); },
     start() { loop.start(); },
   };
