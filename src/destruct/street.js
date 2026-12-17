@@ -8,7 +8,8 @@
 // 38.4, the props against them, the market plane, the kerb and the near kerb) whose bottom is below yMax (default
 // 230 world px: about two storeys - the tower shafts, the skybridges and the high cables stay out of reach) and
 // that is in reach along the street (xMin .. xMax). Nothing is analysed or copied now: a slab builds its cells on
-// the first hit (or in idle time, prepareIdle) and copies its own frame out of the atlas on its first edit.
+// the first hit (or in idle time) and is edited in its atlas sheet when it is the only user of its frame there
+// (else it copies its frame out on its first edit).
 // NAMES: the materials and the behaviour come from the kit piece names. Slabs placed by the world atlas placer carry
 // them as sprite.kitPiece (and sprite.kitGroup = the placed piece: its slabs share one life and its lights).
 // GROUND: the debris land on the scene's ground planes (scene.grounds: the road at -6, the pavement, the floors).
@@ -31,6 +32,15 @@ export function makeSceneDestructible(destruct, engine, o = {}) {
   const skip = o.skip || /^(fg|far|row|wall|alley|shots|escombros|destruct)/;
   const groups = new Map();
   const out = { targets: [], kinds: {}, layers: [] };
+  // who uses each frame of each texture: a slab that is the only user of its frame in an atlas sheet of the scene
+  // is edited in place (no copy, no new texture, its batch stays whole)
+  const users = new Map();
+  for (const l of scene.layers) for (const s of l.sprites) {
+    if (s._dead) continue;
+    const m = users.get(s.tex) || new Map();
+    users.set(s.tex, m);
+    m.set(s.frame | 0, (m.get(s.frame | 0) || 0) + 1);
+  }
   for (const layer of scene.layers.slice()) {
     if (!layer.lit || layer._debris || layer.z < zMin || layer.z > zMax || skip.test(layer.name)) continue;
     out.layers.push(layer.name);
@@ -50,7 +60,8 @@ export function makeSceneDestructible(destruct, engine, o = {}) {
         group = groups.get(s.kitGroup);
         if (!group) { group = { targets: [], lights: s.kitGroup.lights || [] }; groups.set(s.kitGroup, group); }
       }
-      const t = destruct.register(s, { pieceName: name, group });
+      const inPlace = !!s.kitGroup && s.tex.w * s.tex.h >= 512 * 512 && users.get(s.tex).get(s.frame | 0) === 1;
+      const t = destruct.register(s, { pieceName: name, group, inPlace });
       if (!t) continue;
       if (group) { group.targets.push(t); if (t.explosive && group.hp === undefined) group.hp = t.hp; }
       out.targets.push(t);

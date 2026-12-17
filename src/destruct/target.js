@@ -121,6 +121,7 @@ export class Target {
     this.hp = o.hp !== undefined ? o.hp : (this.kind === 'explosive' ? 45 : this.kind === 'vehicle' ? 220 : Infinity);
     this.explosive = o.explosive || (this.kind === 'explosive' ? { radius: 70, energy: 130, delay: 0.35 } : this.kind === 'vehicle' ? { radius: 115, energy: 170, delay: 2.6 } : null);
     this.group = o.group || null;     // targets of one Piece share a group (a neon sign and its backing go dark together)
+    this.inPlace = !!o.inPlace;       // its frame is used by no other sprite and its sheet belongs to the scene: no copy
     this.popped = false;
     this.armed = false;
     this.ready = false;
@@ -187,13 +188,15 @@ export class Target {
   // ------------------------------------------------------------------------------------------------ preparation
   /**
    * Copy on write: before the first edit, the sprite gets its OWN texture holding only its frame (the pixels of
-   * the kit may be shared by other instances, and the slabs of a street share atlas sheets of up to 2048 x 4096).
+   * the kit may be shared by other instances, and the slabs of a street share atlas sheets of up to 2048 x 4096) -
+   * unless it was registered inPlace (the only user of its frame in a sheet built for the scene: edited there).
    * The sprite object is kept (rooms and cutaways hold it): only its tex / frame change. Frame-relative data
    * (material map, cells, bonds) stays valid.
    */
   own() {
     if (this.owned) return;
     this.owned = true;
+    if (this.inPlace) return;     // the only user of its frame in a sheet of the scene: edited where it is
     const s = this.sprite, src = this.sd, fr = this.fr, fw = this.fw, fh = this.fh;
     const sd = createSpriteData(fw, fh);
     for (let y = 0; y < fh; y++) {
@@ -276,6 +279,7 @@ export class Target {
       if ((an.bottom && ty === fh - 1) || (an.top && ty === 0) || (an.sides && (tx === 0 || tx === fw - 1))) anchor[c] = 1;
       if (tx === fw - 1 && (ty & 31) === 31) yield;
     }
+    yield;
     this.cCx = new Float32Array(nc); this.cCy = new Float32Array(nc);
     for (let c = 0; c < nc; c++) { this.cCx[c] = cSx[c] / cN[c]; this.cCy[c] = cSy[c] / cN[c]; }
     // texel lists (CSR)
@@ -305,6 +309,7 @@ export class Target {
       }
       if ((ty & 15) === 15) yield;
     }
+    yield;
     const ne = this.ne = eMap.size;
     const eA = this.eA = new Int32Array(ne), eB = this.eB = new Int32Array(ne), eHp = this.eHp = new Float32Array(ne);
     this.eStamp = new Int32Array(ne);
@@ -319,6 +324,7 @@ export class Target {
       deg[a + 1]++; deg[b + 1]++;
       e++;
     }
+    yield;
     for (let c = 0; c < nc; c++) deg[c + 1] += deg[c];
     this.adjStart = deg;
     const adjE = this.adjE = new Int32Array(ne * 2);

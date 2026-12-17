@@ -641,7 +641,8 @@ export function createDestruct(engine, opts = {}) {
       if (job.i > 0 && performance.now() - t0 > budget) return false;
       const { t, dz } = near[job.i];
       // a slab whose cells are not built yet is built over the next frames (a big wall takes ~20 ms in all)
-      if (!t.ready && !t.prepareSome(Math.max(0.5, budget - (performance.now() - t0)))) return false;
+      // (and once built, it is broken in a later frame if the build used up this one)
+      if (!t.ready && (!t.prepareSome(Math.max(0.5, budget - (performance.now() - t0))) || performance.now() - t0 > budget)) return false;
       let shield = 1;
       if (dz > 0.5) {
         const behind = Z < t.zFront;
@@ -888,7 +889,11 @@ export function createDestruct(engine, opts = {}) {
     const saveQ = queue.splice(0), sp = sys.stats.spawned;
     for (let k = 0; k < 3; k++) hitTarget(t, t.X0 + 32 * t.texelWorld, t.Y0 + 32 * t.texelWorld, t.zBase - 1, 30, 120, k === 2, [0, 0, 1]);
     const bodies = [];
-    while (queue.length) { const q = queue.shift(); const i = spawnPiece(q.cap, 0, 0, 0, 0); if (i >= 0) bodies.push(i); }
+    // a part that falls whole (a chunk), so its paths are compiled too
+    const comp = [];
+    for (let c = 0; c < t.nc && comp.length < 60; c++) if (t.cAlive[c] && !t.cCavity[c]) comp.push(c);
+    if (comp.length) enqueue({ t, cells: comp, big: true, vx: 0, vy: 0, vz: 0, va: 0, cavity: false });
+    while (queue.length) { const q = queue.shift(); const i = q.cap.big ? spawnChunk(q.cap, 0, 0, 0, 0) : spawnPiece(q.cap, 0, 0, 0, 0); if (i >= 0) bodies.push(i); }
     t.support();
     for (const i of bodies) phys.remove(i);
     queue.push(...saveQ);
