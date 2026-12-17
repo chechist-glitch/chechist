@@ -476,6 +476,137 @@ void main() {
 }`;
 
 /**
+ * SMOKE AND STEAM PLUMES (scene.addPlume): one instanced quad per plume (and per depth sheet of a plume), a rising,
+ * widening column whose density is domain-warped value noise advected upwards. Every pixel is lit on its own: the
+ * key lights with a forward-scattering phase (a neon BEHIND the steam makes it glow), the wide blur of the lit scene
+ * (the colour of the signs around it bleeds into the cloud), the volumetric shafts it stands in, ambient. A second,
+ * offset density sample darkens the side away from the strongest light (self-shadowing), so a plume reads as a
+ * volume without any shading baked into it.
+ * Per instance:
+ *   a_p0 = (x, y, z of the source, height h)         a_p1 = (base width, top width factor, wind bend, density)
+ *   a_p2 = (r, g, b albedo, seed)                    a_p3 = (rise px/s, kind 0 steam / 1 smoke, lit 0/1, opacity)
+ * u_plume = (strength, scene-glow gain, shaft gain, light gain)   u_glowNorm = normaliser of the glow pyramid
+ */
+export const PLUME_VS = `
+layout(location = 0) in vec4 a_p0;
+layout(location = 1) in vec4 a_p1;
+layout(location = 2) in vec4 a_p2;
+layout(location = 3) in vec4 a_p3;
+out vec2 v_l;
+flat out vec4 v_a;
+flat out vec4 v_b;
+flat out vec4 v_c;
+flat out vec4 v_d;
+${FRAME_GLSL}
+void main() {
+  vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+  float h = a_p0.w;
+  float half_ = 0.5 * a_p1.x * max(a_p1.y, 1.0) + abs(a_p1.z) * h + 6.0 + 0.06 * h;
+  float shift = a_p1.z * h * 0.5;
+  vec2 l = vec2(shift + (corner.x * 2.0 - 1.0) * (half_ + abs(shift)), mix(-4.0, h, corner.y));
+  vec3 P = vec3(a_p0.xy + l, a_p0.z);
+  gl_Position = vec4(frameFromWorld(P) * u_view.zw, 0.0, 1.0);
+  v_l = l;
+  v_a = vec4(h, a_p1.x, a_p1.y, a_p1.z);
+  v_b = vec4(a_p3.x, a_p1.w, a_p2.w, a_p3.y);
+  v_c = vec4(a_p2.rgb, a_p3.z);
+  v_d = vec4(a_p0.xyz, a_p3.w);
+}`;
+
+export const PLUME_FS = `
+uniform sampler2D u_g3;
+uniform sampler2D u_glow;
+uniform sampler2D u_vol;
+uniform vec4 u_plume;
+uniform float u_glowNorm;
+uniform vec3 u_ambient;
+in vec2 v_l;
+flat in vec4 v_a;
+flat in vec4 v_b;
+flat in vec4 v_c;
+flat in vec4 v_d;
+out vec4 o_color;
+${FRAME_GLSL}
+${NOISE_GLSL}
+${FOG_GLSL}
+uniform vec4 u_plPos[8];
+uniform vec4 u_plCol[8];
+uniform vec4 u_plDir[8];
+uniform vec4 u_plCone[8];
+uniform int u_plN;
+float fbm(vec2 p, int s) {
+  float a = vnoise(p, s) * 0.5;
+  a += vnoise(p * 2.03 + 7.1, s + 1) * 0.25;
+  a += vnoise(p * 4.11 - 3.7, s + 2) * 0.125;
+  a += vnoise(p * 8.07 + 1.3, s + 3) * 0.0625;
+  return a / 0.9375;
+}
+void main() {
+  float h = v_a.x, y = v_l.y;
+  float v = y / h;
+  if (v <= -0.02 || v >= 1.0) discard;
+  float t = u_time;
+  int sd = int(v_b.z * 997.0);
+  float ph = v_b.z * 6.2831853;
+  float vc = clamp(v, 0.0, 1.0);
+  // centre line: the wind bends it, a slow lazy sway that grows with height
+  float cx = v_a.w * h * vc * vc + (sin(t * 0.43 + vc * 3.1 + ph) * 0.6 + sin(t * 0.91 + vc * 5.3 - ph) * 0.4) * (2.0 + 0.05 * h) * vc;
+  float halfw = 0.5 * v_a.y * (1.0 + (v_a.z - 1.0) * pow(vc, 0.65));
+  float x = v_l.x - cx;
+  float u = x / max(halfw, 1.0);
+  if (abs(u) > 2.2) discard;
+  // advection: noise space rises with the gas; features grow as the column widens
+  float sc = 1.0 / (6.0 + 0.55 * halfw);
+  vec2 q = vec2(x * sc, (y - t * v_b.x) * sc * 0.8) + vec2(ph * 3.0, 0.0);
+  vec2 w = vec2(fbm(q * 0.6 + vec2(0.0, t * 0.11), sd + 11), fbm(q * 0.6 + vec2(5.2, -t * 0.09), sd + 17)) - 0.5;
+  q += w * (0.9 + 0.8 * vc);
+  float n = fbm(q, sd);
+  float profile = exp(-u * u * 1.9) * smoothstep(-0.02, 0.07, v) * (1.0 - smoothstep(0.45, 1.0, v));
+  float breakup = mix(0.18, 0.55, vc);                              // the column tears into wisps as it rises
+  float dens = profile * smoothstep(breakup, breakup + 0.45, n) * (1.3 - 0.5 * vc);
+  float a = 1.0 - exp(-dens * v_b.y * 3.0);
+  // soft where it meets the scene (a stall roof, the ground)
+  float zs = texelFetch(u_g3, ivec2(gl_FragCoord.xy), 0).r;
+  a *= clamp((zs - v_d.z) / 10.0 + 0.3, 0.0, 1.0) * v_d.w * u_plume.x;
+  if (a < 0.003) discard;
+
+  vec3 P = vec3(v_d.xy + v_l, v_d.z);
+  vec3 V = normalize(P - cameraPos());
+  vec3 light = vec3(0.0);
+  vec2 sdir = vec2(0.0, 1.0);
+  float best = 0.0;
+  float g = v_b.w > 0.5 ? 0.35 : 0.55;                              // steam scatters forward more than smoke
+  for (int i = 0; i < u_plN; i++) {
+    vec3 d = u_plPos[i].xyz - P;
+    float d2 = dot(d, d);
+    float r2 = u_plPos[i].w * u_plPos[i].w;
+    if (d2 >= r2) continue;
+    float win = 1.0 - d2 / r2;
+    float att = win * win / (1.0 + d2 / (u_plCol[i].w * u_plCol[i].w));
+    vec3 Ld = d * inversesqrt(max(d2, 1e-4));
+    if (u_plDir[i].w > 0.5) att *= smoothstep(u_plCone[i].x, u_plCone[i].y, dot(-Ld, u_plDir[i].xyz));
+    float c = dot(V, Ld);
+    float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5) * 0.5;   // Henyey-Greenstein, x 2 pi
+    vec3 li = u_plCol[i].rgb * att;
+    light += li * (0.35 + hg);
+    float lum = dot(li, vec3(0.33));
+    if (lum > best) { best = lum; sdir = normalize(d.xy + vec2(0.0, 1e-3)); }
+  }
+  // self-shadowing: density a little way towards the strongest light
+  float n2 = fbm(q + sdir * 0.22, sd);
+  float occ = smoothstep(breakup, breakup + 0.45, n2) * profile;
+  light *= mix(1.0, 0.45, clamp(occ * v_b.y * 1.6, 0.0, 1.0));
+  vec2 suv = gl_FragCoord.xy * u_res.zw;
+  vec3 glow = textureLod(u_glow, suv, 0.0).rgb * u_glowNorm;
+  vec3 sh = textureLod(u_vol, suv, 0.0).rgb;
+  vec3 col = v_c.rgb * (u_ambient * 1.6 + light * u_plume.w + glow * u_plume.y) + sh * u_plume.z * (1.0 + 2.0 * (1.0 - a));
+  if (v_c.a < 0.5) col = v_c.rgb;
+  float T = fogTransmittance(P);
+  col = col * T + u_fogColor * (1.0 - T) * 0.5;
+  o_color = vec4(col * a, a);
+}`;
+
+/**
  * Rain: every instance is a falling streak generated from gl_InstanceID (no buffers). The drops live in a box that
  * follows the camera and wraps, are lit by the lights they fall through, and defocus like everything else.
  *   u_rain    = (speed px/s, wind slant, streak seconds, brightness)

@@ -1,0 +1,28 @@
+// AZAHAR life - people and ambience on top of a built street (src/world/market.js).
+//
+//   installLife(engine, info, opts) -> life
+//     life.systems   { smoke, ... } each with set(on) and stats()
+//     life.set(name, on)       switch one system on / off at run time
+//     life.measure()           { drawCalls, sprites, cpuMs (scene update + life callbacks), ... }
+//
+// opts: { smoke: bool, ... } (default all on). Everything is deterministic (fixed seeds, no Math.random / Date) so
+// that screenshots at a fixed t are reproducible.
+
+import { installSmoke } from './smoke.js';
+
+export const SYSTEMS = ['smoke'];
+
+export function installLife(engine, info, opts = {}) {
+  const systems = {};
+  const on = (k) => opts[k] !== false;
+  systems.smoke = installSmoke(engine, info, opts);
+
+  const state = {};
+  for (const k in systems) { state[k] = true; if (!on(k)) { systems[k].set(false); state[k] = false; } }
+
+  return {
+    systems, state,
+    set(name, v) { if (!systems[name]) return; systems[name].set(!!v); state[name] = !!v; },
+    stats() { const o = {}; for (const k in systems) o[k] = systems[k].stats(); return o; },
+  };
+}
