@@ -23,6 +23,7 @@
 
 import { CAM_D, VIEW_H, Z_SKY, FG_Z, CASTER_Z } from '../constants.js';
 import { FULLSCREEN_VS } from './glx.js';
+import { solveLens } from './lens.js';
 import { SpriteList, tidyLayer, INSTANCE_FLOATS, KIND_FLAT, KIND_GROUND } from './spritelist.js';
 import { SPRITE_VS, SPRITE_FS, PLANE_VS, PLANE_FS } from './shaders/gbuffer.js';
 import { BASE_FS, LIGHT_FS, RESOLVE_FS } from './shaders/lighting.js';
@@ -65,8 +66,14 @@ export function createRenderer(engine) {
     camX: 0, camY: 0, shiftY: 0, zoom: 1,
     /** half size of the frame in reference px */
     halfW: 1, halfH: 1,
-    /** size of the full-resolution targets (= canvas backing size), px */
+    /** size of the full-resolution targets, px: the canvas backing size plus the lens margins (see r.lens) */
     w: 1, h: 1,
+    /** canvas backing size, px (what reaches the screen) */
+    outW: 1, outH: 1,
+    /** lens margins of the targets, px on each side */
+    padX: 0, padY: 0,
+    /** the solved cine lens of this frame (lens.js solveLens: pitch / roll / fisheye of engine.camera) */
+    lens: null,
     /** full-resolution target px per reference px */
     pxPerRef: 1,
     /** 1 when the 'light' debug view is on (grey albedo, no emissive) */
@@ -97,6 +104,14 @@ export function createRenderer(engine) {
     counting: false,
     tileSampler: null,
     _scaled: [],
+    /**
+     * Margins of the internal view for the cine lens (lens.js), as fractions of the output half width / height:
+     * the targets are (1 + marginX) x (1 + marginY) the canvas size and show that much more of the world, so the
+     * last pass can turn and bend the picture without running out of image. They grow by themselves (once, then
+     * they stay) when the camera's pitch / roll / fisheye need more, up to maxMargin; beyond that the lens zooms in
+     * a little (fit). Preallocate with engine.reserveLens(mx, my) to avoid a resize in the middle of a shot.
+     */
+    lens: { marginX: 0, marginY: 0, maxMargin: 0.45, grow: true },
   };
 
   // ---------------------------------------------------------------------------------------------- targets
@@ -144,10 +159,28 @@ export function createRenderer(engine) {
    * @param {number} w @param {number} h
    */
   r.resize = (w, h) => {
+    F.outW = w; F.outH = h;
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    F.padX = Math.max(0, Math.min(Math.round(w * r.lens.marginX / 2), Math.floor((maxTex - w) / 2)));
+    F.padY = Math.max(0, Math.min(Math.round(h * r.lens.marginY / 2), Math.floor((maxTex - h) / 2)));
+    w += 2 * F.padX; h += 2 * F.padY;
     F.w = w; F.h = h;
     for (const e of r._scaled) e.t.resize(Math.max(1, Math.round(w * e.scale)), Math.max(1, Math.round(h * e.scale)));
     const mw = Math.max(64, engine.quality.maskWidth | 0);
     r.targets.casterMask.resize(mw, Math.max(16, Math.round(mw * h / w)));
+  };
+
+  /**
+   * Lens margins (fractions of the output half width / height) that a camera's pitch / roll / fisheye need.
+   * @param {Object} cam  a camera like engine.camera
+   * @returns {{x:number, y:number}}
+   */
+  const needL = {};
+  r.lensNeed = (cam) => {
+    const h0 = VIEW_H / Math.max(cam.zoom, 1e-4) / 2, w0 = h0 * F.outW / Math.max(F.outH, 1);
+    const safe = 2.5 * 2 * h0 / Math.max(F.outH, 1);
+    const L = solveLens(cam, w0, h0, Infinity, Infinity, needL);
+    return L.on ? { x: Math.max(0, (L.needW + safe) / w0 - 1), y: Math.max(0, (L.needH + safe) / h0 - 1) } : { x: 0, y: 0 };
   };
 
   /** Recreate GL objects after a context restore (textures are re-uploaded by the engine). */
@@ -248,10 +281,26 @@ export function createRenderer(engine) {
     const scene = engine.scene;
     const q = engine.quality;
     F.time = time;
-    F.camX = cam.x; F.camY = cam.y; F.shiftY = cam.shiftY;
+    F.camX = cam.x; F.camY = cam.y;
     F.zoom = Math.max(cam.zoom, 1e-4);
-    F.halfH = VIEW_H / F.zoom / 2;
-    F.halfW = F.halfH * F.w / F.h;
+    // the cine lens: the internal view is the unrotated camera, centred where the turned camera looks, plus margins
+    const h0 = VIEW_H / F.zoom / 2, w0 = h0 * F.outW / F.outH;
+    const safe = 2.5 * 2 * h0 / F.outH;                      // keep 2.5 px clear of the border (bicubic taps)
+    let L = solveLens(cam, w0, h0, w0 * F.w / F.outW - safe, h0 * F.h / F.outH - safe, F.lens || {});
+    const lm = r.lens;
+    if (L.on && lm.grow) {
+      const nx = Math.min(lm.maxMargin, Math.ceil(((L.needW + safe) / w0 - 1) * 20 + 0.5) / 20);
+      const ny = Math.min(lm.maxMargin, Math.ceil(((L.needH + safe) / h0 - 1) * 20 + 0.5) / 20);
+      if (nx > lm.marginX + 1e-6 || ny > lm.marginY + 1e-6) {
+        lm.marginX = Math.max(lm.marginX, nx); lm.marginY = Math.max(lm.marginY, ny);
+        r.resize(F.outW, F.outH);
+        L = solveLens(cam, w0, h0, w0 * F.w / F.outW - safe, h0 * F.h / F.outH - safe, L);
+      }
+    }
+    F.lens = L;
+    F.shiftY = L.shiftIn;
+    F.halfH = h0 * F.h / F.outH;
+    F.halfW = w0 * F.w / F.outW;
     F.pxPerRef = F.h / (2 * F.halfH);
     F.lightOnly = engine.debugView === 'light' ? 1 : 0;
     F.variant = r.counting ? 2 : (engine.debugView === 'lonchas' ? 1 : 0);

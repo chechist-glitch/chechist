@@ -682,9 +682,10 @@ void main() {
 // ------------------------------------------------------------------------------------------------------ final
 
 /**
- * Bloom, exposure, vignette, filmic curve, grade, grain -> canvas.
- *   u_tone = (exposure, bloom strength, vignette, grain)     u_lens = (chromatic aberration px at the corners,
- *   saturation, contrast, grain seed)   u_shadowTint / u_highTint = split toning (added in display space)
+ * Bloom, exposure, filmic curve, grade -> the 'graded' target (display space, internal size; LENS_FS takes it to
+ * the canvas).
+ *   u_tone = (exposure, bloom strength, -, -)     u_lens = (-, saturation, contrast, -)
+ *   u_shadowTint / u_highTint = split toning (added in display space)
  *   u_lift = colour of the lifted blacks
  */
 export const FINAL_FS = `
@@ -695,22 +696,13 @@ uniform vec4 u_lens;
 uniform vec3 u_shadowTint;
 uniform vec3 u_highTint;
 uniform vec3 u_lift;
-uniform vec4 u_res;
 in vec2 v_uv;
 out vec4 o_color;
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
-float hash(vec2 p, float s) {
-  vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973) + s);
-  q += dot(q, q.yzx + 33.33);
-  return fract((q.x + q.y) * q.z);
-}
 void main() {
-  vec2 d = v_uv - 0.5;
-  float rr = dot(d, d) * 2.0;                                  // 0 at the centre, 1 in the corners
-  vec2 off = d * rr * u_lens.x * u_res.zw * 1.414;
-  vec3 col = vec3(textureLod(u_scene, v_uv + off, 0.0).r, textureLod(u_scene, v_uv, 0.0).g, textureLod(u_scene, v_uv - off, 0.0).b);
+  vec3 col = textureLod(u_scene, v_uv, 0.0).rgb;
   col += textureLod(u_bloom, v_uv, 0.0).rgb * u_tone.y;
-  col *= u_tone.x * (1.0 - u_tone.z * smoothstep(0.2, 1.05, rr));
+  col *= u_tone.x;
   col = aces(col);
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = max(mix(vec3(l), col, u_lens.y), 0.0);
@@ -720,8 +712,83 @@ void main() {
   col += u_shadowTint * (1.0 - lg) * (1.0 - lg) + u_highTint * lg * lg;
   col = max(col, 0.0);
   col += u_lift * (1.0 - col);
-  float n = hash(gl_FragCoord.xy, u_lens.w) + hash(gl_FragCoord.xy + 31.7, u_lens.w + 0.37) - 1.0;   // triangular
-  col += n * (u_tone.w * (1.0 - 0.55 * lg) + 1.0 / 255.0);
+  o_color = vec4(col, 1.0);
+}`;
+
+/**
+ * The CINE LENS output pass (lens.js): every screen pixel is mapped through fit + barrel, roll and the pitch
+ * homography to the graded internal picture, sampled with a Catmull-Rom filter (9 bilinear taps; it keeps the pixel
+ * art as crisp as a plain copy - at an unturned lens the taps land on texel centres and copy exactly), then
+ * chromatic aberration (radial, in screen space), vignette and grain.
+ * Uniforms: u_lq = (output half width, half height in frame units, fit, k2)
+ *           u_lr = (cos roll, sin roll, cos pitch, sin pitch)
+ *           u_ls = (shiftY of the output view, shiftY of the internal view, CAM_D, 1 = lens on)
+ *           u_li = (1 / internal width, 1 / internal height in frame units, internal width, height in px)
+ *           u_fin = (vignette, grain, chroma in internal px at the corners, noise seed)
+ */
+export const LENS_FS = `
+uniform sampler2D u_src;
+uniform vec4 u_lq;
+uniform vec4 u_lr;
+uniform vec4 u_ls;
+uniform vec4 u_li;
+uniform vec4 u_fin;
+in vec2 v_uv;
+out vec4 o_color;
+float hash(vec2 p, float s) {
+  vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973) + s);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+vec2 lensUV(vec2 uv) {
+  vec2 q = (uv - 0.5) * 2.0 * u_lq.xy;
+  q *= u_lq.z * (1.0 + u_lq.w * dot(q, q));
+  q = vec2(u_lr.x * q.x - u_lr.y * q.y, u_lr.y * q.x + u_lr.x * q.y);
+  float dy0 = q.y + u_ls.x;
+  float dy = dy0 * u_lr.z + u_ls.z * u_lr.w, dz = -dy0 * u_lr.w + u_ls.z * u_lr.z;
+  vec2 P = u_ls.z * vec2(q.x, dy) / max(dz, 1e-3);
+  return vec2(P.x, P.y - u_ls.y) * u_li.xy + 0.5;
+}
+vec3 catmullRom(vec2 uv) {
+  vec2 ts = u_li.zw;
+  vec2 sp = uv * ts;
+  vec2 t1 = floor(sp - 0.5) + 0.5;
+  vec2 f = sp - t1;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+  vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+  vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+  vec2 w3 = f * f * (-0.5 + 0.5 * f);
+  vec2 w12 = w1 + w2;
+  vec2 p0 = (t1 - 1.0) / ts, p3 = (t1 + 2.0) / ts, p12 = (t1 + w2 / w12) / ts;
+  vec3 c = textureLod(u_src, vec2(p0.x, p0.y), 0.0).rgb * (w0.x * w0.y)
+         + textureLod(u_src, vec2(p12.x, p0.y), 0.0).rgb * (w12.x * w0.y)
+         + textureLod(u_src, vec2(p3.x, p0.y), 0.0).rgb * (w3.x * w0.y)
+         + textureLod(u_src, vec2(p0.x, p12.y), 0.0).rgb * (w0.x * w12.y)
+         + textureLod(u_src, vec2(p12.x, p12.y), 0.0).rgb * (w12.x * w12.y)
+         + textureLod(u_src, vec2(p3.x, p12.y), 0.0).rgb * (w3.x * w12.y)
+         + textureLod(u_src, vec2(p0.x, p3.y), 0.0).rgb * (w0.x * w3.y)
+         + textureLod(u_src, vec2(p12.x, p3.y), 0.0).rgb * (w12.x * w3.y)
+         + textureLod(u_src, vec2(p3.x, p3.y), 0.0).rgb * (w3.x * w3.y);
+  return max(c, 0.0);
+}
+void main() {
+  vec2 d = v_uv - 0.5;
+  float rr = dot(d, d) * 2.0;                                  // 0 at the centre, 1 in the corners
+  vec2 uv = u_ls.w > 0.5 ? lensUV(v_uv) : (v_uv - 0.5) * 2.0 * u_lq.xy * u_li.xy + 0.5;
+  vec3 col = catmullRom(uv);
+  // lateral chromatic aberration: red and blue split radially, in screen directions (the difference of two
+  // bilinear taps, so the centre stays exactly as crisp as the Catmull-Rom tap)
+  vec2 off = d * rr * 1.414 * u_fin.z / u_li.zw;
+  if (dot(off, off) * dot(u_li.zw, u_li.zw) > 0.01) {
+    vec3 c0 = textureLod(u_src, uv, 0.0).rgb;
+    col.r += textureLod(u_src, uv + off, 0.0).r - c0.r;
+    col.b += textureLod(u_src, uv - off, 0.0).b - c0.b;
+  }
+  col = max(col, 0.0);
+  col *= pow(1.0 - u_fin.x * smoothstep(0.2, 1.05, rr), 1.0 / 2.2);
+  float lg = clamp(dot(col, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
+  float n = hash(gl_FragCoord.xy, u_fin.w) + hash(gl_FragCoord.xy + 31.7, u_fin.w + 0.37) - 1.0;   // triangular
+  col += n * (u_fin.y * (1.0 - 0.55 * lg) + 1.0 / 255.0);
   o_color = vec4(col, 1.0);
 }`;
 

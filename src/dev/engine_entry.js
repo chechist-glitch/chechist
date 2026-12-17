@@ -3,6 +3,9 @@
 //
 // URL parameters
 //   x, y, zoom, shift   camera (world px, world px, magnification, lens shift in reference px)
+//   pitch, roll, fish   cine lens (degrees up, degrees of dutch angle, fisheye amount 0.1 .. 0.3), see engine/lens.js
+//   cine=<name>         play the camera move info.shots[name] of the scene (engine/cinecam.js), looping; with t=
+//                       the frozen frame of that move at time t
 //   t=<seconds>         FIXED time: the scene callbacks run from 0 to t in 1/30 s steps without drawing, then the
 //                       frame at t is drawn and redrawn for ever (deterministic screenshots)
 //   debug=<view>        one of DEBUG_VIEWS (final, albedo, normal, depth, emissive, gloss, lit, flags, mask, light,
@@ -26,6 +29,7 @@
 // synchronously: one page load can then be captured many times (camera pans).
 
 import { createEngine, DEBUG_VIEWS, clampAspect } from '../engine/index.js';
+import { createRig, rigMargins } from '../engine/cinecam.js';
 import { buildTestScene } from './testscene.js';
 
 let started = false;
@@ -70,6 +74,10 @@ export function startDev(buildScene) {
   if (num('y') !== undefined) cam.y = num('y');
   if (num('zoom') !== undefined) cam.zoom = num('zoom');
   if (num('shift') !== undefined) cam.shiftY = num('shift');
+  // cine lens (lens.js): pitch / roll in degrees, fish = fisheye amount (0.1 subtle .. 0.3 strong)
+  if (num('pitch') !== undefined) cam.pitch = num('pitch') * Math.PI / 180;
+  if (num('roll') !== undefined) cam.roll = num('roll') * Math.PI / 180;
+  if (num('fish') !== undefined) cam.fisheye = Math.max(0, num('fish'));
   if (params.get('debug')) engine.debugView = params.get('debug');
   if (params.get('q')) engine.setQuality(params.get('q'));
   if (params.get('vol') === '0') vol.enabled = false;
@@ -147,6 +155,22 @@ export function startDev(buildScene) {
   let fixedT = num('t');
   if (fixedT !== undefined) simulateTo(fixedT);
 
+  // camera moves of the scene (info.shots: { name: { keys, shake, seed } }), see engine/cinecam.js
+  const rigs = {};
+  const rigOf = (name) => {
+    if (!rigs[name]) {
+      const s = info.shots && info.shots[name];
+      if (!s) throw new Error('no shot "' + name + '" in this scene (info.shots)');
+      rigs[name] = createRig(s.keys, { shake: s.shake, seed: s.seed, from: { ...cam, pitch: 0, roll: 0 } });
+      const m = rigMargins(engine, rigs[name]);
+      engine.reserveLens(m.x, m.y);
+    }
+    return rigs[name];
+  };
+  const cineName = params.get('cine');
+  const cineRig = cineName ? rigOf(cineName) : null;
+  if (cineRig && fixedT !== undefined) cineRig.apply(cam, fixedT);
+
   function bench(n) {
     const gl = engine.gl;
     const px = new Uint8Array(4);
@@ -170,6 +194,15 @@ export function startDev(buildScene) {
       engine.draw(fixedT === undefined ? 0 : fixedT);
       return engine.stats;
     },
+    /** Put the camera where the scene's move `name` is at time t (seconds), advance the scene to t, draw. */
+    shot(name, t) {
+      rigOf(name).apply(cam, t);
+      fixedT = Math.max(t, simT); simulateTo(fixedT);
+      engine.draw(fixedT);
+      return engine.stats;
+    },
+    /** Duration of the scene's move `name`, seconds. */
+    shotLength(name) { return rigOf(name).duration; },
   };
 
   let frames = 0;
@@ -179,6 +212,7 @@ export function startDev(buildScene) {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     input(dt);
+    if (cineRig && fixedT === undefined) cineRig.apply(cam, ((now - start) / 1000) % Math.max(cineRig.duration, 1e-3));
     if (fixedT !== undefined) engine.draw(fixedT);
     else engine.render((now - start) / 1000, dt);
     placeMarkers();

@@ -609,6 +609,18 @@ export function buildVolLab(engine) {
   });
   // named world points for the dev page's markers (markers=1): they check the picture against engine.project
   return {
+    // camera moves for the dev page (cine=demo): low and looking up, a dutch angle that levels out, a crane up
+    shots: {
+      demo: {
+        shake: 0.6, seed: 7,
+        keys: [
+          { t: 0, x: 160, y: 34, shiftY: -6, zoom: 1.12, pitch: 12, roll: -5, fisheye: 0.22 },
+          { t: 5, x: 470, y: 52, shiftY: -14, zoom: 1.02, pitch: 9, roll: 2.5, fisheye: 0.2 },
+          { t: 10, x: 760, y: 92, shiftY: -30, zoom: 1.06, pitch: 5, roll: -1.5, fisheye: 0.16 },
+          { t: 14, x: 900, y: 132, shiftY: -52, zoom: 1, pitch: 2, roll: 0, fisheye: 0.1 },
+        ],
+      },
+    },
     anchors: {
       domeCap: [300, 32, -32], discCap: [384, 32, -32], pyramidStep: [-148, 8, -24], lampGlobe: [620, 117, -7],
       doorFrameA: [(xA + 31) / pB, 73 / pB, zB - 6 / pB], corniceA: [xA / pB, 236 / pB, zB - 10 / pB],

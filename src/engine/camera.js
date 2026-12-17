@@ -15,11 +15,16 @@ import { CAM_D, VIEW_H, EYE_Y, SHIFT_Y } from '../constants.js';
  * @property {number} zoom    pure magnification (1 = the frame is VIEW_H reference px tall)
  * @property {number} shiftY  lens shift in reference px (default SHIFT_Y = -70: frame centre 70 px below the horizon)
  * @property {number} aspect  frame width / height; written by engine.resize
+ * @property {number} pitch   CINE LENS (lens.js): radians, + = the camera looks up (verticals converge upwards)
+ * @property {number} roll    radians, + = the world appears turned clockwise (dutch angle)
+ * @property {number} fisheye barrel distortion: the corners are pulled in by this fraction (0 = none, 0.1 subtle,
+ *                            0.25 strong). The three are applied to the finished picture, exactly (see lens.js);
+ *                            worldToFrame / frameToWorld below ignore them (they describe the unturned camera)
  */
 
 /** @returns {Camera} */
 export function createCamera() {
-  return { x: 0, y: EYE_Y, zoom: 1, shiftY: SHIFT_Y, aspect: 16 / 9 };
+  return { x: 0, y: EYE_Y, zoom: 1, shiftY: SHIFT_Y, aspect: 16 / 9, pitch: 0, roll: 0, fisheye: 0 };
 }
 
 /** Height of the frame in reference px. @param {Camera} cam */

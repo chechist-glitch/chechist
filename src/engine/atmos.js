@@ -12,7 +12,8 @@
 //   lens      depth of field with bokeh (half-res gather)           \
 //   fg        foreground layers (z < FG_Z): lit apart, disc-blurred  > -> hdrA
 //   bloom     soft-threshold pyramid                                /
-//   final     chromatic aberration, bloom, exposure, vignette, filmic curve, grade, grain -> canvas
+//   final     bloom, exposure, filmic curve, grade                                              > graded
+//   lens      cine lens (pitch, roll, fisheye: lens.js), chromatic aberration, vignette, grain    > canvas
 //
 // Look parameters live in engine.post (see POST_DEFAULTS), fog in scene.fog, rain in scene.rain; all are plain
 // numbers that can be changed at any time. Extra debug views: nopost, haze, shafts, glow, reflect, coc, bloom, fg.
@@ -23,7 +24,7 @@ import { SpriteList, DEBUG_VIEWS } from './renderer.js';
 import { SPRITE_VS } from './shaders/gbuffer.js';
 import {
   VOL_FS, VOL_BLUR_FS, PYR_DOWN_FS, PYR_UP_FS, FOG_FS, REFLECT_FS, FORWARD_FS, PARTICLE_VS, PARTICLE_FS, RAIN_VS, RAIN_FS,
-  DOF_DOWN_FS, DOF_GATHER_FS, FG_PACK_FS, FG_BLUR_FS, DOF_COMPOSITE_FS, FINAL_FS, SHOW_FS,
+  DOF_DOWN_FS, DOF_GATHER_FS, FG_PACK_FS, FG_BLUR_FS, DOF_COMPOSITE_FS, FINAL_FS, LENS_FS, SHOW_FS,
 } from './shaders/atmos.js';
 
 /** Defaults merged into engine.post (existing keys win). Lengths are in REFERENCE px (the 320 px tall frame). */
@@ -196,6 +197,7 @@ export function installAtmosphere(engine) {
   const HDR = [{ format: 'rgba16f', filter: 'linear' }];
   r.addTarget('hdrA', [{ format: 'rgba16f', filter: 'linear', mips: true }]);
   r.addTarget('hdrB', HDR);
+  r.addTarget('graded', HDR);                // display-space picture before the cine lens
   r.addTarget('vol', HDR, 0.5);
   r.addTarget('vol2', [{ format: 'rgba16f', filter: 'nearest' }], 0.5);
   r.addTarget('dofIn', HDR, 0.5);
@@ -234,6 +236,7 @@ export function installAtmosphere(engine) {
     p.fgBlur = fs('atmFgBlur', FG_BLUR_FS, { u_color: 0, u_coc: 1 });
     p.dofComp = fs('atmDofComp', DOF_COMPOSITE_FS, { u_sharp: 0, u_blur: 1, u_fg: 2 });
     p.final = fs('atmFinal', FINAL_FS, { u_scene: 0, u_bloom: 1 });
+    p.lensOut = fs('atmLens', LENS_FS, { u_src: 0 });
     p.show = fs('atmShow', SHOW_FS, { u_src: 0 });
     p.forward = glx.program('atmForward', SPRITE_VS, FORWARD_FS);
     p.forward.use().samplers({ u_albedo: 0, u_emissive: 2, u_g3: 3 });
@@ -648,18 +651,30 @@ export function installAtmosphere(engine) {
       : 0;
     if (view === 'bloom') return show(bloomPyr[0].tex[0], ex * bloomNorm, false);
 
-    glx.bindTarget(null);
     gl.disable(gl.BLEND);
     gl.disable(gl.SCISSOR_TEST);
-    const p = P.final.use();
+    let p = P.final.use();
+    glx.bindTarget(T.graded);
     r.setFrameUniforms(p);
     glx.bindTex(0, T.hdrA.tex[0]);
     glx.bindTex(1, bloomPyr[0].tex[0]);
-    p.f4('u_tone', ex, post.bloom * bloomNorm, post.vignette, post.grain);
-    p.f4('u_lens', post.chroma * F.pxPerRef, post.saturation, post.contrast, (F.time * 7.31) % 1);
+    p.f4('u_tone', ex, post.bloom * bloomNorm, 0, 0);
+    p.f4('u_lens', 0, post.saturation, post.contrast, 0);
     p.v3('u_shadowTint', post.shadowTint);
     p.v3('u_highTint', post.highTint);
     p.v3('u_lift', post.lift);
+    glx.drawFullscreen();
+
+    // the cine lens (lens.js): screen pixel -> graded internal picture, then aberration, vignette, grain
+    const L = F.lens, w0 = F.halfW * F.outW / F.w, h0 = F.halfH * F.outH / F.h;
+    p = P.lensOut.use();
+    glx.bindTarget(null);
+    glx.bindTex(0, T.graded.tex[0]);
+    p.f4('u_lq', w0, h0, L ? L.fit : 1, L ? L.k2 : 0);
+    p.f4('u_lr', L ? L.cr : 1, L ? L.sr : 0, L ? L.cp : 1, L ? L.sp : 0);
+    p.f4('u_ls', L ? L.shiftOut : F.shiftY, F.shiftY, CAM_D, L && L.on ? 1 : 0);
+    p.f4('u_li', 1 / (2 * F.halfW), 1 / (2 * F.halfH), F.w, F.h);
+    p.f4('u_fin', post.vignette, post.grain, post.chroma * F.pxPerRef, (F.time * 7.31) % 1);
     glx.drawFullscreen();
     return undefined;
   }

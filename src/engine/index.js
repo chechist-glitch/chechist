@@ -48,6 +48,7 @@ import { createGLX } from './glx.js';
 import { createCamera, worldToFrame, frameToWorld, viewHeight } from './camera.js';
 import { Scene } from './scene.js';
 import { createRenderer, DEBUG_VIEWS } from './renderer.js';
+import { solveLens, lensForward, lensInverse } from './lens.js';
 import { installAtmosphere } from './atmos.js';
 
 export { DEBUG_VIEWS };
@@ -118,6 +119,14 @@ export function createEngine(canvas, opts = {}) {
   let cssW = canvas.clientWidth || 640, cssH = canvas.clientHeight || 360, dpr = 1;
   let lost = false;
   const tmp = { x: 0, y: 0 };
+  const lensTmp = {};
+  // the lens of the current camera as the next frame will draw it (the fit zoom depends on the margins)
+  function lensNow() {
+    const cam = engine.camera, F = engine.renderer.frame;
+    const h0 = viewHeight(cam) / 2, w0 = h0 * cam.aspect;
+    const safe = 2.5 * 2 * h0 / Math.max(F.outH, 1);
+    return solveLens(cam, w0, h0, w0 * F.w / Math.max(F.outW, 1) - safe, h0 * F.h / Math.max(F.outH, 1) - safe, lensTmp);
+  }
 
   function setParams(filter) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
@@ -401,8 +410,10 @@ export function createEngine(canvas, opts = {}) {
      */
     project(X, Y, Z) {
       const cam = engine.camera;
-      const p = worldToFrame(cam, X, Y, Z, tmp);
+      let p = worldToFrame(cam, X, Y, Z, tmp);
       const vh = viewHeight(cam), vw = vh * cam.aspect;
+      const L = lensNow();
+      if (L.on && p > 0 && !lensInverse(L, tmp.x, tmp.y + cam.shiftY, tmp)) p = 0;
       const nx = tmp.x / (vw / 2), ny = tmp.y / (vh / 2);
       return { x: (nx * 0.5 + 0.5) * cssW, y: (0.5 - ny * 0.5) * cssH, visible: p > 0 && Math.abs(nx) <= 1 && Math.abs(ny) <= 1 };
     },
@@ -416,7 +427,9 @@ export function createEngine(canvas, opts = {}) {
     unproject(cssX, cssY, Z = 0) {
       const cam = engine.camera;
       const vh = viewHeight(cam), vw = vh * cam.aspect;
-      const fx = (cssX / cssW * 2 - 1) * (vw / 2), fy = (1 - cssY / cssH * 2) * (vh / 2);
+      let fx = (cssX / cssW * 2 - 1) * (vw / 2), fy = (1 - cssY / cssH * 2) * (vh / 2);
+      const L = lensNow();
+      if (L.on && lensForward(L, fx, fy, tmp)) { fx = tmp.x; fy = tmp.y - cam.shiftY; }
       return frameToWorld(cam, fx, fy, Z, { x: 0, y: 0 });
     },
 
@@ -460,6 +473,18 @@ export function createEngine(canvas, opts = {}) {
       const st = engine.stats;
       s.sprites = st.sprites; s.stacks = st.stacks; s.lonchas = st.lonchas; s.drawCalls = st.drawCalls;
       return s;
+    },
+
+    /**
+     * Reserve lens margins now (fractions of the half width / height, see renderer.lens) so that a shot with
+     * pitch / roll / fisheye never resizes the targets in the middle. The margins only grow.
+     * @param {number} marginX @param {number} marginY
+     */
+    reserveLens(marginX, marginY = marginX) {
+      const lm = engine.renderer.lens;
+      lm.marginX = Math.min(lm.maxMargin, Math.max(lm.marginX, marginX));
+      lm.marginY = Math.min(lm.maxMargin, Math.max(lm.marginY, marginY));
+      if (!lost) engine.renderer.resize(engine.renderer.frame.outW, engine.renderer.frame.outH);
     },
 
     /** true between webglcontextlost and webglcontextrestored (engine.draw is a no-op meanwhile). */
