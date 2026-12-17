@@ -241,7 +241,8 @@ export function createPhysics(sys, o = {}) {
     sp.scale = scale0[i] * L.p * sw;
     // LOD: tiny on screen -> one flat instance
     const px = Math.max(hw[i], hh[i]) * 2 * parallax(z[i]) * sys.pxPerRef();
-    sp.relief = kind[i] === 2 ? 1 : px < 3 || (asleep > 1400 && state[i] === 2) ? 0 : 1;
+    // (sleepers lie on the ground: once there are many, the small ones are drawn flat too)
+    sp.relief = kind[i] === 2 ? 1 : px < 3 || (asleep > 500 && state[i] === 2 && px < 7) ? 0 : 1;
   }
 
   return {

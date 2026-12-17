@@ -20,9 +20,11 @@
 // EVENTS emitted (destruct.on): 'shake' {strength 0..1.5, x, y, z} - 'explode' {x, y, z, radius, energy, chain}
 //   - 'break' {target, material, count} - 'pop' {target} (a neon / screen dies) - 'ignite' {x, y, z} - 'bounce'.
 // EVENTS listened (opts.events.on): 'explode' {x, y, z, radius, energy}, 'impact' {x, y, z, dir, energy}.
-// BUDGET: a big blast does its cell work at once (~1-3 ms) and spreads the piece spawning over frames
-// (opts.piecesPerFrame, default 120, and opts.spawnBudgetMs, default 2.5 ms); the slabs of a blast are broken
-// nearest first within opts.blastBudgetMs per update (default 4 ms; opts.immediate = all at once): uploads are batched to one rectangle per touched texture per frame.
+// BUDGET (measured on a desktop GPU, RTX 2080 Ti, 1280 x 536: a grenade keeps the frame under ~16 ms): the slabs of a
+// blast are broken nearest first within opts.blastBudgetMs per update (default 2 ms; opts.immediate = all at once),
+// the pieces are spawned over frames (opts.piecesPerFrame, default 120, and opts.spawnBudgetMs, default 1.5 ms) and
+// the holes are uploaded as a few rectangles per slab, at most opts.uploadBudget texels per frame (default 24000).
+// Bodies: opts.maxBodies (default 1500; the oldest sleeper makes room); dynamic lights: opts.maxLights (default 8).
 
 import { Target } from './target.js';
 import { createAtlas, SMALL_CELLS } from './atlas.js';
@@ -70,8 +72,8 @@ export function createDestruct(engine, opts = {}) {
   };
   const rnd = sys.rnd;
   sys.atlas = createAtlas(engine);
-  sys.phys = createPhysics(sys, { max: opts.maxBodies || 2000 });
-  sys.fx = createFx(sys);
+  sys.phys = createPhysics(sys, { max: opts.maxBodies || 1500 });
+  sys.fx = createFx(sys, { maxLights: opts.maxLights });
   const atlas = sys.atlas, phys = sys.phys, fx = sys.fx;
   const queue = [];          // pieces waiting to be spawned: { target, cells, vx, vy, vz, va, ratio }
   const enqueue = (q) => {
@@ -83,8 +85,9 @@ export function createDestruct(engine, opts = {}) {
   };
   const timers = [];         // { t, fn }
   const perFrame = opts.piecesPerFrame || 120;
-  const budgetMs = opts.spawnBudgetMs || 2.5;
-  const blastBudgetMs = opts.blastBudgetMs || 4;
+  const budgetMs = opts.spawnBudgetMs || 1.5;
+  const blastBudgetMs = opts.blastBudgetMs || 2;
+  const uploadBudget = opts.uploadBudget || 24000;
   const tmp = { x: 0, y: 0, z: 0 }, tmp2 = { x: 0, y: 0 };
 
   drawGrenade(atlas);
@@ -617,8 +620,8 @@ export function createDestruct(engine, opts = {}) {
     }
     const tq = performance.now();
     let n = 0;
-    // pieces: at most perFrame, and no more than ~2.5 ms of copying per frame (the rest waits for the next frames)
-    while (queue.length && n < perFrame && (n < 24 || performance.now() - tq < budgetMs)) {
+    // pieces: at most perFrame, and no more than ~1.5 ms of copying per frame (the rest waits for the next frames)
+    while (queue.length && n < perFrame && (n < 12 || performance.now() - tq < budgetMs)) {
       const q = queue.shift();
       spawnPiece(q.cap, q.vx, q.vy, q.vz, q.va);
       n++;
@@ -629,8 +632,14 @@ export function createDestruct(engine, opts = {}) {
     phys.update(dt);
     fx.update(dt);
     const tf = performance.now();
-    for (const t of sys._dirty) t.flush();
-    sys._dirty.clear();
+    // holes: at most uploadBudget texels a frame (the rest shows a frame later), always one target at least
+    let area = 0;
+    for (const t of sys._dirty) {
+      if (area > 0 && area + t.dirtyArea > uploadBudget) continue;
+      area += t.dirtyArea;
+      t.flush();
+      sys._dirty.delete(t);
+    }
     sys.stats.uploads += atlas.flush();
     const st = sys.stats;
     st.blastMs = tq - tj; st.spawnMs = tp - tq; st.physMs = tf - tp; st.uploadMs = performance.now() - tf;
