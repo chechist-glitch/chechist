@@ -1448,7 +1448,7 @@ function galleryUnit(ctx, f, i, y, r) {
       s.rect(gx + 2, gy + gh - 16, Math.round(gw * 0.55), 7, dk);
       if (r.chance(0.7)) { const px = gx + 6 + r.int(0, 8); s.oval(px, gy + gh - 28, 5, 6, dk).roundRect(px - 2, gy + gh - 22, 9, 7, 3, dk); }
       s.vline(gx + gw - 8, gy, 5, dk).rect(gx + gw - 9, gy + 5, 3, 3, { c: PAL.paper[3], e: G[3], h: 1, g: GLOSS.glass });
-      s.text(r.pick(['24H', 'オープン', 'セール', toGlyphs('PASE')]), gx + 3, gy + gh - 8, { font: FONT_TINY, mat: { c: M.canvasCream[4], h: 1, e: 0 } });
+      s.text(r.pick(['24H', toGlyphs('ABIERTO'), toGlyphs('OFERTA'), toGlyphs('PASE')]), gx + 3, gy + gh - 8, { font: FONT_TINY, mat: { c: M.canvasCream[4], h: 1, e: 0 } });
     } else {
       s.rect(gx, gy, gw, gh, { c: PAL.glass[0], h: 0, g: GLOSS.glass, e: 0 }).rect(gx, gy, gw, 12, PAL.glass[1]);
       s.line(gx + gw - 6, gy + 4, gx + gw - 14, gy + 12, PAL.glass[2]);

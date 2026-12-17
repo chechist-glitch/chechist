@@ -487,11 +487,11 @@ export function makeBench(seed, o = {}) {
 }
 
 const SHELTER_ADS = [
-  { name: 'ミスト', tag: toGlyphs('AGUA'), key: 'cyan', bg: 'neonBlue' },
-  { name: 'バーティゴ', tag: 'エナジー', key: 'magenta', bg: 'neonMagenta' },
-  { name: 'ラーメン', tag: '24H', key: 'amber', bg: 'neonRed' },
-  { name: 'オービタ', tag: toGlyphs('VIAJES'), key: 'violet', bg: 'neonViolet' },
-  { name: 'アイリス', tag: 'メガネ', key: 'white', bg: 'neonCyan' },
+  { name: toGlyphs('NIEBLA'), tag: toGlyphs('AGUA'), key: 'cyan', bg: 'neonBlue' },
+  { name: toGlyphs('VERTIGO'), tag: toGlyphs('ENERGIA'), key: 'magenta', bg: 'neonMagenta' },
+  { name: toGlyphs('CALDO'), tag: '24H', key: 'amber', bg: 'neonRed' },
+  { name: toGlyphs('ORBITA'), tag: toGlyphs('VIAJES'), key: 'violet', bg: 'neonViolet' },
+  { name: toGlyphs('IRIS'), tag: toGlyphs('OPTICA'), key: 'white', bg: 'neonCyan' },
 ];
 
 /**
@@ -599,7 +599,7 @@ export function makeVendingMachine(seed, o = {}) {
     s.rect(3, 69, 5, 3, { c: IR[1], h: 6 }).rect(30, 69, 5, 3, { c: IR[1], h: 6 });
     // marquee
     s.rect(3, 3, 32, 10, glow(N[1], 0.8, 9));
-    s.text(rnd.pick(['コールド', 'ドリンク', 'ミスト', toGlyphs('BEBE'), '24H']), 19, 6, { font: FONT_TINY, mat: { c: IR[0], e: dim(N[0], 0.25) }, align: 'center' });
+    s.text(rnd.pick([toGlyphs('FRIO'), toGlyphs('SED'), 'ミスト', toGlyphs('BEBE'), '24H']), 19, 6, { font: FONT_TINY, mat: { c: IR[0], e: dim(N[0], 0.25) }, align: 'center' });
     // the window: shelves of cans
     s.rect(3, 15, 23, 34, { c: IR[1], h: 9, g: GLOSS.metal });
     s.rect(4, 16, 21, 32, glow(GLOWS.cool[0], 0.5, 3));
@@ -630,7 +630,7 @@ export function makeVendingMachine(seed, o = {}) {
   s.rect(1, 1, 40, 68, { c: R[1], h: 8, g: GLOSS.paint });
   s.rect(3, 69, 5, 3, { c: IR[1], h: 6 }).rect(34, 69, 5, 3, { c: IR[1], h: 6 });
   s.rect(3, 3, 36, 8, glow(GLOWS.amber[1], 0.8, 9));
-  s.text(rnd.pick(['ホット', 'ラーメン', toGlyphs('PICA ALGO'), 'スープ']), 21, 5, { font: FONT_TINY, mat: { c: IR[0], e: dim(GLOWS.amber[0], 0.25) }, align: 'center' });
+  s.text(rnd.pick(['ホット', toGlyphs('FIDEOS'), toGlyphs('PICA ALGO'), 'スープ']), 21, 5, { font: FONT_TINY, mat: { c: IR[0], e: dim(GLOWS.amber[0], 0.25) }, align: 'center' });
   s.rect(3, 13, 27, 42, { c: IR[1], h: 9, g: GLOSS.metal });
   s.rect(4, 14, 25, 40, glow(GLOWS.warm[0], 0.5, 3));
   for (let row = 0; row < 5; row++) {
@@ -649,7 +649,7 @@ export function makeVendingMachine(seed, o = {}) {
   s.rect(33, 36, 5, 2, { c: IR[0], h: 8 });
   led(s, 35, 40, 'green', 9);
   s.rect(4, 57, 26, 9, { c: IR[0], h: 4, g: 0.2 }).rect(5, 58, 24, 4, { c: R[0], h: 6, g: GLOSS.plastic }).hline(5, 58, 24, R[3]);
-  s.text('プッシュ', 17, 59, { font: FONT_TINY, mat: { c: R[3], atop: true }, align: 'center' });
+  s.text(toGlyphs('EMPUJE'), 17, 59, { font: FONT_TINY, mat: { c: R[3], atop: true }, align: 'center' });
   poster(s, 32, 46, 8, 11, rnd.fork('p'), 9);
   edges(s);
   b.light(16.5, 32, { color: LIGHT.warm, intensity: 0.8, radius: 74, dz: -16, tag: 'shop' });
@@ -722,7 +722,7 @@ export function makeKiosk(seed, o = {}) {
     led(s, x + 1, 39, k === 1 ? 'amber' : 'green', 9);
     if (rnd.chance(0.7)) { const len = rnd.int(8, 18); s.vline(x + 1, 44, len, { c: PAL.rubber[1], h: 9, g: 0.3 }); s.rect(x, 44 + len, 3, 3, { c: M.metalPale[2], h: 10, g: GLOSS.metal }); }
   }
-  s.text(rnd.pick([toGlyphs('USB'), 'デンチ', '5V']), 13, 56, { font: FONT_TINY, mat: { c: R[3], atop: true }, align: 'center' });
+  s.text(rnd.pick([toGlyphs('USB'), toGlyphs('PILA'), '5V']), 13, 56, { font: FONT_TINY, mat: { c: R[3], atop: true }, align: 'center' });
   sticker(s, rnd.int(6, 14), rnd.int(46, 52), rnd.fork('s'));
   edges(s);
   b.light(13, 28, { color: LIGHT.cyan, intensity: 0.6, radius: 48, dz: -12, tag: 'sign' });
@@ -1061,7 +1061,7 @@ export function makeFoodStall(seed, o = {}) {
   }
   // a hand-painted price card on the post
   f.s.rect(6, 50, 15, 10, { c: M.paper[3], h: 2, g: GLOSS.matte }).hline(6, 50, 15, M.paper[4]);
-  f.s.text(rnd.pick([toGlyphs('HOY'), '2X1', 'ウマイ']), 13, 53, { font: FONT_TINY, mat: { c: M.paintRed[2], atop: true }, align: 'center' });
+  f.s.text(rnd.pick([toGlyphs('HOY'), '2X1', toGlyphs('RICO')]), 13, 53, { font: FONT_TINY, mat: { c: M.paintRed[2], atop: true }, align: 'center' });
   b.attach(f.done(), 0, h, -24);
   if (o.stools === undefined ? kind !== 'fruit' : o.stools) b.attach(makeStoolSet(rnd.int(1, 99999), { n: rnd.int(2, 3), table: false }), (w >> 1) + rnd.int(-16, 16), h, -34);
   return b.done();
@@ -1142,7 +1142,7 @@ export function makeMarketTable(seed, o = {}) {
   }
   // price card
   s.rect(w - 29, ty - 17, 23, 15, { c: M.paper[3], h: 12, g: GLOSS.matte }).hline(w - 29, ty - 17, 23, M.paper[4]).rect(w - 19, ty - 2, 3, 2, { c: M.paper[1], h: 11 });
-  s.text(rnd.pick([toGlyphs('TODO'), 'セール', toGlyphs('TODO'), '3X']), w - 17, ty - 15, { font: FONT_TINY, mat: { c: IR[0], atop: true }, align: 'center' });
+  s.text(rnd.pick([toGlyphs('TODO'), toGlyphs('HOY'), toGlyphs('TODO'), '3X']), w - 17, ty - 15, { font: FONT_TINY, mat: { c: IR[0], atop: true }, align: 'center' });
   s.text(rnd.pick(['¥500', '¥200', '¥1000', '¥100']), w - 17, ty - 8, { font: FONT_TINY, mat: { c: M.paintRed[2], atop: true }, align: 'center' });
   // clamp lamp
   const key = rnd.pick(['warm', 'cool', 'warm']);

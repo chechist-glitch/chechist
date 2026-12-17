@@ -79,7 +79,7 @@ export function brickPatch(s, cx, cy, rx, ry, seed, R, level = LV.wall - 1) {
   return s;
 }
 
-const POSTER_WORDS = [toGlyphs('SE BUSCA'), 'スト', toGlyphs('CIRCO'), toGlyphs('VOTA'), 'セール', 'マツリ', toGlyphs('CLASES'), 'ウリ', toGlyphs('MUDANZAS'), 'ネコ', toGlyphs('LUCHA'), 'カシ', 'ダンス', toGlyphs('HOY'), toGlyphs('LIBRE'), 'カイ', toGlyphs('TARDE'), toGlyphs('VEN')];
+const POSTER_WORDS = [toGlyphs('SE BUSCA'), 'スト', toGlyphs('CIRCO'), toGlyphs('VOTA'), toGlyphs('OFERTA'), toGlyphs('FIESTA'), toGlyphs('CLASES'), 'ウリ', toGlyphs('MUDANZAS'), 'ネコ', toGlyphs('LUCHA'), 'カシ', toGlyphs('BAILE'), toGlyphs('HOY'), toGlyphs('LIBRE'), 'カイ', toGlyphs('TARDE'), toGlyphs('VEN')];
 
 /**
  * One pasted paper poster with a tiny layout (header, picture, text lines, tear-off tabs), wrinkles and a

@@ -499,7 +499,7 @@ const SHOPS = {
     person(card.s, Math.round(card.w * 0.68), fy - 6, 46, dark(G, 0.3), { c: M.paintWhite[2], e: dim(PAL.neonWhite[1], 0.42), h: 1 });
     const win = shopWindow(ctx, p.wins[0], { riserStyle: 'metal' });
     s.rect(win.x + 2, win.y + win.h - 12, win.w - 4, 3, { c: M.canvasGreen[2], h: LV.leaf, g: GLOSS.paint, e: 0 });
-    glassText(s, rnd.pick(['24H', 'メガネ', toGlyphs('VITA')]), win.x + Math.round(win.w / 2), win.y + win.h - 21, M.canvasGreen[4]);
+    glassText(s, rnd.pick(['24H', toGlyphs('OPTICA'), toGlyphs('VITA')]), win.x + Math.round(win.w / 2), win.y + win.h - 21, M.canvasGreen[4]);
     shopDoor(ctx, { kind: 'double' });
     hangSign(ctx, () => makeLightbox(rnd.int(1, 9999), { text: ctx.o.text || '薬局', glow: 'green', icon: 'cruz', inverse: rnd.chance(0.4), tired: false }));
     m.attach(makePharmacyCross(rnd.int(1, 9999), { side: 'left', size: 7 }), ctx.w - 2, 20, DZ_CLEAR - 6);
