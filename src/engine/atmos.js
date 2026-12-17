@@ -54,7 +54,45 @@ export const POST_DEFAULTS = {
   /** rain extras, all 0 = off (as before): splashes on the ground at intensity 1, their period (s), crown size
    *  (world px) and brightness; rain curtains inside the light shafts (0..1) */
   splashes: 0, splashPeriod: 0.5, splashSize: 3.2, splashBrightness: 3.0, rainCurtains: 0,
+  /** look 2 (all 0 = the look as before): specular model with fresnel and wet darkening (0..1), contact shadow
+   *  between layers (0..1) and its radius (ref px), emissive bleed into the haze, drifting fog banks, grading LUT
+   *  mix (0..1, engine.setLut(fn) changes it), film-like grain distribution (0 / 1) */
+  specModel: 0, layerAO: 0, layerAORadius: 3, bleed: 0, fogNoise: 0, lut: 0, filmGrain: 0,
 };
+
+/**
+ * The default grading of the LUT (display-space sRGB in, out): teal shadows, warm highlights, greens pulled to
+ * teal, a little vibrance for the neon hues, desaturated deep shadows, a gentle S-curve.
+ */
+export function defaultGrade(r, g, b) {
+  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  // rgb -> hsv
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d > 1e-6) h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h *= 60;
+  let s = mx > 0 ? d / mx : 0, v = mx;
+  // greens / yellow-greens towards teal
+  if (h > 70 && h < 160) h += 22 * Math.sin((h - 70) / 90 * Math.PI);
+  // vibrance for the mid saturations (neons keep their punch, greys stay grey)
+  s = Math.min(1, s * (1 + 0.4 * (1 - s) * Math.min(1, s * 3)) + 0.04 * s);
+  // deep shadows lose colour
+  s *= 0.9 + 0.1 * Math.min(1, l / 0.25);
+  // hsv -> rgb
+  const c = v * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m = v - c;
+  let rr, gg, bb;
+  if (h < 60) [rr, gg, bb] = [c, x, 0]; else if (h < 120) [rr, gg, bb] = [x, c, 0]; else if (h < 180) [rr, gg, bb] = [0, c, x];
+  else if (h < 240) [rr, gg, bb] = [0, x, c]; else if (h < 300) [rr, gg, bb] = [x, 0, c]; else [rr, gg, bb] = [c, 0, x];
+  rr += m; gg += m; bb += m;
+  // split toning and an S-curve on the luminance
+  const sh = (1 - l) * (1 - l), hi = l * l;
+  rr += -0.012 * sh + 0.04 * hi; gg += 0.006 * sh + 0.014 * hi; bb += 0.026 * sh - 0.03 * hi;
+  const l2 = 0.2126 * rr + 0.7152 * gg + 0.0722 * bb;
+  const curve = l2 + 0.12 * (l2 - 0.5) * (1 - Math.abs(2 * l2 - 1));
+  const k = l2 > 1e-4 ? curve / l2 : 1;
+  return [rr * k, gg * k, bb * k];
+}
+
 
 /** Defaults of scene.addPlume(). Every field of the returned plume is live. */
 export const PLUME_DEFAULTS = {
@@ -255,6 +293,28 @@ export function installAtmosphere(engine) {
   const glowPyr = pyramid('glow', 6);
   const bloomPyr = pyramid('bloom', 7);
 
+  // ---------------------------------------------------------------------------------------------- grading LUT
+  let lutTex = null, lutFn = defaultGrade;
+  function buildLut() {
+    const N = 32, data = new Uint8Array(N * N * N * 4);
+    for (let b = 0; b < N; b++) for (let g = 0; g < N; g++) for (let rr = 0; rr < N; rr++) {
+      const c = lutFn(rr / (N - 1), g / (N - 1), b / (N - 1));
+      const i = (g * N * N + b * N + rr) * 4;
+      for (let q = 0; q < 3; q++) data[i + q] = Math.max(0, Math.min(255, Math.round(c[q] * 255)));
+      data[i + 3] = 255;
+    }
+    if (!lutTex) lutTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, lutTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, N * N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+  /** Replace the grading function of the LUT: fn(r, g, b) -> [r, g, b], display space 0..1 (rebuilt once). */
+  engine.setLut = (fn) => { lutFn = fn || defaultGrade; if (lutTex) buildLut(); };
+
   // ------------------------------------------------------------------------------------------------- programs
   let P = null;
   function programs() {
@@ -272,7 +332,7 @@ export function installAtmosphere(engine) {
     p.fgPack = fs('atmFgPack', FG_PACK_FS, { u_color: 0, u_g0: 1, u_g3: 2 });
     p.fgBlur = fs('atmFgBlur', FG_BLUR_FS, { u_color: 0, u_coc: 1 });
     p.dofComp = fs('atmDofComp', DOF_COMPOSITE_FS, { u_sharp: 0, u_blur: 1, u_fg: 2 });
-    p.final = fs('atmFinal', FINAL_FS, { u_scene: 0, u_bloom: 1 });
+    p.final = fs('atmFinal', FINAL_FS, { u_scene: 0, u_bloom: 1, u_lut: 2 });
     p.lensOut = fs('atmLens', LENS_FS, { u_src: 0 });
     p.show = fs('atmShow', SHOW_FS, { u_src: 0 });
     p.forward = glx.program('atmForward', SPRITE_VS, FORWARD_FS);
@@ -322,7 +382,7 @@ export function installAtmosphere(engine) {
   const fwList = new SpriteList(gl);
 
   const restore0 = r.restore;
-  r.restore = () => { restore0(); P = null; initBuffers(); fgList.initGL(); fwList.initGL(); };
+  r.restore = () => { restore0(); P = null; lutTex = null; initBuffers(); fgList.initGL(); fwList.initGL(); };
 
   // -------------------------------------------------------------------------------------------- shared uniforms
   const fogColor = [0, 0, 0];
@@ -472,6 +532,7 @@ export function installAtmosphere(engine) {
     glx.bindTex(4, T.vol2.tex[0]);
     glx.bindTex(5, glowPyr[0].tex[0]);
     p.f4('u_mix', post.scatter * glowNorm, 1, post.shaftMax, 0);
+    p.f4('u_look', post.layerAO || 0, post.bleed || 0, post.fogNoise || 0, post.layerAORadius || 3);
     glx.drawFullscreen();
     T.hdrA.generateMips();
   }
@@ -784,6 +845,9 @@ export function installAtmosphere(engine) {
     p.v3('u_shadowTint', post.shadowTint);
     p.v3('u_highTint', post.highTint);
     p.v3('u_lift', post.lift);
+    if (post.lut > 0 && !lutTex) buildLut();
+    if (lutTex) glx.bindTex(2, lutTex);
+    p.f1('u_lutMix', lutTex ? Math.min(1, post.lut || 0) : 0);
     glx.drawFullscreen();
 
     // the cine lens (lens.js): screen pixel -> graded internal picture, then aberration, vignette, grain
@@ -796,6 +860,7 @@ export function installAtmosphere(engine) {
     p.f4('u_ls', L ? L.shiftOut : F.shiftY, F.shiftY, CAM_D, L && L.on ? 1 : 0);
     p.f4('u_li', 1 / (2 * F.halfW), 1 / (2 * F.halfH), F.w, F.h);
     p.f4('u_fin', post.vignette, post.grain, post.chroma * F.pxPerRef, (F.time * 7.31) % 1);
+    p.f1('u_lens2', post.filmGrain || 0);
     glx.drawFullscreen();
     return undefined;
   }

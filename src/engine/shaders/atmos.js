@@ -225,9 +225,11 @@ uniform sampler2D u_g3;
 uniform sampler2D u_vol;
 uniform sampler2D u_glow;
 uniform vec4 u_mix;
+uniform vec4 u_look;   // (layer contact shadow, emissive bleed, drifting fog banks, contact radius ref px)
 in vec2 v_uv;
 out vec4 o_color;
 ${FRAME_GLSL}
+${NOISE_GLSL}
 ${FOG_GLSL}
 // half-resolution shafts -> full resolution, each texel weighted by how close its depth is to this pixel's
 vec3 shafts(float z) {
@@ -253,7 +255,30 @@ void main() {
   vec3 P = worldFromFrame(fragToFrame(gl_FragCoord.xy), z);
   float T = fogTransmittance(P);
   vec3 glow = textureLod(u_glow, v_uv, 0.0).rgb;
-  col = col * T + (u_fogColor + glow * u_mix.x) * (1.0 - T);
+  if (u_look.x > 0.0 && z < 3000.0) {
+    // contact shadow between layers: a texel just BEHIND the silhouette of a nearer layer gets darker (the
+    // nearer layer shades it), more under it than above it; nothing for big depth jumps (open air)
+    vec2 px = u_view.xy * 2.0 * u_res.zw;                      // reference px per target px
+    float rad = u_look.w / (2.0 * u_view.y) * u_res.y;         // target px
+    float occ = 0.0;
+    for (int k = 0; k < 8; k++) {
+      float a = float(k) * 0.785398 + 0.39;
+      vec2 o = vec2(cos(a), sin(a) * 0.8 + 0.35) * rad * (0.55 + 0.45 * float(k & 1));
+      float zn = texelFetch(u_g3, clamp(ip + ivec2(o), ivec2(0), ivec2(u_res.xy) - 1), 0).r;
+      float dz = z - zn;
+      occ += smoothstep(0.6, 6.0, dz) * (1.0 - smoothstep(30.0, 90.0, dz));
+    }
+    col *= 1.0 - u_look.x * min(occ / 8.0 * 1.6, 0.6);
+  }
+  float fogA = 1.0 - T;
+  if (u_look.z > 0.0) {
+    // drifting banks of mist: the haze thickens and thins slowly in world space
+    vec2 q = vec2(P.x * 0.0045 + P.z * 0.0011 + u_time * 0.012, P.y * 0.009 - u_time * 0.004);
+    float n = vnoise(q, 41) * 0.65 + vnoise(q * 2.3 + 5.1, 43) * 0.35;
+    fogA = clamp(fogA * (1.0 + u_look.z * (n - 0.45) * 1.8), 0.0, 1.0);
+  }
+  col = col * (1.0 - fogA) + (u_fogColor + glow * u_mix.x) * fogA;
+  col += glow * u_mix.x * u_look.y * (0.25 + 0.75 * fogA);        // emissives bleed into the haze around them
   vec3 sh = shafts(z) * u_mix.y;
   col += sh / (1.0 + dot(sh, vec3(0.3333)) / max(u_mix.z, 1e-3));   // soft ceiling: beams tint the air, never whitewash the art
   o_color = vec4(col, z);
@@ -907,6 +932,8 @@ void main() {
 export const FINAL_FS = `
 uniform sampler2D u_scene;
 uniform sampler2D u_bloom;
+uniform sampler2D u_lut;      // 32^3 grading LUT as 32 tiles of 32 x 32 side by side (atmos.js buildLut)
+uniform float u_lutMix;
 uniform vec4 u_tone;
 uniform vec4 u_lens;
 uniform vec3 u_shadowTint;
@@ -927,6 +954,14 @@ void main() {
   float lg = clamp(dot(col, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
   col += u_shadowTint * (1.0 - lg) * (1.0 - lg) + u_highTint * lg * lg;
   col = max(col, 0.0);
+  if (u_lutMix > 0.0) {
+    vec3 c = clamp(col, 0.0, 1.0) * 31.0;
+    float b0 = floor(c.b), b1 = min(b0 + 1.0, 31.0), fb = c.b - b0;
+    vec2 uv = (c.rg + 0.5) / vec2(1024.0, 32.0);
+    vec3 l0 = textureLod(u_lut, uv + vec2(b0 * 32.0 / 1024.0, 0.0), 0.0).rgb;
+    vec3 l1 = textureLod(u_lut, uv + vec2(b1 * 32.0 / 1024.0, 0.0), 0.0).rgb;
+    col = mix(col, mix(l0, l1, fb), u_lutMix);
+  }
   col += u_lift * (1.0 - col);
   o_color = vec4(col, 1.0);
 }`;
@@ -949,6 +984,7 @@ uniform vec4 u_lr;
 uniform vec4 u_ls;
 uniform vec4 u_li;
 uniform vec4 u_fin;
+uniform float u_lens2;   // 1 = film-like grain: strongest in the mid tones, little in the blacks and the highlights
 in vec2 v_uv;
 out vec4 o_color;
 float hash(vec2 p, float s) {
@@ -1004,7 +1040,7 @@ void main() {
   col *= pow(1.0 - u_fin.x * smoothstep(0.2, 1.05, rr), 1.0 / 2.2);
   float lg = clamp(dot(col, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
   float n = hash(gl_FragCoord.xy, u_fin.w) + hash(gl_FragCoord.xy + 31.7, u_fin.w + 0.37) - 1.0;   // triangular
-  col += n * (u_fin.y * (1.0 - 0.55 * lg) + 1.0 / 255.0);
+  col += n * (u_fin.y * (1.0 - 0.55 * lg) * mix(1.0, 0.45 + 2.2 * lg * (1.0 - lg), u_lens2) + 1.0 / 255.0);
   o_color = vec4(col, 1.0);
 }`;
 
