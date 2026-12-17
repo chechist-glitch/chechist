@@ -1,0 +1,15 @@
+{
+  "name": "azahar",
+  "private": true,
+  "version": "0.1.0",
+  "description": "AZAHAR - demo jugable: un trocito de barrio andaluz cyberpunk en pixel art con iluminacion dinamica (WebGL2, sin dependencias en runtime)",
+  "scripts": {
+    "build": "node tools/build.cjs --minify",
+    "build:dev": "node tools/build.cjs",
+    "shot": "node tools/shot.cjs",
+    "sprites": "node tools/sprites.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
