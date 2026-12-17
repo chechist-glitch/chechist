@@ -23,6 +23,7 @@ import { createWeapon } from './weapon.js';
 import { createDirector } from './director.js';
 import { createRooms } from './rooms.js';
 import { createFeel } from './feel.js';
+import { createOccluders } from './occluders.js';
 
 /**
  * @param {Object} engine
@@ -31,9 +32,12 @@ import { createFeel } from './feel.js';
  * @param {{x:number, y?:number, facing?:number}} [o.start]
  * @param {Object[]} [o.shops]    slots (CONTRATO.md); with o.makeRoom
  * @param {Function} [o.makeRoom]
- * @param {Object[]} [o.cutaways] street sprites with .cutaway = slot id
+ * @param {Object[]} [o.cutaways] street sprites with .cutaway = slot id, or groups { id, sprites } (market.js)
+ * @param {Object[]} [o.doors]    the same for the doors of the slots (they open as the player goes in)
+ * @param {Object[]} [o.placeholders]  the street's stand-in rooms { id, sprites, planes, light } (taken away)
  * @param {Object[]} [o.pois]     points of interest for the focus { x, z, r, weight }
- * @param {Function} [o.roomFloor] (builtRoom) => void, adds floor / wall planes to a room
+ * @param {Function} [o.roomFloor] (builtRoom) => void, floor / wall planes for rooms that bring none
+ * @param {Object} [o.roomTune]   rooms.js tuning (enterTime, dimStreet, zoomIn, streetLights, streetShadows)
  * @param {Object} [o.input]      an input (default: keyboard + gamepad on window)
  * @param {{camera?:Object, player?:Object, weapon?:Object}} [o.tune]  overrides of DIRECTOR_TUNING / PLAYER_TUNING /
  *                                WEAPON_TUNING (given here, not changed later: springs and the lens reserve read them once)
@@ -48,11 +52,13 @@ export function createGame(engine, o = {}) {
   player.facing = start.facing || 1;
   const avatar = createAvatar(engine);
   const director = createDirector(engine, { pois: o.pois || [], bounds: o.bounds, tune: tune.camera });
-  const rooms = createRooms(engine, { shops: o.shops || [], makeRoom: o.makeRoom, sprites: o.cutaways || [], bus, director, floor: o.roomFloor });
+  const rooms = createRooms(engine, { shops: o.shops || [], makeRoom: o.makeRoom, cutaways: o.cutaways, doors: o.doors,
+    placeholders: o.placeholders, bus, director, floor: o.roomFloor, tune: o.roomTune });
   for (const b of rooms.built) for (const p of b.room.pois || []) director.pois.push({ x: p.x, z: 38.4 + p.zRel, weight: p.weight, r: 200 });
   const weapon = createWeapon(engine, { bus, getWorld: () => player.world, getZ: () => rooms.z, tune: tune.weapon });
   director.reserve();
   const feel = createFeel(engine, { bus, input });
+  const occluders = createOccluders(engine);
   const pose0 = {}, pose1 = {};           // the camera one step ago and now (render interpolation)
 
   bus.on('jump', () => director.punch('jump'));
@@ -61,7 +67,7 @@ export function createGame(engine, o = {}) {
   bus.on('shake', (e) => director.shake(+e.strength || 0));
 
   const game = {
-    engine, bus, input, player, avatar, weapon, director, rooms, world, feel,
+    engine, bus, input, player, avatar, weapon, director, rooms, world, feel, occluders,
     /** extra systems: { update(dt, game) } (abilities, powers ... see the header) */
     abilities: [],
     /** simulation time */
@@ -80,6 +86,7 @@ export function createGame(engine, o = {}) {
         grounded: player.grounded, running: player.running, still: player.aim < 0.8 ? 0 : player.still, aiming: player.aim < player.tune.aimHold, z: rooms.z });
       director.pose(pose1);
       feel.update(dt, player, rooms.z, rooms.phase === 'street' && engine.scene.rain && engine.scene.rain.intensity > 0);
+      occluders.update(dt, player, rooms.z, pose1);
       engine.update(t, dt);
     },
     /** Draw the frame. alpha (0..1, default 1): where between the last two simulation steps it is shown. */

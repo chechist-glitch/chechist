@@ -65,8 +65,9 @@ el tiempo de un fotograma entero, CPU más GPU, esperando a que la GPU acabe.
 | Calle, x = 800 | 6,3 ms (158 fps) | 8,5–10,4 ms (~100–118 fps) | — | 204 | 1286 | 51 |
 | Calle, plano `opening` (peor caso) | — | 12,4 ms (81 fps) | — | 211 | 1771 | 49 |
 | Calle, plano `rise` / `market` | — | 8,8 / 10,2 ms | — | 217 / 213 | 1309 / 1595 | 53 / 51 |
-| Juego, x = 620 (cámara de cine) | 8,3 ms (120 fps) | 9,9 ms (101 fps) | 15,1 ms (66 fps) | 190 | 874 | 40 |
-| Juego, dentro de un local | 5,7 ms | 7,5 ms (133 fps) | 11,6 ms | 118 | 221 | 18 |
+| Juego, x = 620 (cámara de cine, 12 salas reales) | 10,8 ms | 10,8 ms (93 fps) | — | 226 | 916 | 45 |
+| Juego, junto al bar (x = 1400) | 8,4 ms | 12,2 ms (82 fps) | — | 229 | 933 | 45 |
+| Juego, dentro del bar | 8,6 ms | 13,8 ms (72 fps) | — | 211 | 697 | 42 |
 
 - La CPU no es el problema: 1–2 ms por fotograma. Todo el peso está en la GPU y crece con los píxeles.
 - Las lonchas son casi la mitad del coste: el peor plano baja de 12,4 a 6,7 ms con `vol=0`. El resto se lo
@@ -74,7 +75,9 @@ el tiempo de un fotograma entero, CPU más GPU, esperando a que la GPU acabe.
 - Calidad `medium` (80 % de resolución): 8,2 ms en el peor plano; `low` (60 %): 5,8 ms.
 - La cámara de cine del juego (inclinación, giro y ojo de pez) dibuja un 45 % de margen alrededor de la pantalla
   para poder girar la imagen: eso cuesta píxeles, pero el encuadre más cerrado lo compensa.
-- Jugando en tiempo real a 60 Hz va a 60 fps clavados. Había un tirón de 30–60 ms la primera vez que se veía
+- Las 12 salas en las que se puede entrar cuestan unos 2 ms a 1920×804 respecto a las cajas provisionales. Vistas
+  desde la calle tienen solo 2 luces y sin sombra; con sombra costaban 4 ms más. Al entrar se encienden todas.
+- Jugando en tiempo real a 60 Hz va a 60 fps clavados, también al entrar y salir de los locales. Había un tirón de 30–60 ms la primera vez que se veía
   cada parte de la calle (la GPU prepara texturas al primer uso). `game.warm()` recorre la calle durante la
   carga y lo quita. La carga tarda unos 10–14 s, casi todo en generar la calle.
 - Carga: el primer fotograma tarda unos 3 s (shaders).

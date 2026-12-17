@@ -1,13 +1,27 @@
 // AZAHAR game - ENTERING THE SHOPS (ref/interiores/CONTRATO.md, "Entrar"). For every slot of the street a room is
-// built behind the shop window; standing in a door and pressing UP walks the player in:
+// built behind the shop window (makeRoom of the interiors kit, src/art/city/interiors.js); standing in a door and
+// pressing UP walks the player in:
 //   1. control is taken, the player walks to the door's centre and then from z = 0 to the room's walk plane
-//      (z = 38.4 + walk.zRel) in ~0.55 s - the perspective shrinks the character by itself;
-//   2. the slot's `cutaway` sprites fade out, the street lights dim a little, the director frames the room and
-//      racks the focus from the player to the back of the room;
+//      (z = 38.4 + walk.zRel) in ~0.6 s - the perspective shrinks the character by itself;
+//   2. the door of the slot opens (its `door` sprites fade first), the `cutaway` wall in front of the room fades
+//      out, the street lights dim a little, the room lights up fully, the director frames the room and racks the
+//      focus from the player to the back of the room;
 //   3. inside, the physics world is the room's (walk plane, mezzanines as ledges, stairs as ramps);
 //   4. DOWN at the door walks back out and undoes it all.
 //
-// const rooms = createRooms(engine, { shops, makeRoom, sprites, bus, director });
+// WHY EVERY CARD GETS ITS OWN LAYER. The engine paints layers far to near (no depth test). The kit's placeRoom puts
+// all the cards on the facade layer (z 38.4), which is right for a room seen from the street but would paint the
+// back wall over a player walking at z ~ 120. Here every card goes on a layer at its real depth, so the player is
+// drawn between the cards behind and the cards in front of the walk plane. The floor, the side walls and the
+// mezzanine floors are the room's engine planes; the street's placeholder box of that slot is taken away, and so is
+// the painted window interior the kit's shop module still carries behind the glass (makeInterior cards on the facade
+// layer: they would cover the room and the player; storefront.js could build the modules with interior: false).
+//
+// LIGHT BUDGET. From the street only the first `streetLights` lights of a room are on (the light spilling onto the
+// pavement and the main one inside), without shadows: those cost ~4 ms at 1920 x 804 on the bar's stretch of street
+// (RTX 2080 Ti). Inside, all of them (the contract allows 6 per room, 2 with shadows).
+//
+// const rooms = createRooms(engine, { shops, makeRoom, cutaways, doors, placeholders, bus, director });
 // every step: rooms.update(dt, player, input, avatar)  -> true while a transition owns the player
 
 import { createWorld } from './physics.js';
@@ -18,9 +32,46 @@ import { smoothstep } from './springs.js';
 const FACADE_Z = 38.4;
 const P = (z) => CAM_D / (CAM_D + z);
 
+/** Street sprites of a slot: a flat list of sprites tagged { [tag]: id }, or groups { id, sprites } (market.js). */
+function spritesOf(list, tag, id) {
+  const out = [];
+  for (const e of list || []) {
+    if (e && Array.isArray(e.sprites)) { if (e.id === id) out.push(...e.sprites); }
+    else if (e && e[tag] === id) out.push(e);
+  }
+  return out;
+}
+
+/** Take the street's placeholder room of a slot away (storefront.js addPlaceholderRoom: { sprites, planes, light }). */
+function removePlaceholder(scene, ph) {
+  const sprites = ph.sprites ? (Array.isArray(ph.sprites) ? ph.sprites : ph.sprites.sprites || []) : [];
+  for (const s of sprites) { if (s.layer && s.layer.remove) s.layer.remove(s); else s.visible = false; }
+  for (const pl of ph.planes || []) scene.removePlane(pl);
+  if (ph.light) scene.removeLight(ph.light);
+}
+
+/**
+ * Take away the kit's window interior of a slot: the multiplane cards (shops.js -> makeInterior) hang on the facade
+ * layer from the left jamb of the opening (x0, on the ground line) at dz INTERIOR_DZ + their depth. Untagged sprites
+ * anchored there, deeper than the shopfront's own slabs (cutaway and door at dz ~10), are those cards.
+ */
+function removeWindowInterior(scene, slot) {
+  const F = scene.layers.find((l) => l.name === 'facade');
+  if (!F) return 0;
+  const pF = P(F.z);
+  let n = 0;
+  for (const s of F.sprites) {
+    if (s._dead || s.cutaway || s.door || s.room || s.dz <= 12) continue;
+    if (Math.abs(s.x / pF - slot.x0) > 3 || Math.abs(s.y / pF) > 2) continue;
+    F.remove(s);
+    n++;
+  }
+  return n;
+}
+
 /** Build one room into the scene; returns the live objects. */
 function buildRoom(engine, slot, room) {
-  const scene = engine.scene, byZ = new Map(), sprites = [], lights = [];
+  const scene = engine.scene, byZ = new Map(), sprites = [], lights = [], planes = [];
   const layerAt = (zRel) => {
     const z = FACADE_Z + zRel;
     if (!byZ.has(z)) byZ.set(z, scene.addLayer({ name: `room:${slot.id}:${zRel}`, z, lit: true }));
@@ -30,16 +81,20 @@ function buildRoom(engine, slot, room) {
     const layer = layerAt(L.zRel), p = P(layer.z), piece = L.piece;
     if (!piece) continue;
     if (piece.albedo) sprites.push(layer.add(piece, { x: L.x * p, y: L.y * p, scale: p }));
-    else {
-      const r = placePiece(layer, piece, L.x * p, L.y * p, { scale: p, lights: false });
-      sprites.push(...r.sprites);
-    }
+    else sprites.push(...placePiece(layer, piece, L.x * p, L.y * p, { scale: p, lights: false }).sprites);
   }
   for (const l of room.lights) {
-    lights.push(scene.addLight({ ...l, z: FACADE_Z + (l.zRel || 0), size: l.size || 4 }));
+    const spec = { ...l, z: FACADE_Z + (l.zRel || 0), size: l.size || 4 };
+    delete spec.zRel;
+    if (l.dir) { spec.dirX = l.dir[0]; spec.dirY = l.dir[1]; spec.dirZ = l.dir[2]; delete spec.dir; }
+    lights.push(scene.addLight(spec));
+  }
+  if (room.planes) {
+    for (const g of room.planes.grounds || []) planes.push(scene.addGround(g));
+    for (const w of room.planes.walls || []) planes.push(scene.addWall(w));
   }
   const z0 = FACADE_Z + 1, z1 = FACADE_Z + room.info.depth;
-  return { slot, room, sprites, lights, layers: [...byZ.values()], z0, z1 };
+  return { slot, room, sprites, lights, planes, layers: [...byZ.values()], z0, z1 };
 }
 
 function roomWorld(room) {
@@ -52,17 +107,30 @@ function roomWorld(room) {
 
 /**
  * @param {Object} engine
- * @param {Object} o  { shops: slot[], makeRoom(kind, slot, seed), sprites: street sprites with .cutaway, bus,
- *                      director, floor: (room, slot) => void (optional ground planes), tune }
+ * @param {Object} o
+ * @param {Object[]} o.shops        slots (CONTRATO.md)
+ * @param {Function} o.makeRoom     (kind, slot, seed) => room (CONTRATO.md)
+ * @param {Object[]} [o.cutaways]   street sprites tagged { cutaway: id }, or groups { id, sprites }
+ * @param {Object[]} [o.doors]      street sprites tagged { door: id }, or groups { id, sprites }
+ * @param {Object[]} [o.placeholders]  the street's stand-in rooms { id, sprites, planes, light }: removed
+ * @param {Object} [o.bus] @param {Object} [o.director]
+ * @param {Function} [o.floor]      (builtRoom) => void: extra planes for rooms without their own (test rooms)
+ * @param {Object} [o.tune]         { enterTime, dimStreet, zoomIn, streetLights }
  */
 export function createRooms(engine, o) {
-  const T = { enterTime: 0.6, walkToDoor: 140, dimStreet: 0.55, zoomIn: 1.42, ...(o.tune || {}) };
+  const T = { enterTime: 0.6, dimStreet: 0.55, zoomIn: 1.42, streetLights: 2, streetShadows: false, ...(o.tune || {}) };
+  const scene = engine.scene;
+  const cutaways = o.cutaways || o.sprites || [];
   const built = (o.shops || []).map((slot, i) => {
     const room = o.makeRoom(slot.kind, slot, 11 + i * 7);
+    const ph = (o.placeholders || []).find((r) => r.id === slot.id);
+    if (ph) removePlaceholder(scene, ph);
+    removeWindowInterior(scene, slot);
     const b = buildRoom(engine, slot, room);
     b.world = roomWorld(room);
-    b.cutaways = (o.sprites || []).filter((s) => s.cutaway === slot.id);
-    if (o.floor) o.floor(b);
+    b.cutaways = spritesOf(cutaways, 'cutaway', slot.id);
+    b.doors = spritesOf(o.doors, 'door', slot.id);
+    if (o.floor && !room.planes) o.floor(b);
     return b;
   });
   const roomLights = new Set(built.flatMap((b) => b.lights));
@@ -70,12 +138,20 @@ export function createRooms(engine, o) {
   const dimmed = [];
 
   function setDim(a) {
-    if (!dimmed.length) for (const l of engine.scene.lights) if (!roomLights.has(l)) dimmed.push([l, l.intensity]);
+    if (!dimmed.length) for (const l of scene.lights) if (!roomLights.has(l)) dimmed.push([l, l.intensity]);
     for (const [l, i0] of dimmed) if (!l._noDim) l.intensity = i0 * (1 - (1 - T.dimStreet) * a);
   }
   function setCut(b, a) {
     for (const s of b.cutaways) { s.alpha = 1 - a; s.visible = a < 0.995; }
+    const d = smoothstep(0, 0.4, a);                     // the door opens first
+    for (const s of b.doors) { s.alpha = 1 - d; s.visible = d < 0.995; }
   }
+  /** street mode: only the first lights of a room (shadows only if streetShadows); inside: all of them */
+  for (const b of built) b.shadows = b.lights.map((l) => l.castShadow);
+  function setLights(b, all) {
+    b.lights.forEach((l, i) => { l.enabled = all || i < T.streetLights; l.castShadow = b.shadows[i] && (all || T.streetShadows); });
+  }
+  for (const b of built) setLights(b, false);
   const doorOf = (b) => b.slot.doorX + b.slot.doorW / 2;
   const rooms = {
     built, tune: T,
@@ -96,6 +172,7 @@ export function createRooms(engine, o) {
         if (b && A.up.pressed && player.control) {
           cur = b; phase = 'entering'; t = 0; fromX = player.x; streetWorld = player.world;
           player.control = false; player.vx = 0;
+          setLights(b, true);
           if (o.bus) o.bus.emit('enter', { shop: b.slot });
         }
         return false;
@@ -115,7 +192,7 @@ export function createRooms(engine, o) {
         if (u >= 1) {
           if (phase === 'entering') { phase = 'inside'; player.world = b.world; rack = 0; }
           else {
-            phase = 'street'; player.world = streetWorld; rooms.z = 0; setCut(b, 0); setDim(0);
+            phase = 'street'; player.world = streetWorld; rooms.z = 0; setCut(b, 0); setDim(0); setLights(b, false);
             if (o.director) o.director.frame(null);
             if (o.bus) o.bus.emit('exit', { shop: b.slot });
             cur = null;
@@ -140,7 +217,8 @@ export function createRooms(engine, o) {
       const zIn = FACADE_Z + b.room.walk.zRel;
       const cx = (b.slot.roomX0 + b.slot.roomX1) / 2;
       const back = FACADE_Z + b.room.info.depth * 0.9;
-      const f = { x: cx, y: b.slot.roomH > 120 ? 100 : 74, zoom: (o.director ? o.director.tune.zoom : 1) * T.zoomIn * (b.slot.roomH > 120 ? 0.92 : 1), follow: 0.4, pitch: 3.5 };
+      const tall = b.slot.roomH > 120;
+      const f = { x: cx, y: tall ? 100 : 74, zoom: (o.director ? o.director.tune.zoom : 1) * T.zoomIn * (tall ? 0.92 : 1), follow: 0.4, pitch: 3.5 };
       // the rack: player -> the back of the room (0.4 .. 2.2 s after arriving) -> player again
       if (inside && since > 0.35 && since < 2.2) { f.focusZ = back; f.zone = 0.7; }
       else f.focusZ = phase === 'entering' || phase === 'leaving' ? zIn * k : zIn;

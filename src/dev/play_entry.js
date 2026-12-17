@@ -1,18 +1,21 @@
 // AZAHAR dev - PLAYABLE STREET: the night market (src/world/market.js) with the player, the camera director, the
-// placeholder weapon and two test shops at the start of the street (src/game/testrooms.js, until the street gives
-// `shops` and the kit gives makeRoom).
+// placeholder weapon and the twelve shops of the street, each with its walk-in room (makeRoom of the interiors kit,
+// ref/interiores/CONTRATO.md).
 //
 // Controls: A / D or arrows walk, Shift runs, Space / K jumps, J / X / mouse shoots, S / down crouches,
 //           W / up at a shop door goes in, S / down at the door comes out. Gamepad: stick, A, X / RT, B / LT.
 //           (dev) E = test explosion in front of the player.
 //
 // URL parameters
-//   x=<world x>|door   start position (default 620; door = just left of the first test shop's door, at the start of the street)          q=low|medium|high   quality preset
-//   script=<name>      drive the input with a recorded script (tour | enter), deterministic
+//   x=<world x>|door|door:<shop id>   start position (default 620; door = a little left of the bar's door)
+//   q=low|medium|high  quality preset
+//   script=<name>      drive the input with a recorded script (tour | cine | enter), deterministic
 //   manual=1           do not start the real-time loop (captures: window.__azahar.at(t) advances and draws)
 //   hud=1              stats line
 //   cam=k:v,..  pl=k:v,..  gun=k:v,..   tuning overrides (DIRECTOR_TUNING / PLAYER_TUNING / WEAPON_TUNING)
 //   warm=0             skip the warm-up sweep of the street at load (game.warm)
+//   rooms=0            keep the street's placeholder rooms (no walk-in rooms; to compare costs)
+//   roomLights=<n>     lights of a room that stay on seen from the street (default 2); roomShadows=1: with shadows
 //
 // window.__azahar = { engine, game, info, at(t) } ; at(t) advances the simulation to time t (never backwards),
 // draws that frame and returns engine.stats. window.__ready = true after the first frame.
@@ -22,11 +25,9 @@
 import { createEngine, clampAspect } from '../engine/index.js';
 import { buildMarket } from '../world/market.js';
 import { createGame } from '../game/game.js';
-import { makeTestFrontage, makeTestRoom } from '../game/testrooms.js';
+import { makeRoom } from '../art/city/interiors.js';
 import { placePiece } from '../art/city/core.js';
 import { makeCrates, makePallet } from '../art/city/props.js';
-import { makeGroundTile, makeStreetGround } from '../art/city/ground.js';
-import { CAM_D } from '../constants.js';
 
 /** Recorded input scripts: (t) => held actions. */
 export const SCRIPTS = {
@@ -45,11 +46,12 @@ export const SCRIPTS = {
     left: t > 6.0 && t < 7.4,
     shoot: t > 8.0 && t < 10.0,
   }),
-  // walk to the bar's door, go in, look around (the focus racks to the back), walk to the salon ... come out
+  // (x=door) walk to the bar's door, go in (the door opens, the wall fades, the focus racks to the back of the
+  // room), walk along the bar and back to the door, come out
   enter: (t) => ({
-    right: t > 0.3 && t < 0.62,
-    up: t > 1.4 && t < 1.5,
-    left: t > 4.2 && t < 4.6,
+    right: (t > 0.2 && t < 0.53) || (t > 3.0 && t < 3.5),
+    up: t > 1.0 && t < 1.1,
+    left: t > 4.2 && t < 4.7,
     down: t > 5.4 && t < 5.5,
   }),
 };
@@ -72,30 +74,6 @@ function main() {
   const info = buildMarket(engine);
   const scene = engine.scene;
 
-  // ---- where the facade row begins: the test shops go right before it (the street ground reaches x = -1024)
-  const facade = scene.layers.find((l) => l.name === 'facade');
-  const pf = CAM_D / (CAM_D + facade.z);
-  let begin = Infinity;
-  for (const s of facade.sprites) {
-    const fr = s.tex.frames ? s.tex.frames[s.frame] || s.tex.frames[0] : { w: s.tex.w, ax: 0 };
-    const ax = s.ax === undefined ? fr.ax || 0 : s.ax;
-    begin = Math.min(begin, (s.x - ax * s.scale) / pf);
-  }
-  const front = makeTestFrontage(engine, Math.round(begin - 6 - 540));
-  // the street ground ends at x = -1024 in market.js: carry it on under the test building
-  const st = makeStreetGround(5, { w: 512, crossing: false });
-  const GX0 = front.shops[0].roomX0 - 700, GX1 = -1024;
-  for (const g of [st.road, st.sidewalk]) scene.addGround({ x0: GX0, x1: GX1, z0: g.info.z0, z1: g.info.z1, y: g.info.y, tex: g.sprite, tileW: g.info.tileW, tileD: g.info.tileD, gloss: 0.95, puddles: 0.6, seed: 4 });
-  scene.addGround({ x0: GX0, x1: GX1, z0: -360, z1: st.road.info.z0, y: st.road.info.y, tex: makeGroundTile('asphalt', 4, { w: 128, d: 128 }).sprite, tileW: 128, tileD: 128, gloss: 0.9, puddles: 0.6, seed: 6 });
-  const kerbL = scene.layers.find((l) => l.name === 'kerb'), pK = CAM_D / (CAM_D + kerbL.z);
-  for (let X = GX1 - 512; X >= GX0 - 512; X -= 512) placePiece(kerbL, st.kerb, X * pK, -6 * pK, { scale: pK, lights: false });
-  const chequer = makeGroundTile('chequer', 9, { w: 64, d: 64 });
-  const plaster = makeGroundTile('concrete', 4, { w: 64, d: 64 });
-  const roomFloor = (b) => {
-    const s = b.slot;
-    scene.addGround({ x0: s.roomX0, x1: s.roomX1, z0: b.z0, z1: b.z1, y: 0, tex: chequer.sprite, tileW: 32, tileD: 32, gloss: 0.7, puddles: 0, seed: 2 });
-    for (const [x, f] of [[s.roomX0, 1], [s.roomX1, -1]]) scene.addWall({ x, z0: b.z0, z1: b.z1, y0: 0, y1: s.roomH + 70, tex: plaster.sprite, tileW: 64, tileH: 64, facing: f, tint: [0.45, 0.4, 0.42] });
-  };
 
   // ---- things to jump on (crates and pallets on the play plane) and their colliders
   const play = scene.layers.find((l) => l.name === 'play');
@@ -109,10 +87,15 @@ function main() {
   obstacle(makePallet(8, { load: 'empty' }), 1010);
   obstacle(makeCrates(44, { w: 52 }), 1240);
 
-  const x0 = front.shops[0].roomX0 - 30, x1 = 2400;
+  // the walkable street: from the first shop to the last one (the ground of market.js runs -1024 .. 2560)
+  const shops = info.shops;
+  const x0 = shops[0].x0 - 60, x1 = shops[shops.length - 1].x1 + 60;
   const pois = [];
   if (info.anchors && info.anchors.alley) pois.push({ x: info.anchors.alley[0], z: info.anchors.alley[2] + 60, weight: 1.4, r: 220 });
-  for (const s of front.shops) pois.push({ x: (s.x0 + s.x1) / 2, z: 38.4 + 60, weight: 1, r: 160 });
+  for (const s of shops) pois.push({ x: (s.x0 + s.x1) / 2, z: 38.4 + Math.min(110, s.maxDepth * 0.5), weight: 1, r: 160 });
+  const doorAt = (id) => { const s = shops.find((q) => q.id === id) || shops[0]; return s.doorX + s.doorW / 2 - 34; };
+  const xp = params.get('x') || '';
+  const startX = xp === 'door' ? doorAt('shop7') : xp.startsWith('door:') ? doorAt(xp.slice(5)) : num('x', 620);
 
   // tuning from the URL: cam=pitch:9,dutch:2 (DIRECTOR_TUNING keys), pl=run:230 (PLAYER_TUNING), gun=rate:6
   const tuneOf = (k) => {
@@ -123,9 +106,10 @@ function main() {
   const game = createGame(engine, {
     tune: { camera: tuneOf('cam'), player: tuneOf('pl'), weapon: tuneOf('gun') },
     world: { solids, x0, x1 },
-    start: { x: params.get('x') === 'door' ? front.shops[0].doorX - 22 : num('x', 620) },
-    shops: front.shops, makeRoom: makeTestRoom, cutaways: front.sprites, roomFloor, pois,
-    bounds: { x0: front.shops[0].roomX0 + 120, x1: 2300 },
+    start: { x: startX },
+    shops: params.get('rooms') === '0' ? [] : shops, makeRoom, cutaways: info.cutaways, doors: info.doors, placeholders: info.rooms, pois,
+    roomTune: { streetLights: num('roomLights', 2), streetShadows: params.get('roomShadows') === '1' },
+    bounds: { x0: x0 + 200, x1: x1 - 200 },
   });
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
@@ -146,7 +130,7 @@ function main() {
   window.addEventListener('resize', layout);
 
   window.__azahar = {
-    engine, game, info, front,
+    engine, game, info,
     /** draw calls / lonchas / CPU ms the player (puppet + shots + fill light) adds to the current frame */
     cost() {
       game.draw();
@@ -167,7 +151,7 @@ function main() {
   if (params.get('warm') !== '0') game.warm();
   game.draw();
   const s = engine.stats;
-  console.log('[play] shops', front.shops.map((q) => q.id + ' door ' + q.doorX + '+' + q.doorW).join(', '));
+  console.log('[play] shops', shops.map((q) => q.id + ' door ' + q.doorX + '+' + q.doorW).join(', '));
   const lm = engine.renderer.lens;
   console.log(`[play] lens margins ${lm.marginX.toFixed(2)} x ${lm.marginY.toFixed(2)} (reserved for the director)`);
   console.log(`[play] ${s.width}x${s.height} drawCalls=${s.drawCalls} sprites=${s.sprites} lonchas=${s.lonchas} lights=${s.lights} cpuMs=${s.frameMs.toFixed(2)} glError=${engine.gl.getError()}`);
