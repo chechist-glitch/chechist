@@ -1,0 +1,106 @@
+# City kit API (src/art/city/*) — from the kit author's final report, 17 Dec
+
+Files: core, fixtures, windows, signs, attachments, shops, roofs, buildings, props, vehicles, skyline, foreground,
+ground (.js). No index.js: import from the individual modules. The Piece typedef and the placement helpers are at
+the end of core.js. Contact sheets: `node tools/sprites.cjs --module src/dev/city_sheets.js --export <name> --channels albedo --out <png>`;
+finished sheets in /tmp/claude-0/s/800992831847/scratchpad/c1/final_*.png (look at final_buildings_night.png,
+final_market_flat.png, final_street_flat.png, final_skyline.png, final_foreground.png, ground_street.png).
+NOTHING of the kit has been tested on the real engine yet (placePiece, ground phase, light / emissive levels):
+expect to tune intensities, radii and emissive gains.
+
+## 1. Piece and placement
+Piece = { name, sprite (SpriteData, one flat-layer slab), w, h, ax (texels from LEFT), ay (texels from BOTTOM),
+parts?: [{ piece, dx, dy, dz }], lights?: [...], fx?: [{ kind, dx, dy, dz }], casts?: boolean, info?, ground?: true }.
+- dx, dy: child anchor relative to parent anchor, texels (= layer px), +y up. dz: WORLD px relative to the parent,
+  negative = nearer, positive = BEHIND (rooms behind glass, roofs, vehicle backing slabs).
+- core.js helpers: `flattenPiece(piece)` -> [{ piece, sprite, x, y, dz, ax, ay }] far to near; `pieceLights(piece)`,
+  `pieceFx(piece)` -> specs re-based on the root anchor;
+  `placePiece(layer, piece, x, y, o)` -> { sprites, lights, fx (world coords) }. x, y = LAYER PX of the root anchor
+  (y 0 = the layer's ground line). Options: dz, flipX (mirrors parts, lights, spot directions), scale, caster (root
+  slab only), tint, emissive, lights (false or a filter such as l => l.tag === 'street'), lightGain, radiusGain,
+  castShadow (default: only tags 'street' and 'shop'), flicker (false = no drivers), sprite (extra layer.add fields:
+  order, relief, step).
+- What placePiece does: p = parallax(layer.z); every flattened node -> layer.add(n.sprite, { x: x + n.x, y: y + n.y,
+  ax, ay, dz }); every light -> scene.addLight({ type, x: (x + l.dx) / p, y: (y + l.dy) / p, z: layer.z + l.dz, color,
+  intensity, radius, size, volumetric, dir, angle, x2, y2, driver: l.flicker ? scene.flicker({ type: l.flicker }) : null }).
+- Scale is 1 on every layer (1 texel = 1 layer px). World X of a layer position is x / p: a building whose left
+  edge is at world X goes at x = X * p; the next building at x + w.
+- Do not flipX pieces with lettering; use the generator's `side` option (vehicles, lamp posts, shelters, blade signs).
+- Ground pieces are not placed with placePiece: scene.addGround({ x0, x1, z0: info.z0, z1: info.z1, y: info.y,
+  tex: piece.sprite, tileW: info.tileW, tileD: info.tileD, gloss: 0.9, puddles: 0.5 }).
+
+## 2. Heights
+Integer levels 0..12, one plateau per construction element (core.js LV: glass 0, leaf 1, sash 2, grille 3, wall 4,
+band 5, frame 6, pilaster 7, sill 8, cornice 10, max 12). Stored as normal.A = 4 x level, sprite.relief = { scale:
+0.25, max }. One level is about 1.1 world px on the facade plane (DZ_PER_LEVEL); DZ_FLUSH -5, DZ_CLEAR -12,
+dzOf(levels). Anything deeper is a child slab. Far-city pieces are level 0 (one slice). Ground uses 0..3 (normals only).
+The layer field `relief` of a sprite (placePiece option sprite: { relief }) multiplies the depth of its levels.
+
+## 3. Generators (seed first; every one takes `name`; sizes in texels)
+signs.js (one slab with its light, except 'cerrado' and 'zona-red'): makeNeonSign {text, sub, color, color2, font
+'tall'|'display'|'bold', icon, border, broken, dead} ~90-113 x 24-40; makeOpenNeon {icon, text, color, color2, size};
+makeBladeSign {text, color, color2, side, style 'neon'|'box'} ~24-28 x 81-159; makeSignStack {n, side, texts} 5-7
+slabs; makeLightbox {text, sub, w, h, glow, inverse, icon, tired}; makeLedTicker {text, color, w, scroll} 96x23;
+makeArrowSign {text, dir, color, bulbs}; makePharmacyCross {side, size, color}; makeAdPanel {brand (AD_BRANDS:
+niebla, vertigo, orbita, caldo, credito, iris), w, h, tired} 136x80; makeHangingSign {text, side, lamp};
+makeSmallSign {kind (SMALL_SIGNS), text, color}.
+attachments.js: makeBalcony {w=64, style (RAILING_STYLES), railH, clutter}; makeRailing; makeACUnit {size}; makeDish;
+makeLadder {h}; makeDuctRun {h}; makeAwning {w=70, drop, R, R2, text, valance}; makeCanopy {w, lamps, color, text} 2
+lights; makeTarp; makeFireEscape {floors=3, floorH=74, w=78, ladder}; makeScaffold {w, lifts, liftH, net};
+makeLaundryLine {w=90, drop, fill}; makePlanter {kind}; makeCableSpan {w=160, n, drop, festoon, lamp, shoes} 1 light;
+makeBracketLamp {side, color, arm, style} 1 light; makeCage {w, h, bulb}; makeMezzanine {w, h, lit}.
+shops.js: makeShop {type (SHOP_TYPES: bar, food, pharmacy, repair, laundromat, pawn, noodle, hotel, arcade, grocer,
+locutorio, closed), w 96-140, h=92, wall, trim, door, sign, awning} 4-6 slabs, 1-4 lights.
+roofs.js: makeRoofItem(kind, seed) (ROOF_ITEMS); makeBillboard {brand, w, h, neon} ~158x133; makeParapet {w, kind};
+makeRoofSet {w, density=0.7, billboard, kinds}. ROOF_DZ = +26.
+buildings.js: makeBuilding(seed, {style (BUILDING_STYLES: tenement, tile, workshop, plaster, glass, galeria),
+w 230..460, floors 2..6, shops, lit=0.42, deep=0.5, roof, billboard, scaffold}). Anchor bottom-left. Wall slab
+265-365 x 260-422; whole tree up to 371 x 535 with roof and billboard; 20-48 slabs, 108-289 slices, 7-19 lights.
+info { style, floors, w, h, shops, roofY }. Shops, signs, balconies, AC, cables and the roof set already attached.
+APPROVED SET: THESE 12 BUILDINGS (sheet final_buildings_night.png: two seeds of each style).
+props.js (makeProp(kind, seed, o) dispatches): makeLampPost {style 'cobra'|'twin', side, color, h, banner} 62-72 x
+148-176; makeTrafficLight; makeBollard {kind}; makeBin {kind}; makeHydrant; makeBench; makeBusShelter {side, line}
+126x100; makeVendingMachine {kind drinks|snacks}; makeKiosk {kind phone|charge}; makeFoodStall {kind
+noodles|grill|fruit, w 96..140, stools} ~112x112, 4-5 lights; makeStoolSet; makeMarketTable {goods
+gadgets|clothes|jars} 78x62; makeMenuBoard {kind aframe|totem}; makeGasBottles; makeCrates; makePallet {load};
+makeRubbishPile; makeDebris; makePottedPlant {kind}; makeStreetTree {kind plane|orange, h, layers, spread, bulbs}.
+vehicles.js (facing right; side: 'left' mirrors keeping lettering): makeCar {body, roof, side, lights off|parked|on}
+156x62; makeVan {livery 0..5, rack, side, lights} 204x92; makeScooter; makeBicycle; makeVehicle(kind, seed, o).
+skyline.js (flat, PRE-LIT, for unlit layers; depth 'far'|'mid'|'near'): makeSkyline {depth, w 128..2048, h,
+density, wrap, megablocks, chimneys, cranes, adverts, lowrise} tileable strip, anchor bottom-left (at w 704: far 208
+tall, mid 316, near 452); makeTower {depth, kind slab|stepped|twin|needle|frame, w, h, advert}; makeMegablock;
+makeGiantAd; makeChimneys; makeCrane; makeViaduct {depth mid|near, w, h} (info.railY); makeTrain {depth, cars, side}.
+foreground.js (layer: 'fg1'|'fg2', FG_SCALE 1.6 / 2.667; dark, levels 0..4): makeFgRailing {w, style} 370x74;
+makeFgCables {w, lamps, bare, color} 520x114 anchor TOP-left; makeFgPillar {kind, w, h, posters}; makeFgFoliage
+{from top|bottom, w, h}; makeFgCanopy {w, bulbs, color} anchor TOP-left; makeFgMotorbike {side, lamp}.
+ground.js: makeGroundTile(kind, seed, {w, d, lane, R, mode}); makeRoad {w (multiple of 128), edge, lane, crossing,
+arrow, covers, gullies, steam} (z -128..-16, y -6, tileD 128); makeSidewalk {w, R, tactile, crossing, covers, vent,
+glow} (z -16..38.4, tileD 64); makeKerbFace {w, paint, drains, crossing} (7-row sprite for layer 'kerb');
+makeStreetGround {w, crossing, R, edge, tactile} -> { road, sidewalk, kerb } made to fit each other; makeCover.
+
+## 4. Lights and glow
+- Glow = the emissive map (windows, tubes, lightboxes, LEDs, lamps), authored for EMISSIVE_SCALE 6; tune per placement
+  with placePiece's `emissive`.
+- Lights are declared, never added by the kit: { dx, dy, dz, type point|spot|tube, color (linear), intensity, radius
+  (world px), size?, dir?, angle?, x2?, y2?, volumetric?, flicker 'neon'|'buzz'|'tv'|null, tag }. Tags: 'street',
+  'shop', 'sign', 'lamp', 'window', 'festoon', 'indicator', 'warning', 'vehicle', 'fg'. One 'tile' building declares
+  16 lights. Keep 'street' and 'shop' first; merge or drop the rest (budget!).
+- fx spots: 'steam' (manholes, vent gratings, stalls), 'drip', 'smoke', 'spark', 'beacon' -> particles / emitters.
+
+## 5. Assembly advice of the kit author
+- Use the standard layers of src/world/layout.js (LAYERS / LAYER_Z / GROUND / P). Buildings on 'facade' (z 38.4) at
+  y 0; wall props and stalls on 'props' (z 16); lamp posts, bollards, bins, trees, parked scooters on 'kerb' (z -16);
+  vehicles on 'road' (z -72) at y = -6 * p; skyline strips far -> far3/far2, mid -> far1/mid3, near -> mid2/mid1;
+  viaduct on mid2 with the train added before it at y = info.railY; fg pieces on fg1/fg2 (hanging ones at the top of
+  the visible range, about y 360 on fg1 and 540 on fg2).
+- Kerb face: placePiece(kerbLayer, kerb, X0 * p, -6 * p, { scale: p }) with p = P(-16); start road, sidewalk and kerb
+  on a multiple of 64 world px.
+- Casters: `casts: true` on buildings, lamp posts, machines, vehicles, stalls, shelters, bins; pass `caster` yourself
+  (CASTER_Z channels: 0 play, 1 road, 2 overhang, 3 back).
+- Cost: building 108-289 slices, van 91, car 78, stall 41. Far or minor slabs: sprite: { step: 2 } or { relief: 0 }.
+
+## 6. Known limits
+dz constants assume the facade plane (off by up to ~10 % elsewhere); only 6 advert brands (NIEBLA repeats); LED
+tickers in shop windows show few letters; vehicle backing slabs cost 13 slices each; 'frame' towers are wide; near-
+class lit windows are bright; tree crowns use a speckle texture; bus-shelter glass is a dither; the asphalt tile
+repeat is visible; the tactile tile is a large muted yellow area; the 'night' sheet panels over-light walls.
