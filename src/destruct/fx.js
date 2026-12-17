@@ -1,0 +1,167 @@
+// AZAHAR destruction - FX: what a blast looks like, built only from engine features (lights + the CPU particles of
+// atmos.js, scene.spawn). Nothing here touches pixels.
+//   flash      a real point light, very bright for ~0.1 s (the street lights up, shadows jump), then the orange
+//              light of the fireball that dies in ~0.8 s with a flicker
+//   fireball   additive soft puffs, hot core to orange, rising            smoke    lit soft puffs, slow, long
+//   sparks     additive pixels with gravity                               embers   slow floating sparks
+//   dust       LIT puffs in the colour of what broke: they hang in the air and catch every light around (the
+//              volumetric look of a dusty blast), fading over seconds
+//   fires      burning spots (wood, cloth, plastic, plants, a car): flames + smoke + a flickering light, for seconds
+// Light budget: at most MAX_LIGHTS dynamic lights at once (the oldest is dropped).
+
+const MAX_LIGHTS = 8;
+
+export function createFx(sys) {
+  const engine = sys.engine, scene = engine.scene, rnd = sys.rnd;
+  const lights = [];   // { light, t, life, kind, i0, color, fire }
+  const fires = [];    // { x, y, z, t, life, size, acc, light }
+
+  function addLight(spec, life, kind) {
+    if (lights.length >= MAX_LIGHTS) { const old = lights.shift(); scene.removeLight(old.light); if (old.fire) old.fire.light = null; }
+    const light = scene.addLight(spec);
+    const L = { light, t: 0, life, kind, i0: spec.intensity, fire: null };
+    lights.push(L);
+    return L;
+  }
+
+  const P = {};
+  function spawn(o) { scene.spawn(o); }
+
+  /** Sparks (additive pixels) at a point. */
+  function sparks(X, Y, Z, n, color, speed = 260, up = 0.6) {
+    for (let i = 0; i < n; i++) {
+      const ang = rnd() * Math.PI * 2, sp = speed * (0.3 + 0.9 * rnd());
+      P.x = X; P.y = Y; P.z = Z - 1;
+      P.vx = Math.cos(ang) * sp; P.vy = Math.sin(ang) * sp * 0.8 + speed * up * rnd();
+      P.life = 0.25 + 0.7 * rnd(); P.size = [1.4, 0.6]; P.color = color; P.alpha = [1, 0];
+      P.gravity = 520; P.drag = 1.2; P.turbulence = 0; P.shape = 'pixel'; P.lit = false; P.blend = 'add';
+      spawn(P);
+    }
+  }
+
+  /** Lit dust puffs of a material colour that linger. */
+  function dust(X, Y, Z, n, color, size = 14, spread = 10) {
+    for (let i = 0; i < n; i++) {
+      P.x = X + (rnd() - 0.5) * spread; P.y = Y + (rnd() - 0.5) * spread; P.z = Z - 2 - rnd() * 6;
+      P.vx = (rnd() - 0.5) * 60; P.vy = 8 + rnd() * 30;
+      P.life = 3 + rnd() * 5; P.size = [size * (0.5 + 0.5 * rnd()), size * (2.2 + rnd() * 1.5)];
+      const k = 0.8 + 0.4 * rnd();
+      P.color = [color[0] * k, color[1] * k, color[2] * k]; P.alpha = [0.55, 0];
+      P.gravity = -3; P.drag = 1.8; P.turbulence = 14; P.shape = 'soft'; P.lit = true; P.blend = 'alpha';
+      spawn(P);
+    }
+  }
+
+  /** Glass glitter: small bright pixels that fall (shards catching the light). */
+  function glitter(X, Y, Z, n) {
+    for (let i = 0; i < n; i++) {
+      P.x = X + (rnd() - 0.5) * 8; P.y = Y + (rnd() - 0.5) * 8; P.z = Z - 1;
+      P.vx = (rnd() - 0.5) * 120; P.vy = rnd() * 80;
+      P.life = 0.6 + rnd() * 0.8; P.size = [1.2, 1.0]; P.color = [0.9, 1.0, 1.1]; P.alpha = [0.9, 0];
+      P.gravity = 400; P.drag = 0.5; P.turbulence = 0; P.shape = 'pixel'; P.lit = true; P.blend = 'add';
+      spawn(P);
+    }
+  }
+
+  /** The whole visual of an explosion. */
+  function explosion(X, Y, Z, R, E) {
+    const k = Math.min(2.5, E / 100);
+    // flash: a real light, very bright, short; then the fireball light
+    addLight({ type: 'point', x: X, y: Y + 6, z: Z - 6, color: [1.0, 0.86, 0.62], intensity: 9 * k, radius: R * 7, size: R * 0.25,
+      falloff: 0.25, castShadow: true, volumetric: 1.2 }, 0.12, 'flash');
+    addLight({ type: 'point', x: X, y: Y + 14, z: Z - 8, color: [1.0, 0.42, 0.12], intensity: 3.2 * k, radius: R * 4.5, size: R * 0.3,
+      castShadow: true, volumetric: 1.4 }, 0.9 + 0.3 * k, 'fireball');
+    // fireball
+    const nF = Math.round(22 * k + 10);
+    for (let i = 0; i < nF; i++) {
+      const ang = rnd() * Math.PI * 2, sp = R * (0.6 + 1.6 * rnd());
+      P.x = X + Math.cos(ang) * R * 0.15; P.y = Y + 6 + Math.sin(ang) * R * 0.12; P.z = Z - 4 - rnd() * 10;
+      P.vx = Math.cos(ang) * sp; P.vy = Math.sin(ang) * sp * 0.7 + R * 0.8;
+      P.life = 0.25 + 0.45 * rnd(); P.size = [R * 0.25, R * (0.55 + 0.4 * rnd())];
+      const hot = rnd();
+      P.color = hot < 0.35 ? [6.0, 4.6, 2.6] : [4.2, 1.7, 0.45]; P.alpha = [0.95, 0];
+      P.gravity = -60; P.drag = 3.2; P.turbulence = 30; P.shape = 'soft'; P.lit = false; P.blend = 'add';
+      spawn(P);
+    }
+    // smoke: dark, lit, slow, long
+    const nS = Math.round(16 * k + 8);
+    for (let i = 0; i < nS; i++) {
+      const ang = rnd() * Math.PI * 2, sp = R * (0.3 + 0.9 * rnd());
+      P.x = X + Math.cos(ang) * R * 0.3; P.y = Y + 10 + rnd() * R * 0.4; P.z = Z - 2 - rnd() * 14;
+      P.vx = Math.cos(ang) * sp; P.vy = Math.abs(Math.sin(ang)) * sp * 0.5 + 25 + rnd() * 35;
+      P.life = 3.5 + rnd() * 4; P.size = [R * 0.35, R * (1.3 + rnd())];
+      const g = 0.05 + 0.04 * rnd();
+      P.color = [g, g * 0.96, g * 0.92]; P.alpha = [0.75, 0];
+      P.gravity = -14; P.drag = 1.4; P.turbulence = 26; P.shape = 'soft'; P.lit = true; P.blend = 'alpha';
+      spawn(P);
+    }
+    // sparks and embers
+    sparks(X, Y + 4, Z - 2, Math.round(40 * k + 20), [5.0, 2.6, 0.8], R * 5, 0.8);
+    for (let i = 0; i < Math.round(14 * k); i++) {
+      P.x = X + (rnd() - 0.5) * R; P.y = Y + rnd() * R * 0.6; P.z = Z - 3;
+      P.vx = (rnd() - 0.5) * 80; P.vy = 30 + rnd() * 60;
+      P.life = 1.8 + rnd() * 2.2; P.size = [1.3, 0.8]; P.color = [4.0, 1.6, 0.4]; P.alpha = [1, 0];
+      P.gravity = 8; P.drag = 1.0; P.turbulence = 40; P.shape = 'pixel'; P.lit = false; P.blend = 'add';
+      spawn(P);
+    }
+  }
+
+  /** A short chispazo: a bright small flash of a colour + sparks (neon tubes bursting, cables, metal). */
+  function zap(X, Y, Z, color, strength = 1) {
+    addLight({ type: 'point', x: X, y: Y, z: Z - 4, color, intensity: 4 * strength, radius: 160 * strength, size: 3, castShadow: false, volumetric: 0.8 }, 0.18, 'flash');
+    sparks(X, Y, Z, Math.round(30 * strength), [color[0] * 4, color[1] * 4, color[2] * 4], 220, 0.4);
+  }
+
+  /** Start a fire at a point for `life` seconds. */
+  function fire(X, Y, Z, life = 6, size = 1) {
+    if (fires.length >= 12) return null;
+    for (const f of fires) if (Math.abs(f.x - X) < 10 && Math.abs(f.y - Y) < 10 && Math.abs(f.z - Z) < 20) { f.life = Math.max(f.life, f.t + life); return f; }
+    const f = { x: X, y: Y, z: Z, t: 0, life, size, acc: 0, light: null };
+    const L = addLight({ type: 'point', x: X, y: Y + 8 * size, z: Z - 6, color: [1.0, 0.5, 0.16], intensity: 1.6 * size, radius: 130 * size, size: 4, castShadow: true, volumetric: 0.6 }, life + 0.5, 'fire');
+    L.fire = f; f.light = L;
+    fires.push(f);
+    return f;
+  }
+
+  function update(dt) {
+    for (let i = lights.length - 1; i >= 0; i--) {
+      const L = lights[i];
+      L.t += dt;
+      const q = L.t / L.life;
+      if (q >= 1) { scene.removeLight(L.light); if (L.fire) L.fire.light = null; lights.splice(i, 1); continue; }
+      if (L.kind === 'flash') L.light.intensity = L.i0 * (1 - q) * (1 - q);
+      else if (L.kind === 'fireball') L.light.intensity = L.i0 * (1 - q) * (0.75 + 0.25 * Math.sin(L.t * 47) * Math.sin(L.t * 31));
+      else if (L.kind === 'fire') {
+        const f = L.fire, fade = f ? Math.min(1, (f.life - f.t) / 1.0, f.t / 0.3) : 0;
+        L.light.intensity = L.i0 * Math.max(0, fade) * (0.7 + 0.3 * Math.sin(L.t * 23 + 1) * Math.sin(L.t * 9.7));
+      }
+    }
+    for (let i = fires.length - 1; i >= 0; i--) {
+      const f = fires[i];
+      f.t += dt;
+      if (f.t >= f.life) { fires.splice(i, 1); continue; }
+      const fade = Math.min(1, (f.life - f.t) / 1.5);
+      f.acc += dt * 40 * f.size * fade;
+      while (f.acc >= 1) {
+        f.acc -= 1;
+        const s = f.size;
+        P.x = f.x + (rnd() - 0.5) * 12 * s; P.y = f.y + rnd() * 3; P.z = f.z - 2 - rnd() * 4;
+        P.vx = (rnd() - 0.5) * 16; P.vy = 30 + rnd() * 40 * s;
+        P.life = 0.35 + rnd() * 0.45; P.size = [5 * s, 1.5 * s];
+        P.color = rnd() < 0.3 ? [5.0, 3.4, 1.4] : [3.6, 1.3, 0.3]; P.alpha = [0.9, 0];
+        P.gravity = -50; P.drag = 1.5; P.turbulence = 40; P.shape = 'soft'; P.lit = false; P.blend = 'add';
+        spawn(P);
+        if (rnd() < 0.25) {
+          P.x = f.x + (rnd() - 0.5) * 8 * s; P.y = f.y + 18 * s; P.z = f.z - 3;
+          P.vx = (rnd() - 0.5) * 12; P.vy = 20 + rnd() * 20; P.life = 2.5 + rnd() * 2; P.size = [8 * s, 30 * s];
+          const g = 0.045; P.color = [g, g, g]; P.alpha = [0.6, 0];
+          P.gravity = -10; P.drag = 1.0; P.turbulence = 20; P.shape = 'soft'; P.lit = true; P.blend = 'alpha';
+          spawn(P);
+        }
+        if (rnd() < 0.08) sparks(f.x, f.y + 10 * s, f.z - 2, 1, [4, 1.6, 0.4], 50, 1.5);
+      }
+    }
+  }
+
+  return { explosion, sparks, dust, glitter, zap, fire, update, get fires() { return fires.length; }, get lights() { return lights.length; } };
+}
