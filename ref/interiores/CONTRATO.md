@@ -1,0 +1,84 @@
+# Contrato calle ↔ interiores
+
+Cada local de la calle tiene una sala de verdad detrás del escaparate, y al jugar se entra
+andando desde la calle. La calle (`src/world/market.js`) da los huecos y el kit de interiores
+(`src/art/city/interiors.js`) da las salas. Este documento es lo que comparten.
+
+## Unidades
+
+- X e Y en px del mundo, con Y = 0 en el suelo. Una persona mide 74 px (1,75 m), así que 1 m ≈ 42 px.
+- La planta baja mide 92 px y cada planta superior 74 px.
+- Z como en `LAYERS`: plano de juego 0, fachada 38.4 y segunda fila de edificios ≥ 340.
+- Dentro de una sala, la profundidad va en `zRel`: los px de Z por detrás del plano de la fachada.
+  `zRel = 0` es el cristal o la persiana, y la Z absoluta es `38.4 + zRel`.
+- Las piezas se dibujan en px del mundo sin escalar: la perspectiva ya las encoge.
+  Por ejemplo, con `zRel = 100` una persona se ve de unos 55 px.
+
+## Hueco (lo da la calle)
+
+`buildMarket(engine).shops` es una lista con un registro por local:
+
+```js
+{
+  id: 'shop3',          // único en la calle
+  kind: 'bar',          // tipo pedido (ver lista abajo); la sala puede elegir variante
+  x0, x1,               // abertura del escaparate en X del mundo
+  openH,                // alto de la abertura (px)
+  doorX, doorW,         // puerta por la que entra el jugador (dentro de x0..x1)
+  roomX0, roomX1,       // ancho que puede ocupar la sala por detrás (puede ser más que la abertura)
+  roomH,                // alto libre: 92 (una planta) o 166 (dos plantas)
+  maxDepth,             // zRel máximo disponible antes de chocar con lo de detrás (120..260)
+  building,             // id del edificio al que pertenece
+}
+```
+
+La calle marca sus piezas así:
+- `cutaway: id` en la pared de planta baja que tapa la sala: el juego las desvanece cuando el
+  jugador está dentro.
+- `door: id` en el cristal, la persiana o la puerta del hueco.
+
+Mientras no haya sala, la calle pone una caja oscura con una luz, para que el hueco tenga fondo.
+
+## Sala (la da el kit de interiores)
+
+```js
+makeRoom(kind, slot, seed) → {
+  layers: [{ piece, x, y, zRel }],     // capas planas (lonchas); x e y en px del mundo
+  lights: [{ x, y, zRel, color, intensity, radius, ... }],   // luces del motor
+  walk: { zRel, x0, x1, floorY },       // plano por el que anda el jugador dentro
+  levels: [{ floorY, x0, x1 }],         // plantas extra (entreplanta), si las hay
+  stairs: [{ x0, x1, fromY, toY }],     // escaleras entre plantas, si las hay
+  door: { x, w },                       // tiene que coincidir con slot.doorX / slot.doorW
+  fx: [{ type: 'steam' | 'smoke' | 'flicker' | 'screen', ... }],
+  info: { kind, width, depth, storeys },
+}
+```
+
+Reglas de la sala:
+- Todo cabe en `slot.roomX0..roomX1`, en `0 < zRel ≤ slot.maxDepth` y por debajo de `slot.roomH`.
+  Nada sale por delante del cristal.
+- La pared del fondo va en `zRel = depth` (de 120 a 260, es decir, de 3 a 6 m).
+- El plano de andar va en `walk.zRel` ≈ 0,35–0,5 × depth, y deja libre el paso desde la puerta.
+- El volumen es solo de capas planas separadas (con `gap`), nunca relieve inflado.
+- Como mucho 6 luces por sala, y 2 de ellas con sombra.
+
+Tamaños que tiene que haber en la calle:
+
+| Tamaño | Ancho | Ejemplo |
+|---|---|---|
+| kiosco | ~1,5 m (65 px) | móviles, tabaco, comida para llevar |
+| pequeño | ~3 m (130 px) | taller, clínica estrecha, farmacia |
+| mediano | ~5 m (210 px) | bar, fideos, lavandería |
+| ancho | 8–10 m (350–420 px) | súper 24 h, recreativos |
+| doble altura | 2 plantas (166 px) | hotel cápsula, salón de juego con entreplanta |
+
+Tipos (`kind`): `bar`, `fideos`, `taller`, `recreativos`, `lavanderia`, `farmacia`, `kiosco`,
+`clinica`, `capsulas`, `salon`, `club`, `super`.
+
+## Entrar (lo hace el juego, todavía sin hacer)
+
+1. El jugador anda por la calle en Z = 0. En `doorX` pulsa arriba.
+2. Pasa de Z = 0 a `38.4 + walk.zRel` en ~0,5 s, encogiéndose con la perspectiva.
+3. Las piezas `cutaway` de ese local se desvanecen, la cámara se acerca y enmarca la sala,
+   y la luz de la calle baja un poco.
+4. Para salir, pulsa abajo junto a la puerta y se deshace todo lo anterior.
