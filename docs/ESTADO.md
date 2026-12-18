@@ -113,7 +113,7 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 
 ## Tanda 2 (encargada el 18-12-2026, tras la primera partida del propietario)
 
-**Pantalla de carga y menú de opciones (Carga): primera pasada hecha (cdbe5bb, ea741f8 y d6821da):**
+**Pantalla de carga y menú de opciones (Carga): CERRADO (cdbe5bb, ea741f8 y d6821da):**
 - los textos son pequeños y van integrados en los rótulos de la calle; las piezas llegan poco a poco, con luces;
 - menú de opciones en `src/ui/options.js`: se abre con Esc, se guarda en `localStorage` (`azahar.options.v1`) y se
   quita con `options=0`. Con `manual=1` no se leen los ajustes guardados, para que las capturas salgan siempre igual.
@@ -174,7 +174,7 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 - Entrar en los edificios a cualquier altura, fácil e intuitivo: indicación clara junto a cada entrada, la E o entrar
   directo saltando o trepando, cámara bien colocada en cada interior, y moverse dentro como en un nivel.
 
-**Movimiento: HECHO (5acd1a2):**
+**Movimiento: CERRADO (5acd1a2 y a079dd1, avisos de agarre y llegada en el bus y `player.place`):**
 - personaje laminado como la ciudad: cada parte es una pila de cartas planas con un nivel entero por elemento y aire
   entre cartas;
 - movimiento más ágil y rápido (el recorrido de parkour pasa de 12,3 a 9,9 s);
