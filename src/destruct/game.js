@@ -33,6 +33,7 @@ import { attachFloors } from './floors.js';
 import { attachVehicles } from './vehicles.js';
 import { makeCar } from '../art/city/vehicles.js';
 import { parallax } from '../constants.js';
+import { LIVING } from './materials.js';
 
 /**
  * @param {Object} engine
@@ -77,7 +78,9 @@ export function attachDestruction(engine, game, o = {}) {
         if (s._dead || !s.visible || s.blend !== 'opaque' || s.holo || reg.has(s)) continue;
         const fr = s.tex._frames[Math.max(0, Math.min(s.tex._frames.length - 1, s.frame | 0))];
         if (fr.w * fr.h < 24) continue;
-        const t = destruct.register(s, { pieceName: s.kitPiece || (s.tex.data && s.tex.data.name) || layer.name });
+        const name = s.kitPiece || (s.tex.data && s.tex.data.name) || layer.name;
+        if (LIVING.test(name)) continue;
+        const t = destruct.register(s, { pieceName: name });
         if (t) { t.front = true; n++; }
       }
     }

@@ -165,6 +165,22 @@ export const PIECE_RULES = [
 ];
 const BACK_WALL = { kind: 'building' };
 
+/** Living things are never slabs to break (a cat on a crate, a passer-by, a dog): their piece names. */
+export const LIVING = /(^|-)(gato|perro|persona|gente|peaton)(-|$)/;
+
+// the material words of the street's pieces ('calle-<material>-<thing>', the street floor session) -> ours
+const NAME_MAT = { madera: 'madera', metal: 'metal', chapa: 'chapa', plastico: 'plastico', tela: 'tela', papel: 'tela', carton: 'tela',
+  vidrio: 'cristal', cristal: 'cristal', hormigon: 'hormigon', piedra: 'hormigon', ladrillo: 'ladrillo', ceramica: 'ceramica', neon: 'neon', planta: 'planta' };
+/**
+ * The material a piece's NAME gives ('calle-<material>-<thing>'), or null (then the texels' gloss decides). The
+ * kind still comes from PIECE_RULES (a bollard stands, a cable hangs).
+ * @param {string} name @returns {string|null}
+ */
+export function materialOfName(name) {
+  const m = /^calle-([a-z]+)-/.exec(String(name || '').toLowerCase());
+  return m && NAME_MAT[m[1]] ? NAME_MAT[m[1]] : null;
+}
+
 /**
  * The rule of a piece name (see PIECE_RULES), or {} for anything else.
  * @param {string} name @returns {{kind?: string, base?: string, remap?: Object, glow?: string}}
