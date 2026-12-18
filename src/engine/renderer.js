@@ -531,6 +531,7 @@ export function createRenderer(engine) {
     const shadows = q.shadows !== false;
     const cSteps = shadows && q.contactShadows !== false ? Math.min(32, Math.max(0, q.contactSteps | 0)) : 0;
     lp.f4('u_contact', cSteps, q.contactLength || 24, q.contactThickness || 12, q.contactStrength === undefined ? 0.8 : q.contactStrength);
+    lp.f1('u_trace', q.name === 'high' && (post.tracedShadows === undefined || post.tracedShadows > 0) ? 1 : 0);   // ssr.js / lighting.js
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE);

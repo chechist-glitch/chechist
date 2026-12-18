@@ -452,7 +452,8 @@ export function createOptions(engine, game, o = {}) {
   function listen() {
     if (listening) return;
     listening = true;
-    if ('autoQuality' in DEFAULTS) engine.autoQuality = !!values.autoQuality;
+    // (the game has just turned it on, unless the page says auto=0: then it stays off)
+    if ('autoQuality' in DEFAULTS) engine.autoQuality = !!engine.autoQuality && !!values.autoQuality;
     for (const t of ['keydown', 'keyup', 'mousedown', 'mouseup', 'wheel', 'contextmenu', 'mousemove', 'pointerdown', 'pointerup']) window.addEventListener(t, guard, true);
     window.addEventListener('pointerdown', wake, true);
     window.addEventListener('keydown', wake, true);
