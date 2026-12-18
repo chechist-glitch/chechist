@@ -22,6 +22,7 @@ import { PAL, GLOSS } from '../palette.js';
 import { FONT_TINY, FONT_SMALL, FONT_BOLD, FONT_TALL, FONT_DISPLAY } from '../font.js';
 import { M, LV, LIGHT, GLOWS, Rng, Slab, edges, glow, dim, led, neonText, spill, textSize, neonRamp } from './core.js';
 import { createSpriteData } from '../spritedata.js';
+import { recordBond } from './bond.js';
 import { BUILDING_GAP, FLOOR_H } from './buildings.js';
 import { makeBladeSign, makeAdPanel, AD_BRANDS, SIGN_TEXTS } from './signs.js';
 import { makeFireEscape } from './attachments.js';
@@ -176,21 +177,25 @@ function boxSign(s, x, y, text, gname, off, lv = 4) {
 // Segment floor plans
 // ---------------------------------------------------------------------------------------------------------
 
-/** Wall texture by style (colour only). */
+/** Wall texture by style (colour only), with its bond (bond.js). */
 function wallTex(s, w, h, style, R, rnd) {
   if (style === 'tile') {
     const size = rnd.pick([5, 6]);
     const joint = mix(R[2], R[1], 0.7);
+    recordBond(s, { kind: 'azulejo', x: 0, y: 0, w, h, bw: size, bh: size });
     for (let xx = size - 1; xx < w; xx += size) s.vline(xx, 0, h, { c: joint, atop: true });
     for (let yy = size - 1; yy < h; yy += size) s.hline(0, yy, w, { c: joint, atop: true });
     s.noise(0, 0, w, h, [{ sh: 0.25, atop: true }, null, null, null, { sh: -0.3, atop: true }], { scale: 3, seed: rnd.int(1, 9999) });
   } else if (style === 'ribbon' || style === 'curtain') {
+    recordBond(s, { kind: 'vidrio', x: 0, y: 0, w, h, bw: 8, bh: 37 });
     for (let xx = 3; xx < w; xx += 4) s.vline(xx, 0, h, { sh: (xx >> 2) & 1 ? 0.25 : -0.25, atop: true });
   } else {
-    const pw = rnd.pick([40, 48, 56]);
-    for (let py = 0; py < h; py += 37) {
+    // precast panels in courses, every other course shifted by half a panel
+    const pw = rnd.pick([40, 48, 56]), r0 = rnd.int(0, pw - 1), half = pw >> 1;
+    recordBond(s, { kind: 'panel', x: 0, y: 0, w, h, bw: pw, bh: 37, ox: (pw - r0) % pw, offset: half, joint: 'start' });
+    for (let py = 0, row = 0; py < h; py += 37, row++) {
       s.hline(0, py, w, { sh: -0.45, atop: true });
-      for (let px = rnd.int(0, pw); px < w; px += pw) s.vline(px, py, Math.min(37, h - py), { sh: -0.4, atop: true });
+      for (let px = (((r0 - (row & 1 ? half : 0)) % pw) + pw) % pw; px < w; px += pw) s.vline(px, py, Math.min(37, h - py), { sh: -0.4, atop: true });
     }
     s.noise(0, 0, w, h, [{ sh: 0.3, atop: true }, null, null, { sh: -0.3, atop: true }], { scale: 14, seed: rnd.int(1, 9999) });
   }

@@ -169,3 +169,29 @@ integer levels; the pieces of a stretch are cached by size and shared by its sto
 - `buildMarket(...).foundations`: `[{ id: 'cimiento-<building>', building, x0, x1, sprites }]`, one concrete band per
   front building at ground level (12 px below, 4 above), placed at load behind the ground storey: it is always there.
 - Test page: `src/dev/floors_entry.js` (struct=0 hides the structure).
+
+## 10. Walls in leaves and joint maps (src/art/city/bond.js, structure.js)
+For breaking walls brick by brick: every wall is a stack of layers at their own z, with air between them, and every
+wall area knows where its joints are.
+- Layers of a storey, front to back (px behind `zFacade`, `WALL_DZ` in structure.js): the SKIN = the facade of the
+  street (placed at load; its window cards sit at 8 / 10) -> the INNER LEAF `muro-bloque|ladrillo|panel-*` at 12 ->
+  the structure 14 .. 32 -> the ROOM-SIDE FINISH `muro-yeso|papel-*` at 35 -> the room (front card at 40 and
+  deeper). The two leaves come with the structure (`placeFloorRoom` / `placeFloorStructure`; `{ walls: false }`
+  leaves them out); their kinds are in the floor record: `floor.wall = { skin, inner, finish }`.
+- BOND = the joint map of a wall area, as a rule: `{ kind, x, y, w, h, bw, bh, offset, ox, oy, mortar, joint }`.
+  kind: ladrillo, bloque, azulejo, chapa, panel, vidrio, papel, enfoscado (no units). x y w h: the area in slab
+  texels (top-left origin); bw bh: unit size with its joint; offset: texels every odd course shifts left; ox oy:
+  shift at the origin; mortar: joint width; joint: 'end' (last column / row of each unit) or 'start'.
+- Where: `piece.bonds` (every area painted, in order) and `piece.bond` (the largest), also on the piece's
+  SpriteData (`sprite.bonds`). Placed sprites carry `kitBonds` + `kitTrim`: texel (fx, fy) of the sprite's frame is
+  texel (fx + kitTrim.x, fy + kitTrim.y) of the slab (atlas frames are trimmed; src/world/atlas.js sets both, and
+  the leaves / structure of floors.js set them with trim 0).
+- `bondAt(bonds, x, y)` -> `{ id, row, col, mortar, bond }` (id unique per unit within the piece; the last area
+  painted wins); `bondCell(bond, x, y)` for one area. Measured on the leaves: the rule matches the painted joints
+  on 99.6 % of the texels (the misses are the clipped units at the right / bottom border).
+- Facade painters with a bond: texBrick (ladrillo 8x4 running), texBlock (bloque 14x7, 18x9, 30x23 running),
+  texTile (azulejo 6x6 stack), texConcrete (panel 44..60 x 37 formwork), texCorrugated (chapa 24 x 46, 2 px laps),
+  texPlaster (enfoscado); tower shafts: tile (azulejo 5/6), ribbon / curtain (vidrio 8 x 37 between mullions),
+  panel / loggia (panel 40..56 x 37, every other course shifted half a panel).
+- Test page: `src/dev/floors_entry.js?cut=1` cuts the wall of every storey in steps (room, finish, structure,
+  inner leaf, skin).

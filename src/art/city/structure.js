@@ -9,6 +9,10 @@
 //   estructura-cable-*     cable trays with their cables (-bandeja), drooping loose bundles, junction boxes (-caja)
 //   estructura-escalera-*, estructura-ascensor-*   a piece of the stair core or the lift shaft, now and then
 //   cimiento-*             the foundation band of a building, at ground level: it stays when everything falls
+//   muro-*                 the LEAVES of the wall of every storey, each at its depth with air between them: the
+//                          inner leaf behind the skin (muro-bloque / -ladrillo / -panel) and the room-side finish
+//                          (muro-yeso / -papel). The skin itself is the facade of the street, placed at load.
+// Every wall area carries its bond (bond.js): the joint map src/destruct breaks along, brick by brick.
 // Every storey's structure is built lazily with its room (floors.js placeFloorRoom), in the thickness of the wall:
 // between the facade face and the front card of the room. The pieces of a stretch of facade are cached by size and
 // shared by its storeys (src/destruct copies a texture before cutting into it).
@@ -17,12 +21,15 @@
 //   pillarsOf(slot) -> [{ id, x }]                the columns of a storey (also stored in the floor records)
 //   linkSupports(floors)                          sets floor.supports: ids of the columns (or the foundation) under it
 //   makeFloorStructure(slot) -> { parts: [{ piece, x, y, dz, kind, id?, loose? }] }   dz: px behind slot.zFacade
-//   placeFloorStructure(engine, slot, o) -> { sprites, pieces, parts, remove() }
+//   placeFloorStructure(engine, slot, o) -> { sprites, pieces, parts, remove() }   with the two leaves of the wall
+//   makeWallLeaf(kind, w, h, variant) -> Piece   one storey of one leaf (also the skins, for test pages)
+//   WALL_DZ                                      the depth of every layer behind the facade face
 //   makeFoundation(id, w) -> Piece                anchor: bottom-left, 12 rows below the ground line
 
 import { mix } from '../pix.js';
 import { PAL, GLOSS } from '../palette.js';
 import { M, Rng, Slab, edges, placePiece, hashStr } from './core.js';
+import { recordBond } from './bond.js';
 import { parallax } from '../../constants.js';
 
 const RU = PAL.rust, ST = PAL.steel, CO = PAL.concrete;
@@ -237,6 +244,56 @@ export function makeFoundation(id, w) {
 
 const pick = (rnd, a) => a[rnd.int(0, a.length - 1)];
 
+/**
+ * A LEAF of the wall, one storey w x h, with its bond (bond.js). Inner leaves behind the skin: 'bloque' (concrete
+ * block), 'ladrillo' (brick), 'panel' (drywall boards); room side: 'yeso' (plaster), 'papel' (wallpaper strips);
+ * skins, for test pages: 'azulejo', 'chapa', 'vidrio'. Units on level 4, joints one level back (air between
+ * courses). Named 'muro-<kind>-<w>'. Anchor bottom-left.
+ */
+export function makeWallLeaf(kind, w, h, variant = 0) {
+  return cached('muro:' + kind + ':' + w + ':' + h + ':' + variant, () => {
+    const rnd = new Rng(hashStr('muro' + kind + w + h + variant));
+    const b = new Slab('muro-' + kind + '-' + w, w, h);
+    const s = b.s;
+    const unit = (C, g) => (cx, cy, cw, ch, col, row, r) => s.rect(cx, cy, Math.max(1, cw - 1), Math.max(1, ch - 1), { c: C[r > 0.82 ? 3 : r < 0.18 ? 1 : 2], h: 4, g, e: 0 });
+    const masonry = (bk, C, Mo, bw, bh, offset, g) => {
+      s.rect(0, 0, w, h, { c: Mo, h: 3, g, e: 0 });
+      s.bricks(0, 0, w, h, bw, bh, unit(C, g), { seed: rnd.int(1, 9999), offset: bw ? offset / bw : 0 });
+      recordBond(s, { kind: bk, x: 0, y: 0, w, h, bw, bh, offset });
+    };
+    if (kind === 'bloque') masonry('bloque', CO, mix(CO[0], CO[1], 0.4), 16, 8, 8, GLOSS.concrete);
+    else if (kind === 'ladrillo') masonry('ladrillo', PAL.brick, mix(PAL.brick[0], CO[1], 0.6), 8, 4, 4, GLOSS.concrete);
+    else if (kind === 'azulejo') masonry('azulejo', PAL.tileWhite, mix(PAL.tileWhite[0], CO[0], 0.5), 6, 6, 0, GLOSS.tile);
+    else if (kind === 'panel' || kind === 'chapa' || kind === 'vidrio') {
+      const [bw, C, lv] = kind === 'panel' ? [48, PAL.paper, 4] : kind === 'chapa' ? [24, PAL.steel, 5] : [8, PAL.glass, 2];
+      s.rect(0, 0, w, h, { c: C[2], h: lv, g: kind === 'vidrio' ? GLOSS.glass : GLOSS.metal, e: 0 });
+      for (let x = bw - 1; x < w; x += bw) s.vline(x, 0, h, { c: C[0], h: lv - 1, e: 0 });
+      if (kind === 'chapa') for (let x = 1; x < w; x += 4) s.vline(x, 0, h, { c: C[3], h: lv, e: 0 });
+      if (kind === 'panel') for (let x = 3; x < w; x += bw) for (let y = 6; y < h; y += 16) s.px(x, y, { c: C[0], h: lv, e: 0 }).px(x + bw - 8, y, { c: C[0], h: lv, e: 0 });
+      recordBond(s, { kind, x: 0, y: 0, w, h, bw, bh: h });
+    } else if (kind === 'papel') {
+      const P = rnd.pick([PAL.plaster, PAL.burgundy, PAL.olive, PAL.denim]), bw = 24;
+      s.rect(0, 0, w, h, { c: mix(P[2], PAL.paper[3], 0.4), h: 4, g: GLOSS.cloth, e: 0 });
+      const motif = rnd.int(0, 2);
+      for (let x = 0; x < w; x++) for (let y = 0; y < h; y++) {
+        const on = motif === 0 ? (x % 6) < 2 : motif === 1 ? ((x + y) % 8 === 0 || (x - y + 64) % 8 === 0) : ((x % 8) === 3 && (y % 8) === 3);
+        if (on) s.px(x, y, { c: mix(P[1], PAL.paper[2], 0.3), h: 4, g: GLOSS.cloth, e: 0 });
+      }
+      for (let x = bw - 1; x < w; x += bw) s.vline(x, 0, h, { c: mix(P[1], PAL.coat[1], 0.3), h: 4, e: 0 });
+      s.rect(0, h - 4, w, 4, { c: M.wood[1], h: 5, g: GLOSS.wood, e: 0 });                    // skirting
+      recordBond(s, { kind: 'papel', x: 0, y: 0, w, h, bw, bh: h });
+    } else {
+      s.rect(0, 0, w, h, { c: mix(PAL.paper[3], CO[2], 0.4), h: 4, g: GLOSS.concrete, e: 0 });
+      s.noise(0, 0, w, h, [{ sh: -0.25, atop: true }, null, null, { sh: 0.2, atop: true }], { scale: 9, seed: rnd.int(1, 9999) });
+      s.rect(0, h - 4, w, 4, { c: mix(PAL.paper[2], CO[1], 0.5), h: 5, e: 0 });
+      recordBond(s, { kind: 'enfoscado', x: 0, y: 0, w, h, bw: 0, bh: 0 });
+    }
+    s.noise(0, 0, w, h, [{ sh: -0.3, atop: true }, null, null, null], { scale: 11, seed: rnd.int(1, 9999) });
+    edges(s);
+    return b.done();
+  });
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // The structure of a storey
 // ---------------------------------------------------------------------------------------------------------
@@ -265,20 +322,31 @@ export function linkSupports(floors) {
   return floors;
 }
 
-// depth (px behind the facade face) of every element, front to back: all in front of the room's front card
-const DZ = { ferralla: 4, cable: 5, forjado: 7, caja: 8, pilar: 9, viga: 11, malla: 12, bandeja: 15, tubo: 17, conducto: 20, nucleo: 23 };
+// depth (px behind the facade face) of every layer, front to back. In front of the inner leaf: the window cards
+// of the facades (towers 8, plinths 10); behind the room-side finish: the room (its front card at 40 and deeper).
+const DZ = { bloque: 12, ferralla: 14, cable: 15, forjado: 16, caja: 17, pilar: 18, viga: 20, malla: 21, bandeja: 24, tubo: 26, conducto: 29, nucleo: 32, yeso: 35 };
+/** Depth of every layer of a storey's wall behind the facade face (world px). */
+export const WALL_DZ = Object.freeze({ ...DZ });
 
 /**
  * The structure of one storey, as parts to place (see the header). Same slot as makeFloorRoom.
- * @param {Object} slot  { id, x0, x1, y0, y1, seed, pillars?, core? } world px; core: 'escalera' | 'ascensor' | null
+ * @param {Object} slot  { id, x0, x1, y0, y1, seed, pillars?, core?, wall? } world px; core: 'escalera' | 'ascensor' |
+ *        null; wall: { inner, finish } the kinds of the two leaves (default 'bloque', 'yeso')
+ * @param {{walls?: boolean}} [o]  walls: false = without the two leaves
  * @returns {{parts: Array<{piece: Object, x: number, y: number, dz: number, kind: string, id?: string, loose?: boolean}>}}
  */
-export function makeFloorStructure(slot) {
+export function makeFloorStructure(slot, o = {}) {
   const rnd = new Rng(slot.seed || hashStr(slot.id));
   const X0 = slot.x0, W = Math.max(30, Math.round(slot.x1 - slot.x0)), Y0 = slot.y0, H = Math.max(50, Math.round(slot.y1 - slot.y0));
   const v = (slot.seed || 1) % 2;
   const parts = [];
   const add = (piece, x, y, kind, o = {}) => parts.push({ piece, x, y, dz: DZ[o.dz || kind], kind, ...o.extra });
+  // the leaves of the wall: inner leaf behind the skin, finish on the room side
+  if (o.walls !== false) {
+    const wl = slot.wall || {};
+    add(makeWallLeaf(wl.inner || 'bloque', W, H, v), X0, Y0, 'muro', { dz: 'bloque', extra: { id: slot.id + '-muro-' + (wl.inner || 'bloque') } });
+    add(makeWallLeaf(wl.finish || 'yeso', W, H, v), X0, Y0, 'muro', { dz: 'yeso', extra: { id: slot.id + '-muro-' + (wl.finish || 'yeso') } });
+  }
   // the slab under the storey, its mesh, the beam under the ceiling
   add(makeSlabEdge(W, v), X0, Y0 - 8, 'forjado');
   add(makeMesh(W, v), X0, Y0 - 3, 'ferralla', { dz: 'malla' });
@@ -310,7 +378,7 @@ export function makeFloorStructure(slot) {
 /**
  * Build the structure of one storey in the scene (lazily, the first time its facade opens).
  * @param {Object} engine  the engine (or its scene) @param {Object} slot  a floor record (floors.js)
- * @param {{layer?: Object}} [o]  layer: default the scene layer 'facade'
+ * @param {{layer?: Object, walls?: boolean}} [o]  layer: default the scene layer 'facade'; walls: false = without the leaves
  * @returns {{sprites: Object[], pieces: Object[], parts: Object[], remove: Function}}  parts: [{ kind, id, loose,
  *          sprites }]; every sprite carries structure = { floor: slot.id, kind, id, loose }
  */
@@ -318,11 +386,11 @@ export function placeFloorStructure(engine, slot, o = {}) {
   const scene = engine.scene || engine;
   const layer = o.layer || scene.layers.find((l) => l.name === 'facade');
   const p = parallax(layer.z), zF = slot.zFacade === undefined ? layer.z : slot.zFacade;
-  const { parts } = makeFloorStructure(slot);
+  const { parts } = makeFloorStructure(slot, o);
   const sprites = [], out = [];
   for (const q of parts) {
     const r = placePiece(layer, q.piece, q.x * p, q.y * p, { dz: zF - layer.z + q.dz, scale: p, lights: false });
-    for (const s of r.sprites) s.structure = { floor: slot.id, kind: q.kind, id: q.id, loose: !!q.loose };
+    for (const s of r.sprites) { s.structure = { floor: slot.id, kind: q.kind, id: q.id, loose: !!q.loose }; if (q.piece.bonds) { s.kitBonds = q.piece.bonds; s.kitTrim = { x: 0, y: 0 }; } }
     sprites.push(...r.sprites);
     out.push({ kind: q.kind, id: q.id, loose: !!q.loose, sprites: r.sprites });
   }

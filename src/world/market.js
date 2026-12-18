@@ -312,14 +312,18 @@ export function buildMarket(engine) {
     foundations.push({ id: 'cimiento-' + id, building: id, x0: u0 / pF, x1: (u0 + W) / pF, sprites: h.sprites });
   };
   // the storeys of a front building, plinth and shaft (descriptions only: placeFloorRoom builds one on demand)
-  const addFloors = (id, u0, W, nBase, tw, doubles) => {
+  // the leaves of the walls (structure.js): the facade's bond kind and the inner leaf, by plinth style / shaft style
+  const WALL_OF = { tenement: ['panel', 'ladrillo'], tile: ['azulejo', 'bloque'], workshop: ['chapa', 'bloque'], galeria: ['azulejo', 'ladrillo'],
+    plaster: ['enfoscado', 'ladrillo'], glass: ['vidrio', 'panel'], panel: ['panel', 'bloque'], loggia: ['panel', 'bloque'], ribbon: ['vidrio', 'panel'], curtain: ['vidrio', 'panel'] };
+  const wallOf = (style) => { const [skin, inner] = WALL_OF[style] || ['panel', 'bloque']; return { skin, inner }; };
+  const addFloors = (id, u0, W, nBase, tw, doubles, style) => {
     const K = FLOOR_KINDS_OF[id] || FLOOR_KINDS_OF.closer;
     floors.push(...floorSlots({ id: id + '-base', building: id, x0: u0 / pF, x1: (u0 + W) / pF, y: GROUND_H / pF, floorH: FLOOR_H / pF, floors: nBase,
-      zFacade: LAYER_Z.facade, depth: 150, kinds: (f, r) => K.first[f - 1] || r.pick(K.base), skip: (f) => (f === 1 ? doubles : null) }));
+      zFacade: LAYER_Z.facade, depth: 150, kinds: (f, r) => K.first[f - 1] || r.pick(K.base), skip: (f) => (f === 1 ? doubles : null), wall: wallOf(style) }));
     let next = nBase + 1;
     tw.segs.forEach((s, i) => {
       floors.push(...floorSlots({ id: id + '-t' + i, building: id, x0: s.x0 / pF, x1: s.x1 / pF, y: s.y0 / pF, floorH: (s.floorH || FLOOR_H) / pF, floors: s.floors,
-        zFacade: LAYER_Z.facade + s.dz, depth: 140, firstFloor: next, kinds: K.tower }));
+        zFacade: LAYER_Z.facade + s.dz, depth: 140, firstFloor: next, kinds: K.tower, wall: wallOf(s.style) }));
       next += s.floors;
     });
   };
@@ -336,7 +340,7 @@ export function buildMarket(engine) {
       const sg = sh.info.segments[h.seg];
       A.add(facade, h.sd, { x: u0 + t.x0 + sg.x0 + h.x, y: y0 + sg.y1 - h.y, ax: h.sd.w / 2, ay: 0, dz: t.dz + sg.dz - 14, blend: 'add', holo: 1, emissive: 1.25, order: 2 });
     }
-    return { x0: u0 + t.x0, x1: u0 + t.x1, top: y0 + sh.info.h, segs: sh.info.segments.map((s) => ({ x0: u0 + t.x0 + s.x0, x1: u0 + t.x0 + s.x1, y0: y0 + s.y0, y1: y0 + s.y1, dz: t.dz + s.dz, floors: s.floors, floorH: sh.info.floorH })), dz: t.dz };
+    return { x0: u0 + t.x0, x1: u0 + t.x1, top: y0 + sh.info.h, segs: sh.info.segments.map((s) => ({ x0: u0 + t.x0 + s.x0, x1: u0 + t.x0 + s.x1, y0: y0 + s.y0, y1: y0 + s.y1, dz: t.dz + s.dz, floors: s.floors, floorH: sh.info.floorH, style: s.style })), dz: t.dz };
   };
   for (const d of FRONT) {
     if (d.alley) u += d.alley;
@@ -367,7 +371,7 @@ export function buildMarket(engine) {
     const tw = tower(d, b, u, d.id === 'b1' || d.id === 'b3' || d.id === 'b5' ? 1 : 0);
     front.push({ ...d, u0: u, u1: u + W, x0: u / pF, x1: (u + W) / pF, h: b.h, tower: tw });
     foundation(d.id, u, W);
-    addFloors(d.id, u, W, b.info.floors - 1, tw, segs.filter((g) => g.t === 'slot' && g.h > GROUND_H).map((g) => [(u + g.x) / pF, (u + g.x + g.w) / pF]));
+    addFloors(d.id, u, W, b.info.floors - 1, tw, segs.filter((g) => g.t === 'slot' && g.h > GROUND_H).map((g) => [(u + g.x) / pF, (u + g.x + g.w) / pF]), d.style);
     u += W;
   }
   // the closer on the left (beyond the frames of the static views): a plain plinth with its kit ground storey
@@ -378,7 +382,7 @@ export function buildMarket(engine) {
     A.place(facade, b, u0, 0, { lights: strongest(b, 2, (l) => l.tag === 'shop' || l.tag === 'sign'), radiusGain: 1.4, gap: gapFor(b) });
     front.unshift({ ...d, u0, u1: FRONT_U0, x0: u0 / pF, x1: FRONT_U0 / pF, h: b.h, tower: tower(d, b, u0, 0) });
     foundation('closer', u0, b.w);
-    addFloors('closer', u0, b.w, b.info.floors - 1, front[0].tower, []);
+    addFloors('closer', u0, b.w, b.info.floors - 1, front[0].tower, [], d.style);
   }
   linkSupports(floors);
   const F = (id) => front.find((f) => f.id === id);
