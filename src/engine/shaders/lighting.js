@@ -136,7 +136,17 @@ void main() {
   // specular: Blinn-Phong
   vec3 V = normalize(cameraPos() - P);
   vec3 H = normalize(Ld + V);
-  float spec = pow(max(dot(N, H), 0.0), mix(8.0, 128.0, gloss)) * gloss * step(0.0, ndl) * u_lmisc.x * g0.a;
+  float sexp = mix(8.0, 128.0, gloss);
+  float spec = pow(max(dot(N, H), 0.0), sexp) * gloss * step(0.0, ndl) * u_lmisc.x * g0.a;
+  if (u_lmisc.z > 0.0) {
+    // look 2: energy-normalised lobe (tight highlights on metal / glass / water are brighter, not just smaller),
+    // Schlick fresnel (grazing light on the wet ground flares), and wet surfaces darken their diffuse (water
+    // fills the pores: the colour deepens while the highlight takes the light)
+    float fres = 0.04 + 0.96 * pow(1.0 - clamp(dot(H, V), 0.0, 1.0), 5.0);
+    float norm = (sexp + 8.0) / 40.0;
+    spec = mix(spec, spec * norm * (0.35 + 2.2 * fres), u_lmisc.z);
+    alb *= mix(1.0, 1.0 - 0.35 * smoothstep(0.55, 0.95, gloss), u_lmisc.z);
+  }
 
   float sh = 1.0, cs = 1.0;
   if (u_lcone.z > 0.5) {

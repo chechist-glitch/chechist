@@ -1,0 +1,208 @@
+// AZAHAR dev - PLAYABLE STREET: the night market (src/world/market.js) with the player, the camera director, the
+// placeholder weapon and the twelve shops of the street, each with its walk-in room (makeRoom of the interiors kit,
+// ref/interiores/CONTRATO.md).
+//
+// Controls (H shows / hides a help panel): A / D or arrows walk, Shift runs, Space / K jumps, S / down crouches.
+//           MOUSE AIMS (src/game/aim.js): the sight follows it, the player turns to it, the left button fires the
+//           active weapon or power at it (held: charge), the right button throws a grenade to the point under it.
+//           E (or W / up) at a shop door goes in, E (or S / down) at the door comes out.
+//           ARSENAL (src/game/arsenal.js): 0 the carbine, 1..6 the POWERS (src/destruct/powers.js), 7 8 9 the
+//           physical weapons (src/game/physical.js), the wave and the saw on the wheel; the same digit again = the
+//           carbine; mouse wheel, Tab / Q walk the list. Keys only: UP aims up, DOWN in the air aims down.
+//           Gamepad: left stick, A jump, X / RT fire, B / LT run, right stick aims, RB / LB weapons, Y grenade.
+//           G throws a grenade at the shop in front (src/destruct/game.js). (dev) T = test explosion.
+//
+// URL parameters
+//   x=<world x>|door|door:<shop id>   start position (default 620; door = a little left of the bar's door)
+//   q=low|medium|high  quality preset
+//   script=<name>      drive the input with a recorded script (tour | cine | enter | armas), deterministic
+//   manual=1           do not start the real-time loop (captures: window.__azahar.at(t) advances and draws)
+//   hud=1              stats line
+//   cam=k:v,..  pl=k:v,..  gun=k:v,..   tuning overrides (DIRECTOR_TUNING / PLAYER_TUNING / WEAPON_TUNING)
+//   warm=0             skip the warm-up sweep of the street at load (game.warm)
+//   rooms=0            keep the street's placeholder rooms (no walk-in rooms; to compare costs)
+//   roomLights=<n>     lights of a room that stay on seen from the street (default 2); roomShadows=1: with shadows
+//
+// window.__azahar = { engine, game, info, at(t) } ; at(t) advances the simulation to time t (never backwards),
+// draws that frame and returns engine.stats. window.__ready = true after the first frame.
+//
+// Playable single-file build:  node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html --out dist/play.html
+
+import { createEngine, clampAspect } from '../engine/index.js';
+import { buildMarket } from '../world/market.js';
+import { createGame } from '../game/game.js';
+import { makeRoom } from '../art/city/interiors.js';
+import { placePiece } from '../art/city/core.js';
+import { makeCrates, makePallet } from '../art/city/props.js';
+import { attachDestruction } from '../destruct/game.js';
+import { attachPowers } from '../destruct/powers.js';
+import { attachPhysicalWeapons } from '../game/physical.js';
+
+/** Weapon picks of the recorded scripts: [time, arsenal id]. */
+export const PICKS = {
+  armas: [[0.2, 'arpon'], [3.6, 'iman'], [6.0, 'mazo'], [7.8, 'onda'], [9.0, 'sierra']],
+};
+
+/** Recorded input scripts: (t) => held actions. */
+export const SCRIPTS = {
+  // the camera tour: stand, run right with a jump, stop (the roll swings back), stand still (the focus racks to
+  // the most interesting thing nearby), shoot a burst
+  tour: (t) => ({
+    right: t > 0.8 && t < 3.0, run: t > 0.8 && t < 3.0,
+    jump: t > 1.75 && t < 2.05,
+    shoot: t > 4.6 && t < 5.25,
+  }),
+  // the camera reel (x=560): walk, run right and jump the crates, stop (the dutch settles, the focus racks, the
+  // camera cranes down), turn round and run back with a jump (the dutch swings over), hold the trigger two seconds
+  cine: (t) => ({
+    right: t > 0.5 && t < 3.3, run: (t > 1.3 && t < 3.3) || (t > 6.0 && t < 7.4),
+    jump: (t > 1.95 && t < 2.3) || (t > 6.6 && t < 6.85),
+    left: t > 6.0 && t < 7.4,
+    shoot: t > 8.0 && t < 10.0,
+  }),
+  // (x=700) the physical weapons, one after the other (the weapon picks are in PICKS.armas): harpoon into a post,
+  // harpoon up into the wall and swing, magnet held and thrown, hammer charged, wave, saw disc
+  armas: (t) => ({
+    shoot: (t > 0.4 && t < 0.5) || (t > 1.6 && t < 3.0) || (t > 3.8 && t < 5.4) || (t > 6.1 && t < 7.2) || (t > 8.0 && t < 8.1) || (t > 9.1 && t < 9.2),
+    up: t > 1.5 && t < 1.75,
+    right: t > 2.0 && t < 2.6,
+  }),
+  // (x=door) walk to the bar's door, go in (the door opens, the wall fades, the focus racks to the back of the
+  // room), walk along the bar and back to the door, come out
+  enter: (t) => ({
+    right: (t > 0.2 && t < 0.53) || (t > 3.0 && t < 3.5),
+    up: t > 1.0 && t < 1.1,
+    left: t > 4.2 && t < 4.7,
+    down: t > 5.4 && t < 5.5,
+  }),
+};
+
+function main() {
+  const params = new URLSearchParams(location.search);
+  const num = (k, d) => (params.has(k) && isFinite(Number(params.get(k))) ? Number(params.get(k)) : d);
+  document.body.style.cssText = 'margin:0;background:#000;overflow:hidden;';
+  const app = document.getElementById('app') || document.body;
+  const canvas = document.createElement('canvas');
+  canvas.style.cssText = 'position:absolute;display:block;';
+  app.appendChild(canvas);
+  const hud = document.createElement('div');
+  hud.style.cssText = 'position:absolute;left:6px;top:4px;color:#9fb;font:11px monospace;text-shadow:0 0 2px #000;pointer-events:none;';
+  if (params.get('hud') === '1') app.appendChild(hud);
+
+  let engine;
+  try { engine = createEngine(canvas); } catch (e) { app.textContent = e.userMessage || String(e); app.style.color = '#fff'; throw e; }
+  if (params.get('q')) engine.setQuality(params.get('q'));
+  const info = buildMarket(engine);
+  const scene = engine.scene;
+
+
+  // ---- things to jump on (crates and pallets on the play plane) and their colliders
+  const play = scene.layers.find((l) => l.name === 'play');
+  const solids = [];
+  const obstacle = (piece, X) => {
+    placePiece(play, piece, X, 0, { caster: 0, lights: false });
+    const x0 = X - (piece.ax || 0), top = piece.h - 6;
+    solids.push({ x0: x0 + 2, x1: x0 + piece.w - 2, y0: 0, y1: top });
+  };
+  obstacle(makeCrates(31, { w: 40 }), 760);
+  obstacle(makePallet(8, { load: 'empty' }), 1010);
+  obstacle(makeCrates(44, { w: 52 }), 1240);
+
+  // the walkable street: from the first shop to the last one (the ground of market.js runs -1024 .. 2560)
+  const shops = info.shops;
+  const x0 = shops[0].x0 - 60, x1 = shops[shops.length - 1].x1 + 60;
+  const pois = [];
+  if (info.anchors && info.anchors.alley) pois.push({ x: info.anchors.alley[0], z: info.anchors.alley[2] + 60, weight: 1.4, r: 220 });
+  for (const s of shops) pois.push({ x: (s.x0 + s.x1) / 2, z: 38.4 + Math.min(110, s.maxDepth * 0.5), weight: 1, r: 160 });
+  const doorAt = (id) => { const s = shops.find((q) => q.id === id) || shops[0]; return s.doorX + s.doorW / 2 - 34; };
+  const xp = params.get('x') || '';
+  const startX = xp === 'door' ? doorAt('shop7') : xp.startsWith('door:') ? doorAt(xp.slice(5)) : num('x', 620);
+
+  // tuning from the URL: cam=pitch:9,dutch:2 (DIRECTOR_TUNING keys), pl=run:230 (PLAYER_TUNING), gun=rate:6
+  const tuneOf = (k) => {
+    const T = {};
+    for (const kv of (params.get(k) || '').split(',')) { const [a, b] = kv.split(':'); if (a && b !== undefined && isFinite(+b)) T[a] = +b; }
+    return T;
+  };
+  const game = createGame(engine, {
+    tune: { camera: tuneOf('cam'), player: tuneOf('pl'), weapon: tuneOf('gun') },
+    world: { solids, x0, x1 },
+    start: { x: startX },
+    shops: params.get('rooms') === '0' ? [] : shops, makeRoom, cutaways: info.cutaways, doors: info.doors, placeholders: info.rooms, pois,
+    roomTune: { streetLights: num('roomLights', 2), streetShadows: params.get('roomShadows') === '1' },
+    bounds: { x0: x0 + 200, x1: x1 - 200 },
+  });
+  const destruct = attachDestruction(engine, game);     // the street breaks (bullets, grenades, explosions)
+  // the powers register themselves in the arsenal (1..6; their own picker, keys and HUD stay off)
+  if (!game.arsenal) throw new Error('play: the game has no arsenal');
+  const powers = attachPowers(engine, game, destruct, { arsenal: true });
+  const gear = attachPhysicalWeapons(engine, game, destruct);   // 7 harpoon, 8 magnet, 9 hammer; wave and saw on the wheel
+  // the sight finds what is under it at its own depth (the nearest destructible texel along the view ray)
+  game.aim.pick = (cx, cy) => destruct.destruct.pick(cx, cy);
+  // right button: a grenade lobbed to the point under the sight, going off where it lands
+  game.secondary = (c) => {
+    const T = c.target, hx = c.x, hy = c.y, hz = c.z - 2;
+    const d = Math.hypot(T.x - hx, T.y - hy), tf = Math.max(0.45, Math.min(1.1, d / 520)), G = 412;
+    destruct.destruct.throwGrenade({ x: hx, y: hy, z: hz, vx: (T.x - hx) / tf, vy: (T.y - hy) / tf + 0.5 * G * tf, vz: (T.z - hz) / tf,
+      fuse: tf + 0.6, contact: true, energy: destruct.grenade.energy, radius: destruct.grenade.radius });
+    game.cameraHit({ shake: 0.06, zoom: 0.01 });
+  };
+  const script = params.get('script');
+  if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
+  if (script && PICKS[script]) {
+    const picks = PICKS[script].slice();
+    game.abilities.push({ name: 'picks', update() { while (picks.length && picks[0][0] <= game.time) game.arsenal.select(picks.shift()[1]); } });
+  }
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'KeyT') { const p = game.player; game.weapon.explode(p.x + p.facing * 60, 20); }
+  });
+
+  function layout() {
+    const ww = window.innerWidth, wh = window.innerHeight;
+    const aspect = clampAspect(ww / wh);
+    let w = ww, h = Math.round(ww / aspect);
+    if (h > wh) { h = wh; w = Math.round(wh * aspect); }
+    canvas.style.left = Math.floor((ww - w) / 2) + 'px';
+    canvas.style.top = Math.floor((wh - h) / 2) + 'px';
+    engine.resize(w, h, window.devicePixelRatio || 1);
+  }
+  layout();
+  window.addEventListener('resize', layout);
+
+  window.__azahar = {
+    engine, game, info, destruct, powers, gear,
+    /** draw calls / lonchas / CPU ms the player (puppet + shots + fill light) adds to the current frame */
+    cost() {
+      game.draw();
+      const a = { ...engine.stats };
+      game.avatar.layer.visible = false; game.weapon.layer.visible = false; game.avatar.fill.enabled = false;
+      game.draw();
+      const b = { ...engine.stats };
+      game.avatar.layer.visible = true; game.weapon.layer.visible = true; game.avatar.fill.enabled = true;
+      game.draw();
+      return { drawCalls: a.drawCalls - b.drawCalls, lonchas: a.lonchas - b.lonchas, lights: a.lights - b.lights, cpuMs: a.frameMs - b.frameMs };
+    },
+    at(t) {
+      if (t > game.time) game.advance(t - game.time);
+      game.draw();
+      return { ...engine.stats, glError: engine.gl.getError(), phase: game.rooms.phase, state: game.player.state, x: game.player.x, y: game.player.y };
+    },
+  };
+  if (params.get('warm') !== '0') game.warm();
+  game.draw();
+  const s = engine.stats;
+  console.log('[play] shops', shops.map((q) => q.id + ' door ' + q.doorX + '+' + q.doorW).join(', '));
+  const lm = engine.renderer.lens;
+  console.log(`[play] lens margins ${lm.marginX.toFixed(2)} x ${lm.marginY.toFixed(2)} (reserved for the director)`);
+  console.log(`[play] ${s.width}x${s.height} drawCalls=${s.drawCalls} sprites=${s.sprites} lonchas=${s.lonchas} lights=${s.lights} cpuMs=${s.frameMs.toFixed(2)} glError=${engine.gl.getError()}`);
+  window.__ready = true;
+  if (params.get('manual') !== '1') {
+    game.start();
+    if (hud.parentNode) setInterval(() => {
+      const st = engine.stats, p = game.player;
+      hud.textContent = `${st.width}x${st.height} cpu ${st.frameMs.toFixed(1)} ms draws ${st.drawCalls} lonchas ${st.lonchas} lights ${st.lights} | ${p.state} x ${p.x.toFixed(0)} ${game.rooms.phase}`;
+    }, 250);
+  }
+}
+
+main();

@@ -16,6 +16,7 @@
 import { createSpriteData } from '../art/spritedata.js';
 import { PAL, GLOSS } from '../art/palette.js';
 import { Slab, Rng, M, LV, edges, flattenPiece, pieceLights, pieceFx, placePiece } from '../art/city/core.js';
+import { makeInterior, INTERIOR_KINDS } from '../art/city/interiors.js';
 import { grime } from '../art/city/fixtures.js';
 import { paintWindow, paintDoor, paintShutter, paintPorthole, WINDOW_STATES, WINDOW_KINDS } from '../art/city/windows.js';
 import { makeNeonSign, makeOpenNeon, makeBladeSign, makeLightbox, makeLedTicker, makeArrowSign, makePharmacyCross, makeAdPanel,
@@ -686,6 +687,18 @@ export function sheetCheck() {
   return { check: card(makeHydrant(1), ['flat']) };
 }
 
+/** Shop interiors (interiors.js): the whole set, then every card of it alone. */
+function familyInteriors() {
+  const out = [];
+  for (const kind of INTERIOR_KINDS) {
+    const p = makeInterior(kind, 11, { w: 120 });
+    if (!p) continue;
+    out.push([`interior-${kind}`, p]);
+    for (const c of [{ piece: { ...p, parts: undefined } }, ...p.parts]) out.push([c.piece.name, { ...c.piece, parts: undefined }]);
+  }
+  return out;
+}
+
 // Per family: sheetX (all four panels), sheetXFlat, sheetXNight, sheetXLayers (levels + oblique).
 const mk = (family, views) => () => cards(family(), views);
 
@@ -748,6 +761,9 @@ export const sheetWindows = mk(familyWindows, V4);
 export const sheetWindowsFlat = mk(familyWindows, ['flat']);
 export const sheetWindowsNight = mk(familyWindows, ['night']);
 export const sheetWindowsLayers = mk(familyWindows, ['levels', 'oblique']);
+
+export const sheetInteriors = mk(familyInteriors, ['night']);
+export const sheetInteriorsFlat = mk(familyInteriors, ['flat']);
 
 /** Default export of the tool: a small overview. */
 export const previewSprites = () => cards(familyWindows(), V3);

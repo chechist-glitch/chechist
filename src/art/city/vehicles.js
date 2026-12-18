@@ -10,6 +10,7 @@
 
 import { PAL, GLOSS } from '../palette.js';
 import { FONT_TINY, FONT_SMALL, FONT_BOLD } from '../font.js';
+import { lifeText } from '../../life/texts.js';
 import { M, LIGHT, GLOWS, Rng, Slab, glow, dim, led, plate, revolveH } from './core.js';
 import { graffiti, sticker, rustRun } from './fixtures.js';
 import { backing, facing } from './props.js';
@@ -148,7 +149,7 @@ export function makeCar(seed, o = {}) {
     if (roof === 'taxi' && lit) t.light(71, 5, { color: LIGHT.amber, intensity: 0.6, radius: 44, dz: -8, tag: 'sign' });
   });
   if (roof === 'taxi') {
-    b.s.text('TAXI', X(71), 4, { font: FONT_TINY, mat: lit ? { c: IR[0], e: dim(GLOWS.amber[0], 0.25), h: 8 } : { c: IR[0], e: 0, h: 8 }, align: 'center' });
+    b.s.text(lifeText('taxi'), X(71), 4, { font: FONT_TINY, mat: lit ? { c: IR[0], e: dim(GLOWS.amber[0], 0.25), h: 8 } : { c: IR[0], e: 0, h: 8 }, align: 'center' });
     led(b.s, X(107), 22, lit ? 'green' : 'red', 7);
   }
   backing(b, o.depth === undefined ? 5 : o.depth);
@@ -159,13 +160,15 @@ export function makeCar(seed, o = {}) {
 // Van
 // ---------------------------------------------------------------------------------------------------------
 
-/** Van liveries (invented firms); the last one is a plain van that collects graffiti. */
+/** Van liveries (invented firms); the last one is a plain van that collects graffiti. The words are in
+ *  src/life/texts.js (Spanish / Japanese and glyphs): ice, a removals firm, fish, night bread, a locksmith. */
+const VAN_NAMES = lifeText('vanNames'), VAN_SUBS = lifeText('vanSubs');
 export const VAN_LIVERIES = [
-  { name: 'HIELO POLAR', sub: 'CUBITOS Y BARRAS', body: 'paintWhite', band: 'paintBlue', icon: 'flake' },
-  { name: 'TRANSPORTES LUNA', sub: 'MUDANZAS 24H', body: 'paintCream', band: 'paintRed', icon: 'moon' },
-  { name: 'FRÍO NORTE', sub: 'PESCADO FRESCO', body: 'metalPale', band: 'paintTeal', icon: 'fish' },
-  { name: 'PAN DE NOCHE', sub: 'REPARTO DIARIO', body: 'paintYellow', band: 'paintBlack', icon: 'loaf' },
-  { name: 'CERRAJERO', sub: 'URGENCIAS', body: 'paintBlack', band: 'paintYellow', icon: 'key' },
+  { name: VAN_NAMES[0], sub: VAN_SUBS[0], body: 'paintWhite', band: 'paintBlue', icon: 'flake' },
+  { name: VAN_NAMES[1], sub: VAN_SUBS[1], body: 'paintCream', band: 'paintRed', icon: 'moon' },
+  { name: VAN_NAMES[2], sub: VAN_SUBS[2], body: 'metalPale', band: 'paintTeal', icon: 'fish' },
+  { name: VAN_NAMES[3], sub: VAN_SUBS[3], body: 'paintYellow', band: 'paintBlack', icon: 'loaf' },
+  { name: VAN_NAMES[4], sub: VAN_SUBS[4], body: 'paintBlack', band: 'paintYellow', icon: 'key' },
   { name: null, body: 'metal', band: 'paintBlack', icon: null },
 ];
 
@@ -280,7 +283,7 @@ export function makeVan(seed, o = {}) {
 // Scooter
 // ---------------------------------------------------------------------------------------------------------
 
-const BOX_WORDS = ['YA VOY', 'RAYO', 'PIDE', 'VUELA', 'CALDO'];
+const BOX_WORDS = lifeText('boxWords');      // (src/life/texts.js)
 
 /**
  * A step-through scooter on its stand, 80 x 54. `delivery` bolts a courier box with a lit strip on the rack.

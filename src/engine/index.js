@@ -117,6 +117,7 @@ export function createEngine(canvas, opts = {}) {
   const texOf = new WeakMap();
   let scratch = new Uint8Array(4096);
   let mins = new Uint8Array(4096);
+  let codes = new Int16Array(4096), solids = new Uint8Array(4096);   // buildRelief's window (grown on demand)
   let cssW = canvas.clientWidth || 640, cssH = canvas.clientHeight || 360, dpr = 1;
   let lost = false;
   const tmp = { x: 0, y: 0 };
@@ -170,33 +171,46 @@ export function createEngine(canvas, opts = {}) {
       const ax0 = Math.max(x0 - 2, fx0), ay0 = Math.max(y0 - 2, fy0), ax1 = Math.min(x1 + 2, fx1), ay1 = Math.min(y1 + 2, fy1);
       if (ax0 >= ax1 || ay0 >= ay1) continue;
       fr._scanned = false;
-      // height code of a texel (-1 outside the frame), and its "solid" code (0 unless fully opaque)
-      const code = (x, y) => (x < fx0 || y < fy0 || x >= fx1 || y >= fy1 ? -1 : (A[(y * W + x) * 4 + 3] === 0 ? 0 : Nm[(y * W + x) * 4 + 3]));
-      const solid = (x, y) => (x < fx0 || x >= fx1 || A[(y * W + x) * 4 + 3] !== 255 ? 0 : Nm[(y * W + x) * 4 + 3]);
+      // the window [ax0 - 2, ax1 + 2) x [ay0 - 2, ay1 + 2): height code of every texel (-1 outside the frame) and
+      // its "solid" code (0 unless fully opaque; 0 outside the frame), read once into flat arrays
+      const rw = ax1 - ax0, rh = ay1 - ay0 + 4, cw = rw + 4, o5 = rw * rh;
+      if (codes.length < cw * rh) { codes = new Int16Array(cw * rh * 2); solids = new Uint8Array(cw * rh * 2); }
+      for (let j = 0; j < rh; j++) {
+        const y = ay0 - 2 + j, inY = y >= fy0 && y < fy1;
+        let q = j * cw;
+        for (let i = 0; i < cw; i++, q++) {
+          const x = ax0 - 2 + i;
+          if (!inY || x < fx0 || x >= fx1) { codes[q] = -1; solids[q] = 0; continue; }
+          const k = (y * W + x) * 4, a = A[k + 3];
+          codes[q] = a === 0 ? 0 : Nm[k + 3];
+          solids[q] = a === 255 ? Nm[k + 3] : 0;
+        }
+      }
       // separable minima: rows ay0 - 2 .. ay1 + 1 first (3 and 5 wide), then columns
-      const rw = ax1 - ax0, rh = ay1 - ay0 + 4, o5 = rw * rh;
       if (mins.length < o5 * 2) mins = new Uint8Array(o5 * 2);
       for (let j = 0; j < rh; j++) {
         const y = ay0 - 2 + j;
         const inside = y >= fy0 && y < fy1;
+        const r = j * cw + 2;
         for (let i = 0; i < rw; i++) {
           let m3 = 0, m5 = 0;
           if (inside) {
-            const x = ax0 + i;
-            m3 = Math.min(solid(x - 1, y), solid(x, y), solid(x + 1, y));
-            m5 = m3 === 0 ? 0 : Math.min(m3, solid(x - 2, y), solid(x + 2, y));
+            const q = r + i;
+            m3 = Math.min(solids[q - 1], solids[q], solids[q + 1]);
+            m5 = m3 === 0 ? 0 : Math.min(m3, solids[q - 2], solids[q + 2]);
           }
           mins[j * rw + i] = m3; mins[o5 + j * rw + i] = m5;
         }
       }
       for (let y = ay0; y < ay1; y++) {
         const j = y - ay0 + 2;
-        for (let x = ax0; x < ax1; x++) {
+        let o = (y * W + ax0) * 4;
+        for (let x = ax0; x < ax1; x++, o += 4) {
           const i = j * rw + (x - ax0);
-          const t = code(x, y);
-          const b = (code(x - 1, y) === t ? 1 : 0) | (code(x + 1, y) === t ? 2 : 0) | (code(x, y - 1) === t ? 4 : 0) | (code(x, y + 1) === t ? 8 : 0)
-            | (code(x - 1, y - 1) === t ? 16 : 0) | (code(x + 1, y - 1) === t ? 32 : 0) | (code(x - 1, y + 1) === t ? 64 : 0) | (code(x + 1, y + 1) === t ? 128 : 0);
-          const o = (y * W + x) * 4;
+          const q = j * cw + (x - ax0) + 2;
+          const t = codes[q];
+          const b = (codes[q - 1] === t ? 1 : 0) | (codes[q + 1] === t ? 2 : 0) | (codes[q - cw] === t ? 4 : 0) | (codes[q + cw] === t ? 8 : 0)
+            | (codes[q - cw - 1] === t ? 16 : 0) | (codes[q - cw + 1] === t ? 32 : 0) | (codes[q + cw - 1] === t ? 64 : 0) | (codes[q + cw + 1] === t ? 128 : 0);
           out[o] = t;
           out[o + 1] = Math.min(mins[i - rw], mins[i], mins[i + rw]);
           out[o + 2] = b;
@@ -346,7 +360,7 @@ export function createEngine(canvas, opts = {}) {
      *              Per sprite: sprite.gap opens the same gaps for one sprite only and leaves its dz alone
      *              (factor explode x (1 + gap); see scene.js and piece.gap in src/art/city/core.js)
      */
-    volumes: { enabled: true, step: 1, maxSlices: QUALITY.high.maxSlices, bump: 0.25, sideTint: [0.60, 0.58, 0.66], sideGlow: 0.6, explode: 1 },
+    volumes: { enabled: true, step: 1, maxSlices: QUALITY.high.maxSlices, bump: 0.25, sideTint: [0.50, 0.48, 0.58], sideGlow: 0.5, explode: 1 },
     /** when true the engine may lower / raise quality.scale to hold the frame rate (stage E2; stored only for now) */
     autoQuality: false,
     /** look parameters, plain tweakable numbers. exposure: linear gain before the tonemap; rim / specular: global

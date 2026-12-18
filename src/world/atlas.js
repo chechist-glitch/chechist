@@ -138,6 +138,7 @@ export function createPlacer() {
       let extra = null;
       if (o.each) { extra = o.each(n, fields); if (extra === false) continue; }
       add(layer, n.sprite, extra ? { ...fields, ...extra } : fields, out);
+      reqs[reqs.length - 1].kit = { kitPiece: n.piece.name, kitGroup: out, kitBonds: n.piece.bonds || null };   // read by src/destruct (materials, joints)
       out.nodes.push(n);
       for (const f of n.piece.fx || []) out.fx.push({ kind: f.kind, x: (x + (n.x + f.dx) * sx) / p, y: (y + (n.y + f.dy) * k) / p, z: layer.z + dz0 + at(n, f.dz), node: n });
       const own = n.piece.lights || [];
@@ -207,9 +208,12 @@ export function createPlacer() {
         f.ax = (f.ax === undefined ? t.ax + t.tx : f.ax) - t.tx;
         f.ay = (f.ay === undefined ? t.ay + t.tb : f.ay) - t.tb;
         s = r.layer.add(r.item.sheetSD, f);
+        // texel (fx, fy) of the frame is texel (fx + kitTrim.x, fy + kitTrim.y) of the slab (bond.js coordinates)
+        s.kitTrim = { x: t.tx, y: t.y - srcRect(r.sd).y };
       }
       r.handle.sprites.push(s);
       if (r.fields.tags) Object.assign(s, r.fields.tags);
+      if (r.kit) Object.assign(s, r.kit);
     }
   }
 

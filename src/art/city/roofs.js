@@ -7,7 +7,7 @@
 // 12 levels (a tank is a 6-level stack: at this distance that already reads as a drum).
 
 import { PAL, GLOSS } from '../palette.js';
-import { FONT_TINY } from '../font.js';
+import { FONT_TINY, toGlyphs } from '../font.js';
 import { M, LIGHT, GLOWS, Rng, Slab, edges, glow, ball, revolve, revolveH, led } from './core.js';
 import { rustRun } from './fixtures.js';
 import { makeAdPanel, makeNeonSign } from './signs.js';
@@ -407,7 +407,7 @@ export function makeBillboard(seed, o = {}) {
     s.rect(x, 0, 1, 7, { c: IR[3], h: 2 }).rect(x - 2, 0, 5, 2, { c: IR[2], h: 8, g: GLOSS.iron });
     s.hline(x - 1, 2, 3, { c: PAL.paper[3], e: GLOWS.white[3], h: 8, g: GLOSS.glass });
   }
-  const neon = o.neon === true ? rnd.pick(['ECLIPSE', 'EL FARO', 'ALBA', 'VÉRTIGO', 'ÓRBITA', 'CALDOS']) : o.neon;
+  const neon = o.neon === true ? rnd.pick(['エクリプス', '光', toGlyphs('ALBA'), 'バーティゴ', 'オービタ', 'ラーメン']) : o.neon;
   if (neon) b.attach(makeNeonSign(rnd.int(1, 9999), { text: neon, font: 'display', icon: null, border: false, broken: rnd.chance(0.3) }), Math.round((pw + 8) / 2), 4, -4);
   return b.done();
 }

@@ -104,3 +104,117 @@ dz constants assume the facade plane (off by up to ~10 % elsewhere); only 6 adve
 tickers in shop windows show few letters; vehicle backing slabs cost 13 slices each; 'frame' towers are wide; near-
 class lit windows are bright; tree crowns use a speckle texture; bus-shelter glass is a dither; the asphalt tile
 repeat is visible; the tactile tile is a large muted yellow area; the 'night' sheet panels over-light walls.
+
+## 7. Lettering: Japanese and the invented glyphs (src/art/font.js, art in src/art/font_jp.js)
+Since 17 Dec all signage is in Japanese (katakana + kanji) or in an invented futuristic script; no Spanish on signs.
+Nothing changes in the drawing calls: `s.text(str, x, y, { font })`, `neonText`, `ledMatrix`, `drawText2D`,
+`measureText` and `textSize` take Japanese strings as they are.
+- Katakana, complete (voiced / half-voiced, small ァィゥェォャュョッ, ー, ・): FONT_SMALL (7 px), FONT_BOLD, FONT_TALL
+  (11 px, the master size) and FONT_DISPLAY. `JP_KANA` lists them.
+- Kanji (`JP_KANJI`, 90): FONT_BOLD, FONT_TALL, FONT_DISPLAY:
+  一二三十大小上下中日月本円入口出人分生子工区号市時間営業酒屋店食堂肉丼茶薬局電気修理質金両替洗湯宿空室満医院新安特売地会員制
+  夜星光雨竜花東車場次占品部映画華焼鳥割引無料休古充閉非常. FONT_SMALL draws only `JP_KANJI_SMALL`
+  (一二三十大小上下中日月本円入口出人分生子工区市) at 7 px and borrows the others at 11 px (2 rows above and below its capitals).
+- FONT_TINY (5 px) has no Japanese: it borrows FONT_SMALL's (1 row above and below). Use digits, ¥ or glyphs there.
+- Sizes: BOLD draws the 11 px set with 2 px stems, 1 row above and below its 9 px capitals; DISPLAY draws it with 2 px
+  stems centred in its 14 px capitals. Voiced marks go in the top-right corner, or just above the glyph like an accent.
+- Vertical text (`vertical: true`, blade signs) turns ー into a vertical stroke (`vertChar`).
+- Invented script: `toGlyphs('VUELA')` -> one glyph per Latin letter (accents dropped; digits, spaces and Japanese
+  stay as they are), in every font. Code points U+E041..U+E05A (`GLYPH_BASE` + letter code).
+- ¥ in every font; Japanese punctuation 、。！？～ and the ideographic space fall back to ASCII.
+- A character outside these sets draws as '?'. To check a list of strings in node:
+  `glyphOf(font, ch) === font.glyphs['?']` means missing.
+- Still in Spanish, outside the kit: `src/art/city/vehicles.js` (BOX_WORDS and liveries, for «Vida y ambiente») and
+  the defaults of `src/world/clutter.js` (GRATIS, DIARIO, NOTICIAS, SUERTE, CARGA, 1 €).
+
+## 8. Floor rooms: a room behind every storey (src/art/city/floors.js)
+For the facades that get blown open (src/destruct): every storey of every front building (plinths and tower
+shafts) has a room behind it, built only when asked. Same build as the shop rooms (flat cards at real depths in
+front of a floor plane), made cheap: 3 cards (`sala-<kind>-fondo|medio|frente`, names read as building by
+src/destruct/materials.js) + 1 floor plane (pre-lit), no light unless asked. The cards of a kind at a given size are
+cached and shared (3 variants), so many storeys share textures (destruct copies a texture before cutting it).
+- `FLOOR_KINDS`: vivienda, abarrotada, oficina, almacen, hotel, capsulas, taller, servidores, gimnasio, karaoke,
+  cocina, escalera, consulta. Wide storeys are split into units (flats, hotel rooms ...) by partition walls.
+- `buildMarket(engine)` returns `floors` (one record per storey and stretch of facade, nothing built) and
+  `placeFloorRoom(engine, floor, o)`. Record: `{ id, building, floor, x0, x1, y0, y1, zFacade, depth, kind, seed }`
+  (world px; y0 = floor of the storey; zFacade = z of the facade face of that stretch; the room fills zFacade ..
+  zFacade + depth). Ids: `b3-base-p2`, `b1-t1-p14` (building, plinth or shaft segment, storey); a storey split
+  around a double-height shop gets `a` / `b`. Kinds follow the building (hotel tower: hotel rooms and capsule dorms;
+  above the clinic: consulting rooms; workshop: workshops, servers, storage ...).
+- `placeFloorRoom(engine, floor, { layer?, light? })` -> `{ room, sprites, pieces, grounds, lights, remove() }`:
+  builds the room on the facade layer (about 11 ms the first time a kind / size / variant is painted, almost nothing
+  after), `light: true` adds its one small light (no shadow). `remove()` takes it all out again. Sprites carry
+  `floorRoom = floor.id`.
+- `makeFloorRoom(kind, slot, seed)`: the room as data, shaped like makeRoom: `{ layers: [{piece, x, y, zRel}],
+  lights: [1 spec], planes: { grounds, walls }, spots, walk, info }`.
+- `floorSlots(o)`: the records of one stretch of facade (used by buildMarket and src/dev/floors_scene.js).
+- Test page: `node tools/shot.cjs --entry src/dev/floors_entry.js --out <png> --query "x=615&y=1300&zoom=0.2&shift=0&t=1"`
+  (towers=b1,b3,b5 without facades, every room built; the log prints the count and the cost).
+
+## 9. Structure inside the walls and foundations (src/art/city/structure.js)
+The bones of every storey, hidden in the thickness of the wall (between the facade face and the room's front card,
+dz 26 .. 44 behind `zFacade`), built lazily WITH the floor room: `placeFloorRoom` returns `structure`
+(`{ sprites, pieces, parts, remove() }`; `placeFloorStructure(engine, floor)` builds it alone; depths in WALL_DZ). Flat slabs with
+integer levels; the pieces of a stretch are cached by size and shared by its storeys.
+- Piece names (for the materials of src/destruct): `estructura-pilar-*` (rusty I columns seen web-on, rivets),
+  `estructura-viga-*` (I beam under every ceiling), `estructura-forjado-*` (broken slab edge with rebar ends),
+  `estructura-ferralla-*` (loose bent rebar) and `estructura-ferralla-malla-*` (slab mesh), `estructura-tubo-agua-*`
+  / `-gas-*`, `estructura-conducto-*`, `estructura-cable-bandeja-*` (tray), `estructura-cable-*` (drooping loose
+  bundle), `estructura-cable-caja-*` (junction box), `estructura-escalera-*` / `estructura-ascensor-*` (a piece of
+  the stair core or lift shaft, the same up a whole stretch, one stretch in three each), `cimiento-<building>`.
+- Every placed sprite carries `structure = { floor, kind, id, loose }`; `loose: true` on the rebar and the cable
+  bundles (they should stick out once free); columns have `id`.
+- Floor records now carry `pillars: [{ id, x }]` (the columns of the storey, world x), `core` and `supports`: the ids
+  of the columns of the storey below under it, or `cimiento-<building>` for the first storey (`linkSupports`).
+- `buildMarket(...).foundations`: `[{ id: 'cimiento-<building>', building, x0, x1, sprites }]`, one concrete band per
+  front building at ground level (12 px below, 4 above), placed at load behind the ground storey: it is always there.
+- Test page: `src/dev/floors_entry.js` (struct=0 hides the structure).
+
+## 10. Walls in leaves and joint maps (src/art/city/bond.js, structure.js)
+For breaking walls brick by brick: every wall is a stack of layers at their own z, with air between them, and every
+wall area knows where its joints are.
+- Layers of a storey, front to back (px behind `zFacade`, `WALL_DZ` in structure.js): the SKIN = the facade of the
+  street (placed at load; its window rooms sit at 8 and 20 on the towers, 10 on the plinths) -> the INNER LEAF
+  `muro-bloque|ladrillo|panel-*` at 24 -> the structure 26 .. 44 -> the ROOM-SIDE FINISH `muro-yeso|papel-*` at 47 ->
+  the room (front card at 52 and deeper). An opened storey hides the back walls of its own tower windows behind
+  its inner leaf (the furniture stays in front). The two leaves come with the structure (`placeFloorRoom` / `placeFloorStructure`; `{ walls: false }`
+  leaves them out); their kinds are in the floor record: `floor.wall = { skin, inner, finish }`.
+- BOND = the joint map of a wall area, as a rule: `{ kind, x, y, w, h, bw, bh, offset, ox, oy, mortar, joint }`.
+  kind: ladrillo, bloque, azulejo, chapa, panel, vidrio, papel, enfoscado (no units). x y w h: the area in slab
+  texels (top-left origin); bw bh: unit size with its joint; offset: texels every odd course shifts left; ox oy:
+  shift at the origin; mortar: joint width; joint: 'end' (last column / row of each unit) or 'start'.
+- Where: `piece.bonds` (every area painted, in order) and `piece.bond` (the largest), also on the piece's
+  SpriteData (`sprite.bonds`). Placed sprites carry `kitBonds` + `kitTrim`: texel (fx, fy) of the sprite's frame is
+  texel (fx + kitTrim.x, fy + kitTrim.y) of the slab (atlas frames are trimmed; src/world/atlas.js sets both, and
+  the leaves / structure of floors.js set them with trim 0).
+- `bondAt(bonds, x, y)` -> `{ id, row, col, mortar, bond }` (id unique per unit within the piece; the last area
+  painted wins); `bondCell(bond, x, y)` for one area. Measured on the leaves: the rule matches the painted joints
+  on 99.6 % of the texels (the misses are the clipped units at the right / bottom border).
+- Facade painters with a bond: texBrick (ladrillo 8x4 running), texBlock (bloque 14x7, 18x9, 30x23 running),
+  texTile (azulejo 6x6 stack), texConcrete (panel 44..60 x 37 formwork), texCorrugated (chapa 24 x 46, 2 px laps),
+  texPlaster (enfoscado); tower shafts: tile (azulejo 5/6), ribbon / curtain (vidrio 8 x 37 between mullions),
+  panel / loggia (panel 40..56 x 37, every other course shifted half a panel).
+- Test page: `src/dev/floors_entry.js?cut=1` cuts the wall of every storey in steps (room, finish, structure,
+  inner leaf, skin).
+
+## 11. Volume of the towers and the second level (towers.js, attachments.js, market.js)
+Everything that stands proud of a wall is its own slab at its own depth, with air between (no fake relief):
+- Shaft segments (`VOL_DZ` in towers.js, world px in front of the wall face, before the exploded drawing): a grid of
+  fins between the bays and ledges at every floor (`torre-reticula`, -8), the cornice (`torre-cornisa`, -13), a
+  drainpipe standing off (`torre-bajante`, -5), a module standing out over one column of bays for a run of floors
+  with the wall's windows sunk behind it (`torre-modulo`, -20), balconies on another column (-28), AC units on
+  brackets (-14); banderolas now stand 34 .. 56 px off the wall. Lit windows show their room in two layers: the
+  furniture and people (`torre-salas`, 8) and the back wall (`torre-salas-fondo`, 20).
+- `makeGallery(seed, { w, h })`: a gallery on posts with its deck at h, the railing standing off in front, a festoon;
+  `makeMetalStair(seed, { w, h, side })`: a metal stair from the street to a landing at h.
+- market.js: galleries at the first floor of b0, b3 and b5 with their stairs and a stall up there; a rooftop set
+  on every front tower (antennas, tanks, AC cages, beacons, a billboard now and then); laundry lines and cables
+  between the shafts at 470, 820 and 1150; the shafts carry more signs and screens (signs 3, ads 0.9).
+- For the climber (src/game), `buildMarket()` returns, in world px:
+  - `climb: [{ kind, x0, x1, y0, y1, z }]`, what can be grabbed or climbed: `ledge` (the floor line of every upper
+    storey, 74 px apart, and the edge of every gallery deck at 104), `fireEscape` (the metal stairs from the street
+    to the galleries, the fire escapes of the shafts), `pipe` (the drainpipe of every shaft segment). The galleries
+    are within reach from the street: their edge is 104 px up (a grab reaches ~110 above the feet).
+  - `platforms: [{ kind, x0, x1, y, z }]`, what can be stood on: `pasarela` (the gallery decks, y 104) and `balcon`
+    (the balconies of the shafts).
+  - `makeShaft(...).info.climb / .platforms` carry the same in shaft texels (x from its left, y up from its bottom).

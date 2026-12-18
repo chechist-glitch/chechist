@@ -86,6 +86,7 @@ uniform vec4 u_lcolor;
 uniform vec4 u_ldir;
 uniform vec4 u_lcone;
 uniform vec4 u_vol;
+uniform vec4 u_rainCur;   // rain curtains inside the beam: (amount, wind slant, fall speed, 0)
 in vec2 v_uv;
 out vec4 o_color;
 ${FRAME_GLSL}
@@ -128,6 +129,12 @@ void main() {
     if (u_vol.z > 0.0) {
       vec2 q = vec2(S.x + S.z * 0.37, S.y * 1.5 - S.z * 0.21) * 0.016 + vec2(u_time * 0.045, -u_time * 0.02);
       dens *= 1.0 + u_vol.z * (vnoise(q, 7) + 0.5 * vnoise(q * 2.3 + 9.1, 11) - 0.75) * 1.6;
+    }
+    if (u_rainCur.x > 0.0) {
+      // sheets of rain: thin vertical streaks falling through the beam (stretched noise, slanted by the wind)
+      vec2 qr = vec2((S.x - u_rainCur.y * S.y) * 0.42 + S.z * 0.17, (S.y + u_time * u_rainCur.z) * 0.0125);
+      float st = vnoise(qr, 23) * 0.65 + vnoise(qr * vec2(2.7, 1.9) + 3.3, 29) * 0.35;
+      dens *= 1.0 + u_rainCur.x * (smoothstep(0.52, 0.92, st) * 3.0 - 0.35);
     }
     if (u_lcone.z > 0.5) att *= castShadow(S, Lp, u_lcolor.w);
     acc += att * max(dens, 0.0);
@@ -218,9 +225,11 @@ uniform sampler2D u_g3;
 uniform sampler2D u_vol;
 uniform sampler2D u_glow;
 uniform vec4 u_mix;
+uniform vec4 u_look;   // (layer contact shadow, emissive bleed, drifting fog banks, contact radius ref px)
 in vec2 v_uv;
 out vec4 o_color;
 ${FRAME_GLSL}
+${NOISE_GLSL}
 ${FOG_GLSL}
 // half-resolution shafts -> full resolution, each texel weighted by how close its depth is to this pixel's
 vec3 shafts(float z) {
@@ -246,7 +255,30 @@ void main() {
   vec3 P = worldFromFrame(fragToFrame(gl_FragCoord.xy), z);
   float T = fogTransmittance(P);
   vec3 glow = textureLod(u_glow, v_uv, 0.0).rgb;
-  col = col * T + (u_fogColor + glow * u_mix.x) * (1.0 - T);
+  if (u_look.x > 0.0 && z < 3000.0) {
+    // contact shadow between layers: a texel just BEHIND the silhouette of a nearer layer gets darker (the
+    // nearer layer shades it), more under it than above it; nothing for big depth jumps (open air)
+    vec2 px = u_view.xy * 2.0 * u_res.zw;                      // reference px per target px
+    float rad = u_look.w / (2.0 * u_view.y) * u_res.y;         // target px
+    float occ = 0.0;
+    for (int k = 0; k < 8; k++) {
+      float a = float(k) * 0.785398 + 0.39;
+      vec2 o = vec2(cos(a), sin(a) * 0.8 + 0.35) * rad * (0.55 + 0.45 * float(k & 1));
+      float zn = texelFetch(u_g3, clamp(ip + ivec2(o), ivec2(0), ivec2(u_res.xy) - 1), 0).r;
+      float dz = z - zn;
+      occ += smoothstep(0.6, 6.0, dz) * (1.0 - smoothstep(30.0, 90.0, dz));
+    }
+    col *= 1.0 - u_look.x * min(occ / 8.0 * 1.6, 0.6);
+  }
+  float fogA = 1.0 - T;
+  if (u_look.z > 0.0) {
+    // drifting banks of mist: the haze thickens and thins slowly in world space
+    vec2 q = vec2(P.x * 0.0045 + P.z * 0.0011 + u_time * 0.012, P.y * 0.009 - u_time * 0.004);
+    float n = vnoise(q, 41) * 0.65 + vnoise(q * 2.3 + 5.1, 43) * 0.35;
+    fogA = clamp(fogA * (1.0 + u_look.z * (n - 0.45) * 1.8), 0.0, 1.0);
+  }
+  col = col * (1.0 - fogA) + (u_fogColor + glow * u_mix.x) * fogA;
+  col += glow * u_mix.x * u_look.y * (0.25 + 0.75 * fogA);        // emissives bleed into the haze around them
   vec3 sh = shafts(z) * u_mix.y;
   col += sh / (1.0 + dot(sh, vec3(0.3333)) / max(u_mix.z, 1e-3));   // soft ceiling: beams tint the air, never whitewash the art
   o_color = vec4(col, z);
@@ -476,6 +508,157 @@ void main() {
 }`;
 
 /**
+ * SMOKE AND STEAM PLUMES (scene.addPlume): one instanced quad per plume (and per depth sheet of a plume), a rising,
+ * widening column whose density is domain-warped value noise advected upwards. Every pixel is lit on its own: the
+ * key lights with a forward-scattering phase (a neon BEHIND the steam makes it glow), the wide blur of the lit scene
+ * (the colour of the signs around it bleeds into the cloud), the volumetric shafts it stands in, ambient. A second,
+ * offset density sample darkens the side away from the strongest light (self-shadowing), so a plume reads as a
+ * volume without any shading baked into it.
+ * Per instance:
+ *   a_p0 = (x, y, z of the source, height h)         a_p1 = (base width, top width factor, wind bend, density)
+ *   a_p2 = (r, g, b albedo, seed)                    a_p3 = (rise px/s, kind 0 steam / 1 smoke, lit 0/1, opacity)
+ * u_plume = (strength, scene-glow gain, shaft gain, light gain)   u_glowNorm = normaliser of the glow pyramid
+ */
+export const PLUME_VS = `
+layout(location = 0) in vec4 a_p0;
+layout(location = 1) in vec4 a_p1;
+layout(location = 2) in vec4 a_p2;
+layout(location = 3) in vec4 a_p3;
+out vec2 v_l;
+flat out vec4 v_a;
+flat out vec4 v_b;
+flat out vec4 v_c;
+flat out vec4 v_d;
+${FRAME_GLSL}
+void main() {
+  vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+  float h = a_p0.w;
+  float half_ = 0.5 * a_p1.x * max(a_p1.y, 1.0) + abs(a_p1.z) * h + 6.0 + 0.06 * h;
+  float shift = a_p1.z * h * 0.5;
+  vec2 l = vec2(shift + (corner.x * 2.0 - 1.0) * (half_ + abs(shift)), mix(-4.0, h, corner.y));
+  vec3 P = vec3(a_p0.xy + l, a_p0.z);
+  gl_Position = vec4(frameFromWorld(P) * u_view.zw, 0.0, 1.0);
+  v_l = l;
+  v_a = vec4(h, a_p1.x, a_p1.y, a_p1.z);
+  v_b = vec4(a_p3.x, a_p1.w, a_p2.w, a_p3.y);
+  v_c = vec4(a_p2.rgb, a_p3.z);
+  v_d = vec4(a_p0.xyz, a_p3.w);
+}`;
+
+export const PLUME_FS = `
+uniform sampler2D u_g3;
+uniform sampler2D u_glow;
+uniform sampler2D u_vol;
+uniform vec4 u_plume;
+uniform vec4 u_plumeLook;   // (diffuse 0..1, extra opacity, puffing 0..1, 0); 0 = the first look
+uniform float u_glowNorm;
+uniform vec3 u_ambient;
+in vec2 v_l;
+flat in vec4 v_a;
+flat in vec4 v_b;
+flat in vec4 v_c;
+flat in vec4 v_d;
+out vec4 o_color;
+${FRAME_GLSL}
+${NOISE_GLSL}
+${FOG_GLSL}
+uniform vec4 u_plPos[8];
+uniform vec4 u_plCol[8];
+uniform vec4 u_plDir[8];
+uniform vec4 u_plCone[8];
+uniform int u_plN;
+float fbm(vec2 p, int s) {
+  float a = vnoise(p, s) * 0.5;
+  a += vnoise(p * 2.03 + 7.1, s + 1) * 0.25;
+  a += vnoise(p * 4.11 - 3.7, s + 2) * 0.125;
+  a += vnoise(p * 8.07 + 1.3, s + 3) * 0.0625;
+  return a / 0.9375;
+}
+// two octaves: for what is low-frequency anyway (the warp of the noise space, the soft billows, the self-shadow);
+// the plumes were the most expensive part of the street (1.85 ms of 12.5 at 1920x804 on an RTX 2080 Ti)
+float fbm2(vec2 p, int s) {
+  return (vnoise(p, s) * 0.5 + vnoise(p * 2.03 + 7.1, s + 1) * 0.25) / 0.75;
+}
+void main() {
+  float h = v_a.x, y = v_l.y;
+  float v = y / h;
+  if (v <= -0.02 || v >= 1.0) discard;
+  float t = u_time;
+  float kindv = mod(v_b.w, 2.0);
+  float soft = floor(v_b.w / 2.0 + 0.01) / 8.0;               // out-of-focus plumes: less detail, softer edges
+  int sd = int(v_b.z * 997.0);
+  float ph = v_b.z * 6.2831853;
+  float vc = clamp(v, 0.0, 1.0);
+  // centre line: the wind bends it, a slow lazy sway that grows with height
+  float cx = v_a.w * h * vc * vc + (sin(t * 0.43 + vc * 3.1 + ph) * 0.6 + sin(t * 0.91 + vc * 5.3 - ph) * 0.4) * (2.0 + 0.05 * h) * vc;
+  float halfw = 0.5 * v_a.y * (1.0 + (v_a.z - 1.0) * pow(vc, 0.65));
+  float x = v_l.x - cx;
+  float u = x / max(halfw, 1.0);
+  if (abs(u) > 2.2) discard;
+  // advection: noise space rises with the gas; features grow as the column widens
+  float sc = 1.0 / (6.0 + 0.55 * halfw) * (1.0 - 0.55 * soft);
+  vec2 q = vec2(x * sc, (y - t * v_b.x) * sc * 0.8) + vec2(ph * 3.0, 0.0);
+  vec2 w = vec2(fbm2(q * 0.6 + vec2(0.0, t * 0.11), sd + 11), fbm2(q * 0.6 + vec2(5.2, -t * 0.09), sd + 17)) - 0.5;
+  q += w * (0.9 + 0.8 * vc);
+  float n = fbm(q, sd);
+  float dif = u_plumeLook.x;
+  if (dif > 0.0) n = mix(n, 0.6 * fbm2(q * 0.42 + vec2(1.7, -t * 0.05), sd + 5) + 0.4 * n, dif);   // big soft billows
+  float top = 1.0 - smoothstep(mix(0.45, 0.12, dif), 1.0, v);
+  float profile = exp(-u * u * mix(1.9, 1.15, dif)) * smoothstep(-0.02, 0.07, v) * top * top * (3.0 - 2.0 * top) / max(mix(1.0, 3.0 - 2.0 * top, dif), 1e-3);
+  float breakup = mix(0.18, 0.55, vc) - 0.12 * dif;                 // the column tears into wisps as it rises
+  float dens = profile * smoothstep(breakup - 0.25 * soft - 0.3 * dif, breakup + 0.45 + 0.35 * soft + 0.5 * dif, n) * (1.3 - 0.5 * vc);
+  dens *= 1.0 - 0.55 * dif * vc;                                    // it thins out as it spreads: a long, soft dying
+  if (u_plumeLook.z > 0.0) {
+    // dynamic: the source puffs (thicker bands rise with the gas) and the whole plume breathes with the gusts
+    float puff = sin((y - t * v_b.x) * 0.045 + ph * 5.0 + sin(t * 0.7 + ph) * 1.5);
+    dens *= 1.0 + u_plumeLook.z * (0.55 * puff + 0.3 * sin(t * 0.9 + ph * 3.0));
+  }
+  float a = 1.0 - exp(-max(dens, 0.0) * v_b.y * 3.0 * (1.0 + u_plumeLook.y));
+  // soft where it meets the scene (a stall roof, the ground)
+  float zs = texelFetch(u_g3, ivec2(gl_FragCoord.xy), 0).r;
+  a *= clamp((zs - v_d.z) / 10.0 + 0.3, 0.0, 1.0) * v_d.w * u_plume.x;
+  if (a < 0.003) discard;
+
+  vec3 P = vec3(v_d.xy + v_l, v_d.z);
+  vec3 V = normalize(P - cameraPos());
+  vec3 light = vec3(0.0);
+  vec2 sdir = vec2(0.0, 1.0);
+  float best = 0.0;
+  float g = kindv > 0.5 ? 0.35 : 0.55;                              // steam scatters forward more than smoke
+  for (int i = 0; i < u_plN; i++) {
+    vec3 d = u_plPos[i].xyz - P;
+    float d2 = dot(d, d);
+    float r2 = u_plPos[i].w * u_plPos[i].w;
+    if (d2 >= r2) continue;
+    float win = 1.0 - d2 / r2;
+    float att = win * win / (1.0 + d2 / (u_plCol[i].w * u_plCol[i].w));
+    vec3 Ld = d * inversesqrt(max(d2, 1e-4));
+    if (u_plDir[i].w > 0.5) att *= smoothstep(u_plCone[i].x, u_plCone[i].y, dot(-Ld, u_plDir[i].xyz));
+    float c = dot(V, Ld);
+    float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5) * 0.5;   // Henyey-Greenstein, x 2 pi
+    vec3 li = u_plCol[i].rgb * att;
+    light += li * (0.35 + hg);
+    float lum = dot(li, vec3(0.33));
+    if (lum > best) { best = lum; sdir = normalize(d.xy + vec2(0.0, 1e-3)); }
+  }
+  // self-shadowing: density a little way towards the strongest light
+  float n2 = fbm2(q + sdir * 0.22, sd);
+  float occ = smoothstep(breakup, breakup + 0.45, n2) * profile;
+  light *= mix(1.0, 0.45, clamp(occ * v_b.y * 1.6, 0.0, 1.0));
+  vec2 suv = gl_FragCoord.xy * u_res.zw;
+  vec3 glow = textureLod(u_glow, suv, 0.0).rgb * u_glowNorm;
+  vec3 sh = textureLod(u_vol, suv, 0.0).rgb;
+  // denser gas (look 2) is lit by less of each light: it scatters more of it away before it reaches the camera
+  float kl = 1.0 / (1.0 + 0.6 * u_plumeLook.y);
+  if (u_plumeLook.y > 0.0) light /= 1.0 + dot(light, vec3(0.333)) * 0.6 * u_plumeLook.y;   // soft ceiling right at a lamp
+  vec3 col = v_c.rgb * (u_ambient * 1.6 + (light * u_plume.w + glow * u_plume.y) * kl) + sh * u_plume.z * kl * (1.0 + 2.0 * (1.0 - a));
+  if (v_c.a < 0.5) col = v_c.rgb;
+  float T = fogTransmittance(P);
+  col = col * T + u_fogColor * (1.0 - T) * 0.5;
+  o_color = vec4(col * a, a);
+}`;
+
+/**
  * Rain: every instance is a falling streak generated from gl_InstanceID (no buffers). The drops live in a box that
  * follows the camera and wraps, are lit by the lights they fall through, and defocus like everything else.
  *   u_rain    = (speed px/s, wind slant, streak seconds, brightness)
@@ -539,6 +722,84 @@ void main() {
   o_color = vec4(v_color * a, 0.0);
 }`;
 
+/**
+ * Rain SPLASHES: every instance is a splash slot generated from gl_InstanceID (no buffers): at each cycle of its
+ * period it lands at a new hashed spot of the ground band in front of the camera, throws a little crown (a ring
+ * that opens and three droplets on parabolas) and fades. Drawn only where the scene there IS a surface at that
+ * depth (the G-buffer depth matches): puddles, the road, the sidewalk, roofs of stalls in reach.
+ *   u_splash = (period s, crown size world px, brightness, z far)   u_splashBox = (z near, x span factor, 0, 0)
+ */
+export const SPLASH_VS = `
+uniform sampler2D u_g3;
+uniform vec4 u_splash;
+uniform vec4 u_splashBox;
+uniform vec3 u_ambient;
+out vec2 v_q;
+flat out vec4 v_s;     // age 0..1, seed, z, size
+flat out vec3 v_color;
+${FRAME_GLSL}
+${FOG_GLSL}
+${PLIGHTS_GLSL}
+float h1(uint n, uint s) {
+  uint h = (n * 0x9E3779B1u) ^ (s * 0x85EBCA77u + 0x7F4A7C15u);
+  h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+  return float(h >> 8) * (1.0 / 16777216.0);
+}
+void main() {
+  uint id = uint(gl_InstanceID);
+  float T = u_splash.x * (0.7 + 0.6 * h1(id, 9u));
+  float c = u_time / T + h1(id, 3u);
+  uint k = uint(floor(c));
+  float age = fract(c);
+  float rz = h1(id * 7u + k, 5u);
+  float z = mix(u_splashBox.x, u_splash.w, rz * rz);
+  float w = (u_cam.w + z) / u_cam.w;
+  float x = u_cam.x + (h1(id * 13u + k, 6u) - 0.5) * 2.0 * u_view.x * w * u_splashBox.y;
+  // land ON the surface seen there: the depth of the G-buffer under the guessed spot (grounds only)
+  vec2 f0 = frameFromWorld(vec3(x, 0.0, z));
+  ivec2 ip = ivec2((f0 * u_view.zw * 0.5 + 0.5) * u_res.xy);
+  vec4 g = texelFetch(u_g3, clamp(ip, ivec2(0), ivec2(u_res.xy) - 1), 0);
+  float sz = u_splash.y * (0.7 + 0.6 * h1(id, 11u));
+  if (g.b < 0.4 || abs(g.r - z) > 80.0 || any(lessThan(f0, -u_view.xy)) || any(greaterThan(f0, u_view.xy))) { gl_Position = vec4(-9.0, -9.0, 0.0, 1.0); return; }
+  z = g.r;
+  w = (u_cam.w + z) / u_cam.w;
+  vec3 P = worldFromFrame(f0, z);
+  vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
+  vec2 fr = frameFromWorld(P) + vec2(corner.x * sz, (corner.y * 0.5 + 0.5) * sz * 1.2 - sz * 0.25) / w;
+  gl_Position = vec4(fr * u_view.zw, 0.0, 1.0);
+  v_q = vec2(corner.x * sz, ((corner.y * 0.5 + 0.5) * 1.2 - 0.25) * sz);
+  v_s = vec4(age, h1(id * 5u + k, 8u), z, sz);
+  v_color = (u_ambient + lightsAt(P + vec3(0.0, 4.0, 0.0))) * u_splash.z * fogTransmittance(P);
+}`;
+
+export const SPLASH_FS = `
+uniform sampler2D u_g3;
+in vec2 v_q;
+flat in vec4 v_s;
+flat in vec3 v_color;
+out vec4 o_color;
+void main() {
+  float zs = texelFetch(u_g3, ivec2(gl_FragCoord.xy), 0).r;
+  if (zs < v_s.z - 2.0 - abs(v_s.z) * 0.01) discard;               // something stands in front of it
+  float age = v_s.x, sz = v_s.w;
+  if (age > 0.6) discard;
+  float a = age / 0.6;
+  vec2 q = v_q;
+  // the crown: a flattened ring opening on the ground
+  float r = mix(0.3, 1.0, sqrt(a)) * sz * 0.75;
+  float ring = smoothstep(0.75, 0.0, abs(length(vec2(q.x, q.y * 3.2)) - r)) * step(q.y, 0.6);
+  // droplets thrown up and out
+  float drops = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i) - 1.0 + (v_s.y - 0.5) * 0.6;
+    vec2 d = vec2(fi * sz * 0.55 * a, sz * (1.5 * a - 1.6 * a * a) * (0.8 + 0.3 * abs(fi)));
+    drops += smoothstep(0.7, 0.15, length(q - d));
+  }
+  float v = (ring * 0.7 + drops) * (1.0 - a) * (1.0 - a);
+  if (v < 0.01) discard;
+  o_color = vec4(v_color * v, 0.0);
+}`;
+
 // ------------------------------------------------------------------------------------------------------ lens
 
 /**
@@ -592,7 +853,15 @@ void main() {
     float ss = abs(s.a);
     if (s.a > c0.a) ss = min(ss, size0 * 2.0);
     float m = smoothstep(radius - 0.5, radius + 0.5, ss);
-    float w = 1.0 + u_g.z * m * min(max(s.r, max(s.g, s.b)), 12.0);
+    float hi = max(s.r, max(s.g, s.b));
+    float w = 1.0 + u_g.z * m * min(hi, 12.0);
+    if (u_g.w > 0.0) {
+      // bokeh 2: lights open into clean discs (a soft threshold keeps dim art out of it) with a brighter rim, as
+      // the discs of a real lens; u_g.w = rim + highlight gain
+      float lit = smoothstep(0.35, 1.6, hi);
+      float rim = smoothstep(0.55, 0.95, radius / max(ss, 1e-3));
+      w += u_g.z * m * lit * min(hi, 14.0) * (0.8 + u_g.w * 1.4 * rim);
+    }
     acc += mix(acc / tot, s.rgb, m) * w;
     tot += w;
     near += m * step(s.a, -0.5);
@@ -628,7 +897,7 @@ void main() {
 export const FG_BLUR_FS = `
 uniform sampler2D u_color;
 uniform sampler2D u_coc;
-uniform vec4 u_g;
+uniform vec4 u_g;   // (largest radius, taps, highlight boost of the discs (bokeh), 0)
 in vec2 v_uv;
 out vec4 o_color;
 ${IGN_GLSL}
@@ -646,7 +915,9 @@ void main() {
     float size = texelFetch(u_coc, q, 0).r;
     if (size <= 0.0) continue;
     size = min(size, R);
-    acc += texelFetch(u_color, q, 0) * (smoothstep(r - 1.0, r + 1.0, size) * R * R / (size * size));
+    vec4 c = texelFetch(u_color, q, 0);
+    if (u_g.z > 0.0) c.rgb *= 1.0 + u_g.z * smoothstep(0.4, 2.0, max(c.r, max(c.g, c.b))) * (0.7 + 0.6 * smoothstep(size * 0.6, size, r));
+    acc += c * (smoothstep(r - 1.0, r + 1.0, size) * R * R / (size * size));
   }
   o_color = acc / float(n);
 }`;
@@ -691,6 +962,8 @@ void main() {
 export const FINAL_FS = `
 uniform sampler2D u_scene;
 uniform sampler2D u_bloom;
+uniform sampler2D u_lut;      // 32^3 grading LUT as 32 tiles of 32 x 32 side by side (atmos.js buildLut)
+uniform float u_lutMix;
 uniform vec4 u_tone;
 uniform vec4 u_lens;
 uniform vec3 u_shadowTint;
@@ -711,6 +984,14 @@ void main() {
   float lg = clamp(dot(col, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
   col += u_shadowTint * (1.0 - lg) * (1.0 - lg) + u_highTint * lg * lg;
   col = max(col, 0.0);
+  if (u_lutMix > 0.0) {
+    vec3 c = clamp(col, 0.0, 1.0) * 31.0;
+    float b0 = floor(c.b), b1 = min(b0 + 1.0, 31.0), fb = c.b - b0;
+    vec2 uv = (c.rg + 0.5) / vec2(1024.0, 32.0);
+    vec3 l0 = textureLod(u_lut, uv + vec2(b0 * 32.0 / 1024.0, 0.0), 0.0).rgb;
+    vec3 l1 = textureLod(u_lut, uv + vec2(b1 * 32.0 / 1024.0, 0.0), 0.0).rgb;
+    col = mix(col, mix(l0, l1, fb), u_lutMix);
+  }
   col += u_lift * (1.0 - col);
   o_color = vec4(col, 1.0);
 }`;
@@ -725,14 +1006,17 @@ void main() {
  *           u_ls = (shiftY of the output view, shiftY of the internal view, CAM_D, 1 = lens on)
  *           u_li = (1 / internal width, 1 / internal height in frame units, internal width, height in px)
  *           u_fin = (vignette, grain, chroma in internal px at the corners, noise seed)
+ *           u_ly = (cos yaw, sin yaw, -, -)  (yaw: the turn about the vertical axis, lens.js; (1, 0) = none)
  */
 export const LENS_FS = `
 uniform sampler2D u_src;
+uniform vec4 u_ly;
 uniform vec4 u_lq;
 uniform vec4 u_lr;
 uniform vec4 u_ls;
 uniform vec4 u_li;
 uniform vec4 u_fin;
+uniform float u_lens2;   // 1 = film-like grain: strongest in the mid tones, little in the blacks and the highlights
 in vec2 v_uv;
 out vec4 o_color;
 float hash(vec2 p, float s) {
@@ -745,8 +1029,9 @@ vec2 lensUV(vec2 uv) {
   q *= u_lq.z * (1.0 + u_lq.w * dot(q, q));
   q = vec2(u_lr.x * q.x - u_lr.y * q.y, u_lr.y * q.x + u_lr.x * q.y);
   float dy0 = q.y + u_ls.x;
-  float dy = dy0 * u_lr.z + u_ls.z * u_lr.w, dz = -dy0 * u_lr.w + u_ls.z * u_lr.z;
-  vec2 P = u_ls.z * vec2(q.x, dy) / max(dz, 1e-3);
+  float dy = dy0 * u_lr.z + u_ls.z * u_lr.w, dz1 = -dy0 * u_lr.w + u_ls.z * u_lr.z;
+  float dx = q.x * u_ly.x + dz1 * u_ly.y, dz = -q.x * u_ly.y + dz1 * u_ly.x;
+  vec2 P = u_ls.z * vec2(dx, dy) / max(dz, 1e-3);
   return vec2(P.x, P.y - u_ls.y) * u_li.xy + 0.5;
 }
 vec3 catmullRom(vec2 uv) {
@@ -788,7 +1073,7 @@ void main() {
   col *= pow(1.0 - u_fin.x * smoothstep(0.2, 1.05, rr), 1.0 / 2.2);
   float lg = clamp(dot(col, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
   float n = hash(gl_FragCoord.xy, u_fin.w) + hash(gl_FragCoord.xy + 31.7, u_fin.w + 0.37) - 1.0;   // triangular
-  col += n * (u_fin.y * (1.0 - 0.55 * lg) + 1.0 / 255.0);
+  col += n * (u_fin.y * (1.0 - 0.55 * lg) * mix(1.0, 0.45 + 2.2 * lg * (1.0 - lg), u_lens2) + 1.0 / 255.0);
   o_color = vec4(col, 1.0);
 }`;
 
