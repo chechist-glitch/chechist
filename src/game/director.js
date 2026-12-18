@@ -28,10 +28,10 @@
 //            airborne; pushed in while aiming, with a kick on the first shot of a burst only (held fire does not
 //            pump); a small dip on landing; a touch wider when running.
 //   SHAKE    camera trauma (cinecam.js createShake) on shots, landings and the 'shake' event of other systems.
-//   FOCUS    engine.post focus zone (atmos.js depth of field): sharp on the player's plane; running shortens the
-//            zone behind (the street goes soft); standing still for a moment RACKS the focus to the most
+//   FOCUS    the lens of engine.post (dof.js: focusZ, fStop): focused on the player's plane; running opens the
+//            aperture (shallower focus, more bokeh); standing still for a moment RACKS the focus to the most
 //            interesting thing nearby (a point of interest, else the shop windows), moving again racks back;
-//            entering a shop racks from the player to the room. Running also opens the far blur (more bokeh).
+//            entering a shop racks from the player to the room. The pull runs in dioptres, like a focus puller's.
 //   LENS     the house style: a low camera (about knee height) looking up (contrapicado), soft fisheye.
 //   SIGHT    with the mouse / right stick (aim.js) the frame drifts a little towards the sight (no more than ~3 m,
 //            slowly: it must not swim) and the focus goes to the depth of what is under it, the zone wide enough to
@@ -81,10 +81,10 @@ export const DIRECTOR_TUNING = {
   shakeShoot: 0.16, shakeLand: 0.42, shakePx: 4.5, shakeRoll: 1.2,
   // pitch reacts to the vertical motion (degrees per 1000 px/s of vy)
   pitchVy: 2.2, pitchFreq: 1.2,
-  // focus (world z). zone around the focus depth: near / far extents; running shortens the far side
-  focusNear: 26, focusFar: 40, runFar: 0.55, runDof: 0.6, runMaxFar: 0.6,   // runMaxFar: far blur cap x (1 + this) running
-  rackAfter: 1.1, rackFreq: 0.55, rackBack: 1.5, rackZone: 0.7, // seconds still before racking; rack speed out / back;
-  rackNear: 0.3,                               // zone x rackZone at the target; near blur x rackNear while racked
+  // focus (world z) and f-number of the lens; running opens the aperture (f-number / (1 + runDof)); a focus zone
+  // wider than 1 (the sight away from the player, a whole room inside a shop) stops down by as much
+  fStop: 1.4, runDof: 0.6,
+  rackAfter: 1.1, rackFreq: 0.55, rackBack: 1.5, rackZone: 0.7, // seconds still before racking; rack speed out / back
   poiRange: 260,                               // px: points of interest closer than this compete for the rack
   sightLead: 0.28, sightLeadMax: 120, sightLeadY: 0.2, sightFocus: 0.75,   // the frame towards the sight; focus share
   idleFocusZ: 38.4,                            // rack target with no point of interest: the shop windows
@@ -95,7 +95,7 @@ export const DIRECTOR_TUNING = {
 
 /** what a pose carries (dir.pose / dir.write) */
 const CAM_FIELDS = ['x', 'y', 'zoom', 'shiftY', 'pitch', 'yaw', 'roll', 'fisheye'];
-const POST_FIELDS = ['focusNear', 'focusFar', 'dof', 'dofNear', 'dofMaxFar'];
+const POST_FIELDS = ['focusZ', 'fStop'];
 
 /**
  * @param {Object} engine
@@ -108,7 +108,7 @@ const POST_FIELDS = ['focusNear', 'focusFar', 'dof', 'dofNear', 'dofMaxFar'];
 export function createDirector(engine, o = {}) {
   const T = { ...DIRECTOR_TUNING, ...(o.tune || {}) };
   const post = engine.post;
-  const base = { dof: post.dof === undefined ? 1 : post.dof, dofFar: post.dofFar, dofNear: post.dofNear, dofMaxFar: post.dofMaxFar };
+  const dioptre = (z) => 1 / Math.max(CAM_D + z, 8);
   const S = {
     x: spring(0, { freq: T.followFreq, zeta: T.followZeta }),
     lead: spring(0, { freq: T.leadFreq, zeta: 1 }),
@@ -153,7 +153,7 @@ export function createDirector(engine, o = {}) {
       for (const k of ['orbit', 'zoom', 'punch', 'pitch', 'run', 'air', 'aim', 'crane', 'op', 'reveal']) S[k].snap(0);
       interest = 0;
       S.roll.snap(T.dutch * (sub.facing || 1));
-      S.focus.snap(sub.z || 0); S.zone.snap(1);
+      S.focus.snap(dioptre(sub.z || 0)); S.zone.snap(1);
       last = sub;
     },
     /** Zoom punch: kind 'jump' | 'shoot' | 'land' (k scales it, default 1). */
@@ -232,7 +232,7 @@ export function createDirector(engine, o = {}) {
         fz = best ? best.z : T.idleFocusZ;
         zone = T.rackZone;
       }
-      S.focus.target = fz; S.zone.target = zone;
+      S.focus.target = dioptre(fz); S.zone.target = zone;
       S.focus.freq = S.zone.freq = zone < 1 ? T.rackFreq : T.rackBack;       // pulling back to the player is quicker
       // framing override blends in (shops)
       S.frameMix.target = override ? 1 : 0;
@@ -245,7 +245,7 @@ export function createDirector(engine, o = {}) {
      * The camera and focus of this moment as plain numbers (no engine state touched).
      * @param {Object} [out]
      * @returns {{x:number, y:number, zoom:number, shiftY:number, pitch:number, yaw:number, roll:number, fisheye:number,
-     *            focusNear:number, focusFar:number, dof:number, dofNear:number, dofMaxFar:number}}
+     *            focusZ:number, fStop:number}}
      */
     pose(out = {}) {
       const sub = last, cam = out;
@@ -287,14 +287,9 @@ export function createDirector(engine, o = {}) {
       cam.yaw = a * (1 - m * 0.7);
       cam.roll = (S.roll.value * (1 - m * 0.6) + hr) * DEG + shakeNow.roll;
       cam.fisheye = T.fisheye + T.fisheyeRun * S.run.value;
-      // focus zone: around the focus depth; narrower while racked; running shortens it behind
-      const fz = S.focus.value, zk = S.zone.value, run = S.run.value;
-      out.focusNear = fz - T.focusNear * zk;
-      out.focusFar = fz + T.focusFar * zk * (1 - T.runFar * run);
-      out.dof = base.dof * (1 + T.runDof * run);
-      out.dofMaxFar = base.dofMaxFar === undefined ? undefined : base.dofMaxFar * (1 + T.runMaxFar * run);
-      const racked = Math.max(0, Math.min(1, (1 - zk) / Math.max(1e-3, 1 - T.rackZone)));
-      out.dofNear = base.dofNear * (1 - (1 - T.rackNear) * racked);
+      // the lens: focused where the spring is (dioptres); running opens the aperture; a zone wider than 1 stops down
+      out.focusZ = 1 / S.focus.value - CAM_D;
+      out.fStop = T.fStop * Math.max(1, S.zone.value) / (1 + T.runDof * S.run.value);
       return out;
     },
     /**
