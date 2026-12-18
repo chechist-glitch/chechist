@@ -662,7 +662,8 @@ function segmentPieces(seed, seg, o, i, nSeg) {
  * @param {boolean} [o.fire]    fire escape on the lowest segment (default seeded)
  * @param {number} [o.gap]      factor on the exploded drawing (default 1)
  * @param {Set<string>} [o.usedText]  words already on the street (shared, so no two signs say the same)
- * @returns {Object} Piece, info: { w, h, floors, segments: [{x0, x1, y0, y1, dz, style}], holo: [{seg, sd, x, y, dz}] }
+ * @returns {Object} Piece, info: { w, h, floors, floorH, segments: [{x0, x1, y0, y1, dz, style, floors}], holo: [{seg, sd, x, y, dz}] }
+ *          (the storeys of a segment fill it from y0 up, floorH each; the rest at its top is the cornice)
  *          holo: additive hologram panels to add with layer.add(sd, { blend: 'add', holo }) at (x, y) relative to the
  *          anchor of segment `seg` (x from its left, y = rows from its TOP: use info.segments to rebase)
  */
@@ -703,7 +704,7 @@ export function makeShaft(seed, o = {}) {
   const p = built[0].piece;
   let y = 0;
   p.info = {
-    w: W, floors, h: built.reduce((a, q) => a + q.H, 0),
+    w: W, floors, floorH: opts.floorH, h: built.reduce((a, q) => a + q.H, 0),
     segments: segs.map((sg, i) => { const r = { x0: sg.x0, x1: sg.x1, y0: y, y1: y + built[i].H, dz: sg.dz, style: sg.style, floors: sg.f }; y += built[i].H; return r; }),
     holo: opts.holo,
   };
