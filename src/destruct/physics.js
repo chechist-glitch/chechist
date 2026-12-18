@@ -295,6 +295,21 @@ export function createPhysics(sys, o = {}) {
     /** live chunks (bodies with a texture of their own), oldest first */
     chunks() { const out = []; for (let i = 0; i < MAX; i++) if (state[i] && texs[i]) out.push(i); return out.sort((p, q) => born[p] - born[q]); },
     vel(i, X, Y, Z) { vx[i] = X; vy[i] = Y; vz[i] = Z; },
+    /**
+     * Loose pieces near a point (the gameplay weapons grab, steer and throw them): indices of the bodies within r of
+     * (X, Y, Z), at most max of them, nearest first; grenades and smoke puffs are left out. mats: only these
+     * material ids (optional). Sleepers count (wake(i) before moving them).
+     */
+    near(X, Y, Z, r, max = 64, mats = null) {
+      const r2 = r * r, out = [];
+      for (let i = 0; i < MAX; i++) {
+        if (!state[i] || kind[i] === 1 || kind[i] === 2 || (mats && !mats.includes(mat[i]))) continue;
+        const dx = x[i] - X, dy = y[i] - Y, dz = z[i] - Z, d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 <= r2) out.push([d2, i]);
+      }
+      out.sort((p, q) => p[0] - q[0]);
+      return out.slice(0, max).map((e) => e[1]);
+    },
     /** set the fuse of a grenade body (0 = goes off on the next step) */
     setFuse(i, v) { if (state[i] && kind[i] === 1) fuse[i] = v; },
     get time() { return time; },

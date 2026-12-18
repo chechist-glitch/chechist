@@ -5,12 +5,14 @@
 // Controls: A / D or arrows walk, Shift runs, Space / K jumps, J / X / mouse shoots, S / down crouches,
 //           W / up at a shop door goes in, S / down at the door comes out. Gamepad: stick, A, X / RT, B / LT.
 //           (dev) E = test explosion in front of the player. G / gamepad Y throws a grenade (src/destruct/game.js).
-//           1..6 pick a POWER (src/destruct/powers.js), the trigger unleashes it, 0 = the carbine; gamepad LB / RB.
+//           ARSENAL (src/game/arsenal.js): 1..6 the POWERS (src/destruct/powers.js), 7 8 9 0 the physical weapons,
+//           the same digit again = the carbine; mouse wheel, Tab / Q, gamepad RB / LB walk the list; the trigger
+//           fires the active one. UP aims up, DOWN in the air aims down.
 //
 // URL parameters
 //   x=<world x>|door|door:<shop id>   start position (default 620; door = a little left of the bar's door)
 //   q=low|medium|high  quality preset
-//   script=<name>      drive the input with a recorded script (tour | cine | enter), deterministic
+//   script=<name>      drive the input with a recorded script (tour | cine | enter | armas), deterministic
 //   manual=1           do not start the real-time loop (captures: window.__azahar.at(t) advances and draws)
 //   hud=1              stats line
 //   cam=k:v,..  pl=k:v,..  gun=k:v,..   tuning overrides (DIRECTOR_TUNING / PLAYER_TUNING / WEAPON_TUNING)
@@ -31,6 +33,12 @@ import { placePiece } from '../art/city/core.js';
 import { makeCrates, makePallet } from '../art/city/props.js';
 import { attachDestruction } from '../destruct/game.js';
 import { attachPowers } from '../destruct/powers.js';
+import { attachPhysicalWeapons } from '../game/physical.js';
+
+/** Weapon picks of the recorded scripts: [time, arsenal id]. */
+export const PICKS = {
+  armas: [[0.2, 'arpon'], [3.6, 'iman'], [6.0, 'mazo'], [7.8, 'onda'], [9.0, 'sierra']],
+};
 
 /** Recorded input scripts: (t) => held actions. */
 export const SCRIPTS = {
@@ -48,6 +56,13 @@ export const SCRIPTS = {
     jump: (t > 1.95 && t < 2.3) || (t > 6.6 && t < 6.85),
     left: t > 6.0 && t < 7.4,
     shoot: t > 8.0 && t < 10.0,
+  }),
+  // (x=700) the physical weapons, one after the other (the weapon picks are in PICKS.armas): harpoon into a post,
+  // harpoon up into the wall and swing, magnet held and thrown, hammer charged, wave, saw disc
+  armas: (t) => ({
+    shoot: (t > 0.4 && t < 0.5) || (t > 1.6 && t < 3.0) || (t > 3.8 && t < 5.4) || (t > 6.1 && t < 7.2) || (t > 8.0 && t < 8.1) || (t > 9.1 && t < 9.2),
+    up: t > 1.5 && t < 1.75,
+    right: t > 2.0 && t < 2.6,
   }),
   // (x=door) walk to the bar's door, go in (the door opens, the wall fades, the focus racks to the back of the
   // room), walk along the bar and back to the door, come out
@@ -115,9 +130,16 @@ function main() {
     bounds: { x0: x0 + 200, x1: x1 - 200 },
   });
   const destruct = attachDestruction(engine, game);     // the street breaks (bullets, grenades, explosions)
-  const powers = attachPowers(engine, game, destruct);   // 1..6 pick a power, the trigger unleashes it, 0 = carbine
+  // the powers go into the arsenal (their own keys and HUD off: the arsenal picks and fires them)
+  const powers = attachPowers(engine, game, destruct, { keys: false, hud: false });
+  powers.list.forEach((pw, i) => game.arsenal.register({ id: 'poder' + (i + 1), key: pw.key, name: pw.name, glyph: pw.glyph, fire: () => powers.use(i + 1) }));
+  const gear = attachPhysicalWeapons(engine, game, destruct);   // 7 harpoon, 8 magnet, 9 hammer, 0 wave, (wheel) saw
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
+  if (script && PICKS[script]) {
+    const picks = PICKS[script].slice();
+    game.abilities.push({ name: 'picks', update() { while (picks.length && picks[0][0] <= game.time) game.arsenal.select(picks.shift()[1]); } });
+  }
   window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyE') { const p = game.player; game.weapon.explode(p.x + p.facing * 60, 20); }
   });
@@ -135,7 +157,7 @@ function main() {
   window.addEventListener('resize', layout);
 
   window.__azahar = {
-    engine, game, info, destruct, powers,
+    engine, game, info, destruct, powers, gear,
     /** draw calls / lonchas / CPU ms the player (puppet + shots + fill light) adds to the current frame */
     cost() {
       game.draw();

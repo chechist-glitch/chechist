@@ -53,6 +53,8 @@ export function createPlayer(o) {
     still: 0,
     /** false = ignore the input (a cut-scene: entering a shop) */
     control: true,
+    /** true = BALLISTIC: the controller leaves vx alone (a rope swing, a throw) until the player lands */
+    free: false,
     _coyote: 0, _buffer: 0, _landT: 0, _jumpHeld: false,
     get box() { return { x: p.x, y: p.y, w: T.w, h: p.crouching ? T.crouchH : T.h }; },
     get h() { return p.crouching ? T.crouchH : T.h; },
@@ -76,7 +78,8 @@ export function createPlayer(o) {
       if (p.grounded) acc = want === 0 ? T.decel : (Math.sign(want) !== Math.sign(p.vx) && p.vx !== 0 ? T.turn : T.accel);
       else acc = want === 0 ? T.airDecel : T.airAccel;
       const dv = want - p.vx, step = acc * dt;
-      p.vx += Math.abs(dv) <= step ? dv : Math.sign(dv) * step;
+      if (!p.free) p.vx += Math.abs(dv) <= step ? dv : Math.sign(dv) * step;
+      else if (axis !== 0) p.vx += Math.sign(axis) * T.airAccel * 0.25 * dt;        // a little steering
       if (axis !== 0 && (p.grounded || Math.sign(axis) !== p.facing)) p.facing = axis > 0 ? 1 : -1;
       // ---- jump: buffer + coyote, cut on release; down + jump drops through a ledge
       p._coyote = p.grounded ? T.coyote : Math.max(0, p._coyote - dt);
@@ -109,6 +112,7 @@ export function createPlayer(o) {
       if (c.ceiling && p.vy > 0) p.vy = 0;
       p.grounded = c.ground && p.vy <= 0;
       p.groundKind = c.groundKind;
+      if (p.grounded && p.free) p.free = false;
       if (p.grounded && !was) {
         p.landSpeed = fallV;
         p.landK = Math.max(0, Math.min(1, (fallV - T.landSoft) / (T.landHard - T.landSoft)));

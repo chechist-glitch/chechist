@@ -24,6 +24,7 @@ import { createDirector } from './director.js';
 import { createRooms } from './rooms.js';
 import { createFeel } from './feel.js';
 import { createOccluders } from './occluders.js';
+import { createArsenal } from './arsenal.js';
 
 /**
  * @param {Object} engine
@@ -38,6 +39,7 @@ import { createOccluders } from './occluders.js';
  * @param {Object[]} [o.pois]     points of interest for the focus { x, z, r, weight }
  * @param {Function} [o.roomFloor] (builtRoom) => void, floor / wall planes for rooms that bring none
  * @param {Object} [o.roomTune]   rooms.js tuning (enterTime, dimStreet, zoomIn, streetLights, streetShadows)
+ * @param {boolean} [o.hud]       false = no arsenal HUD
  * @param {Object} [o.input]      an input (default: keyboard + gamepad on window)
  * @param {{camera?:Object, player?:Object, weapon?:Object}} [o.tune]  overrides of DIRECTOR_TUNING / PLAYER_TUNING /
  *                                WEAPON_TUNING (given here, not changed later: springs and the lens reserve read them once)
@@ -66,20 +68,25 @@ export function createGame(engine, o = {}) {
   bus.on('shoot', () => director.punch('shoot'));
   bus.on('shake', (e) => director.shake(+e.strength || 0));
   bus.on('camhit', (e) => game.cameraHit(e));
-  let slowLeft = 0, slowScale = 1;
+  let slowLeft = 0, slowScale = 1, flash = 0;
+  const baseExposure = engine.post.exposure === undefined ? 1 : engine.post.exposure;
 
   const game = {
     engine, bus, input, player, avatar, weapon, director, rooms, world, feel, occluders,
+    /** the weapons and powers (arsenal.js): game.arsenal.register({ id, key, name, fire, hold, release, update }) */
+    arsenal: null,
     /** extra systems: { update(dt, game) } (abilities, powers ... see the header) */
     abilities: [],
     /**
      * CAMERA HIT for powers and blasts (also the bus event 'camhit' with the same fields): shake (0..1 trauma),
-     * zoom (punch-in as a fraction of the zoom, e.g. 0.06; negative kicks out), slow (time scale of a moment of slow
+     * zoom (punch-in as a fraction of the zoom, e.g. 0.06; negative kicks out), flash (exposure added for an
+     * instant, e.g. 0.35; negative darkens; it dies over a few drawn frames), slow (time scale of a moment of slow
      * motion, e.g. 0.25; 0 / 1 = none) for slowTime REAL seconds (default 0.25), then back to normal in ~0.15 s.
      * Slow motion acts on the real-time loop only (game.start); captures with game.advance stay in simulation time.
      */
-    cameraHit({ shake = 0, zoom = 0, slow = 0, slowTime = 0.25 } = {}) {
+    cameraHit({ shake = 0, zoom = 0, flash: fl = 0, slow = 0, slowTime = 0.25 } = {}) {
       director.hit(shake, zoom);
+      if (Math.abs(fl) > Math.abs(flash)) flash = fl;
       if (slow > 0 && slow < 1) { slowScale = Math.min(slowLeft > 0 ? slowScale : 1, slow); slowLeft = Math.max(slowLeft, slowTime); loop.timeScale = slowScale; }
     },
     /** simulation time */
@@ -93,7 +100,9 @@ export function createGame(engine, o = {}) {
       for (const a of game.abilities) a.update(dt, game);
       avatar.z = rooms.z;
       avatar.update(player, t);
-      weapon.update(dt, player, avatar, input, !busy && rooms.phase !== 'entering');
+      const free = !busy && rooms.phase !== 'entering';
+      game.arsenal.update(dt, t, free);
+      weapon.update(dt, player, avatar, input, free && game.arsenal.active.carbine);
       director.update(dt, t, { x: player.x, y: player.y, vx: player.vx, vy: player.vy, facing: player.facing,
         grounded: player.grounded, running: player.running, still: player.aim < 0.8 ? 0 : player.still, aiming: player.aim < player.tune.aimHold, z: rooms.z });
       director.pose(pose1);
@@ -104,6 +113,11 @@ export function createGame(engine, o = {}) {
     /** Draw the frame. alpha (0..1, default 1): where between the last two simulation steps it is shown. */
     draw(alpha = 1) {
       director.write(pose0, pose1, alpha);
+      if (flash) {                         // the exposure flash of a camera hit, per drawn frame (not game time)
+        engine.post.exposure = baseExposure * Math.max(0.35, 1 + flash);
+        flash = Math.abs(flash) < 0.01 ? 0 : flash * 0.72;
+        if (!flash) engine.post.exposure = baseExposure;
+      }
       avatar.place(alpha);
       engine.draw(loop.t - (1 - alpha) * loop.step);
     },
@@ -134,6 +148,7 @@ export function createGame(engine, o = {}) {
     game.draw(alpha);
   } });
   game.loop = loop;
+  game.arsenal = createArsenal(game, { hud: o.hud });
   director.snap({ x: player.x, y: player.y, facing: player.facing, z: 0 });
   director.update(0, 0, { x: player.x, y: player.y, vx: 0, vy: 0, facing: player.facing, grounded: true, running: false, still: 0, z: 0 });
   director.pose(pose1); Object.assign(pose0, pose1);
