@@ -25,6 +25,19 @@ export class Cel {
     this.lv = new Uint8Array(w * h);
     this.noOl = new Uint8Array(w * h);             // texels that keep their colour on the silhouette
     this.rot = null;
+    /** box of the painted texels: x0, y0, x1, y1 (inclusive; x1 < x0 = nothing painted) */
+    this.bb = [w, h, -1, -1];
+  }
+  /** clear what was painted (only the painted box: cheap to redraw a cel every frame) */
+  clear() {
+    const [x0, y0, x1, y1] = this.bb;
+    if (x1 >= x0) for (let y = y0; y <= y1; y++) {
+      const a = y * this.w + x0, b = y * this.w + x1 + 1;
+      this.c.fill(0, a * 4, b * 4); this.e.fill(0, a * 3, b * 3); this.g.fill(0, a, b); this.lv.fill(0, a, b); this.noOl.fill(0, a, b);
+    }
+    this.bb = [this.w, this.h, -1, -1];
+    this.rot = null;
+    return this;
   }
   /** turn everything drawn from now on by a radians (counterclockwise, y up) about (px, py); 0 = none */
   spin(a, px = 0, py = 0) { this.rot = a ? { c: Math.cos(a), s: Math.sin(a), px, py } : null; return this; }
@@ -53,6 +66,8 @@ export class Cel {
   /** paint texel i with material m */
   put(i, m) {
     if (i < 0) return;
+    const x = i % this.w, y = (i - x) / this.w, bb = this.bb;
+    if (x < bb[0]) bb[0] = x; if (x > bb[2]) bb[2] = x; if (y < bb[1]) bb[1] = y; if (y > bb[3]) bb[3] = y;
     const o = i * 4;
     this.c[o] = m.c[0]; this.c[o + 1] = m.c[1]; this.c[o + 2] = m.c[2]; this.c[o + 3] = 255;
     const e = m.e || [0, 0, 0];
@@ -69,9 +84,11 @@ export class Cel {
       const Y0 = Math.min(...c.map((p) => p[1])), Y1 = Math.max(...c.map((p) => p[1]));
       const tx0 = Math.max(0, Math.floor(this.ox + X0)), tx1 = Math.min(this.w - 1, Math.ceil(this.ox + X1));
       const ty0 = Math.max(0, Math.floor(this.oy - Y1)), ty1 = Math.min(this.h - 1, Math.ceil(this.oy - Y0));
+      const k = this.k, r = this.rot;
       for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
-        const [sx, sy] = this._inv(tx + 0.5 - this.ox, this.oy - ty - 0.5);
-        fn(ty * this.w + tx, sx, sy);
+        let x = (tx + 0.5 - this.ox) / k, y = (this.oy - ty - 0.5) / k;           // (the inverse of _fwd, inline)
+        if (r) { const dx = x - r.px, dy = y - r.py; x = r.px + dx * r.c + dy * r.s; y = r.py - dx * r.s + dy * r.c; }
+        fn(ty * this.w + tx, x, y);
       }
       return;
     }
@@ -122,10 +139,14 @@ export class Cel {
   }
   /** recolour already painted texels inside a test (details on top of a shape: seams, highlights) */
   recolor(test, m, keepLevel = true) {
-    for (let ty = 0; ty < this.h; ty++) for (let tx = 0; tx < this.w; tx++) {
+    const [bx0, by0, bx1, by1] = this.bb;
+    for (let ty = by0; ty <= by1; ty++) for (let tx = bx0; tx <= bx1; tx++) {
       const i = ty * this.w + tx;
       if (!this.c[i * 4 + 3]) continue;
-      if (!test(...this._inv(tx + 0.5 - this.ox, this.oy - ty - 0.5))) continue;
+      let x = (tx + 0.5 - this.ox) / this.k, y = (this.oy - ty - 0.5) / this.k;
+      const r = this.rot;
+      if (r) { const dx = x - r.px, dy = y - r.py; x = r.px + dx * r.c + dy * r.s; y = r.py - dx * r.s + dy * r.c; }
+      if (!test(x, y)) continue;
       const lv = this.lv[i];
       this.put(i, m);
       if (keepLevel && m.lv === undefined) this.lv[i] = lv;
@@ -133,8 +154,8 @@ export class Cel {
   }
   /** Selective outline: silhouette texels (4-neighbour of empty) get a darker shade of their colour and level-1. */
   outline(k = 0.5) {
-    const { w, h, c } = this, edge = [];
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const { w, h, c } = this, edge = [], [bx0, by0, bx1, by1] = this.bb;
+    for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
       const i = y * w + x;
       if (!c[i * 4 + 3] || this.noOl[i]) continue;
       const empty = (xx, yy) => xx < 0 || yy < 0 || xx >= w || yy >= h || !c[(yy * w + xx) * 4 + 3];
@@ -147,6 +168,8 @@ export class Cel {
   }
   /** bounding box of the painted texels, or null */
   bbox() {
+    const bb = this.bb;
+    if (bb[2] >= bb[0]) return { x: bb[0], y: bb[1], w: bb[2] - bb[0] + 1, h: bb[3] - bb[1] + 1 };
     let x0 = this.w, y0 = this.h, x1 = -1, y1 = -1;
     for (let y = 0; y < this.h; y++) for (let x = 0; x < this.w; x++) {
       if (!this.c[(y * this.w + x) * 4 + 3]) continue;

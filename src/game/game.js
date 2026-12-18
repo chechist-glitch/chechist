@@ -18,7 +18,7 @@ import { createInput } from './input.js';
 import { createLoop } from './loop.js';
 import { createWorld } from './physics.js';
 import { createPlayer } from './player.js';
-import { createAvatar } from './avatar.js';
+import { createPuppet as createAvatar } from '../art/player/puppet.js';   // the live puppet (avatar.js: the sheet one)
 import { createWeapon } from './weapon.js';
 import { createDirector } from './director.js';
 import { createRooms } from './rooms.js';

@@ -88,7 +88,8 @@ export function createPlayer(o) {
     state: 'idle',
     /** what moves the body: 'ground' | 'air' | 'slide' | 'roll' | 'hang' | 'mantle' | 'climb' */
     mode: 'ground',
-    /** the frame of the moves the art draws step by step ({ clip, frame }, avatar.js), null for the others */
+    /** the frame of the moves the art draws step by step ({ clip, frame, f: the same as a continuous phase }), null
+     *  for the others (the art reads state, gait, vy) */
     anim: null,
     /** depth of the body behind the walk plane (world px): a facade or a pipe being climbed; 0 elsewhere */
     depth: 0,
@@ -320,24 +321,24 @@ export function createPlayer(o) {
   /** the animation state of the body (ground and air) */
   function animate(dt) {
     const sp = Math.abs(p.vx);
-    if (p.mode === 'slide') { setState('slide'); p.anim = { clip: 'slide', frame: Math.floor(p.stateTime * 10) % 2 }; return; }
-    if (p.mode === 'roll') { setState('roll'); p.anim = { clip: 'roll', frame: Math.min(7, Math.floor(p._rollT / T.rollTime * 8)) }; return; }
+    if (p.mode === 'slide') { setState('slide'); p.anim = { clip: 'slide', frame: Math.floor(p.stateTime * 10) % 2, f: 0.5 + 0.5 * Math.sin(p.stateTime * 14) }; return; }
+    if (p.mode === 'roll') { setState('roll'); const f = Math.min(7.99, p._rollT / T.rollTime * 8); p.anim = { clip: 'roll', frame: Math.floor(f), f }; return; }
     if (p.grounded) {
       const crouchMove = p.crouching && sp > 8;
       p.gait = (p.gait + sp * dt / (crouchMove ? T.crouchCycle : sp > T.walk * 1.15 ? T.runCycle : T.walkCycle)) % 1;  // one cycle = two steps
       if (p.state === 'land' && p._landT > 0) { /* hold */ }
-      else if (p._skid) { setState('skid'); p.anim = { clip: 'skid', frame: Math.floor(p.stateTime * 12) % 2 }; }
-      else if (crouchMove) { setState('crouchWalk'); p.anim = { clip: 'crouchWalk', frame: Math.floor(p.gait * 6) % 6 }; }
+      else if (p._skid) { setState('skid'); p.anim = { clip: 'skid', frame: Math.floor(p.stateTime * 12) % 2, f: 0.5 + 0.5 * Math.sin(p.stateTime * 20) }; }
+      else if (crouchMove) { setState('crouchWalk'); p.anim = { clip: 'crouchWalk', frame: Math.floor(p.gait * 6) % 6, f: p.gait * 6 }; }
       else if (p.crouching) setState('crouch');
       else if (sp > T.walk * 1.15) setState('run');
       else if (sp > 8) setState('walk');
       else setState('idle');
       return;
     }
-    if (p._wallSlide) { setState('wallSlide'); p.anim = { clip: 'wallSlide', frame: Math.floor(p.stateTime * 8) % 2 }; }
-    else if (p._flipT > 0) { setState('flip'); p.anim = { clip: 'flip', frame: Math.min(7, Math.floor((1 - p._flipT / T.flipTime) * 8)) }; }
-    else if (p._wjT > 0) { setState('wallJump'); p.anim = { clip: 'wallJump', frame: p._wjT > T.wallJumpTime / 2 ? 0 : 1 }; }
-    else if (p._long && p.vy > -250) { setState('longJump'); p.anim = { clip: 'longJump', frame: p.vy > 60 ? 0 : 1 }; }
+    if (p._wallSlide) { setState('wallSlide'); p.anim = { clip: 'wallSlide', frame: Math.floor(p.stateTime * 8) % 2, f: 0.5 + 0.5 * Math.sin(p.stateTime * 12) }; }
+    else if (p._flipT > 0) { setState('flip'); const f = (1 - p._flipT / T.flipTime) * 8; p.anim = { clip: 'flip', frame: Math.min(7, Math.floor(f)), f }; }
+    else if (p._wjT > 0) { setState('wallJump'); p.anim = { clip: 'wallJump', frame: p._wjT > T.wallJumpTime / 2 ? 0 : 1, f: 1 - p._wjT / T.wallJumpTime }; }
+    else if (p._long && p.vy > -250 * K) { setState('longJump'); p.anim = { clip: 'longJump', frame: p.vy > 60 * K ? 0 : 1, f: Math.max(0, Math.min(1, 1 - p.vy / T.longJumpVy)) }; }
     else setState(p.vy > 0 ? 'jump' : 'fall');
   }
 
@@ -463,7 +464,7 @@ export function createPlayer(o) {
     }
     placeHang();
     setState(moving ? 'shimmy' : 'hang');
-    p.anim = moving ? { clip: 'shimmy', frame: Math.floor(p._shimmy / (11 * K)) % 4 } : { clip: 'hang', frame: Math.floor(p._hangT * 2.5) % 4 };
+    p.anim = moving ? { clip: 'shimmy', frame: Math.floor(p._shimmy / (11 * K)) % 4, f: p._shimmy / (11 * K) } : { clip: 'hang', frame: Math.floor(p._hangT * 2.5) % 4, f: p._hangT * 2.5 };
   }
 
   function startHop(e) {
@@ -487,15 +488,20 @@ export function createPlayer(o) {
   function startMantle(e, hrel) {
     let k = 0;
     while (k < MANTLE.h.length - 1 && MANTLE.h[k] > hrel + 4 * K) k++;
-    hold = null; mant = { e, k, t: 0, face: e.kind === 'corner' ? e.dir : p.facing };
+    hold = null; mant = { e, k, k0: k, t: 0, x0: p.x, face: e.kind === 'corner' ? e.dir : p.facing };
     p.mode = 'mantle'; p.vx = 0; p.vy = 0; p.grounded = false; p.crouching = false; p._flipT = 0; p._long = false;
     placeMantle();
     emit('grab', { x: p.x, y: e.y, kind: e.kind });
   }
   function placeMantle() {
-    const { e, k } = mant;
-    p.y = e.top - MANTLE.h[k];
-    if (e.kind === 'corner') { p.x = e.x - e.dir * MANTLE.cx[k]; p.facing = e.dir; }
+    const { e, k } = mant, u = Math.min(1, mant.t / T.mantleFrame), n = MANTLE.h.length;
+    const h = MANTLE.h[k] + ((k + 1 < n ? MANTLE.h[k + 1] : 0) - MANTLE.h[k]) * u;
+    p.y = e.top - h;
+    if (e.kind === 'corner') { p.x = e.x - e.dir * (MANTLE.cx[k] + ((k + 1 < n ? MANTLE.cx[k + 1] : -MANTLE.over) - MANTLE.cx[k]) * u); p.facing = e.dir; }
+    else if (e.endX !== null && e.endX !== undefined) {         // over the top of a column, across onto the platform beside it
+      const q = Math.min(1, (k - mant.k0 + u) / Math.max(1, n - mant.k0)), sm = q * q * (3 - 2 * q);
+      p.x = mant.x0 + (e.endX - mant.x0) * sm;
+    }
   }
   function stepMantle(dt) {
     const e = mant.e;
@@ -514,10 +520,10 @@ export function createPlayer(o) {
         emit('mantle', { x: p.x, y: p.y });
         return;
       }
-      placeMantle();
     }
+    placeMantle();
     setState('mantle');
-    p.anim = { clip: 'mantle', frame: mant.k };
+    p.anim = { clip: 'mantle', frame: mant.k, f: mant.k + Math.min(1, mant.t / T.mantleFrame) };
   }
 
   // ---------------------------------------------------------------------------------------------------------
@@ -592,8 +598,8 @@ export function createPlayer(o) {
     p.facing = e.face;
     p.x = e.x - p.facing * CLIMB.hx;
     setState('climb');
-    const n = 6, f = Math.floor(p._climbD / CLIMB.cycle * n);
-    p.anim = { clip: 'climb', frame: ((f % n) + n) % n };
+    const n = 6, fc = p._climbD / CLIMB.cycle * n, f = Math.floor(fc);
+    p.anim = { clip: 'climb', frame: ((f % n) + n) % n, f: fc };
   }
 
   return p;
