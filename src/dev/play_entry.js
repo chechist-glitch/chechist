@@ -4,7 +4,7 @@
 //
 // Controls: A / D or arrows walk, Shift runs, Space / K jumps, J / X / mouse shoots, S / down crouches,
 //           W / up at a shop door goes in, S / down at the door comes out. Gamepad: stick, A, X / RT, B / LT.
-//           (dev) E = test explosion in front of the player.
+//           (dev) E = test explosion in front of the player. G / gamepad Y throws a grenade (src/destruct/game.js).
 //
 // URL parameters
 //   x=<world x>|door|door:<shop id>   start position (default 620; door = a little left of the bar's door)
@@ -28,6 +28,7 @@ import { createGame } from '../game/game.js';
 import { makeRoom } from '../art/city/interiors.js';
 import { placePiece } from '../art/city/core.js';
 import { makeCrates, makePallet } from '../art/city/props.js';
+import { attachDestruction } from '../destruct/game.js';
 
 /** Recorded input scripts: (t) => held actions. */
 export const SCRIPTS = {
@@ -111,6 +112,7 @@ function main() {
     roomTune: { streetLights: num('roomLights', 2), streetShadows: params.get('roomShadows') === '1' },
     bounds: { x0: x0 + 200, x1: x1 - 200 },
   });
+  const destruct = attachDestruction(engine, game);     // the street breaks (bullets, grenades, explosions)
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
   window.addEventListener('keydown', (e) => {
@@ -130,7 +132,7 @@ function main() {
   window.addEventListener('resize', layout);
 
   window.__azahar = {
-    engine, game, info,
+    engine, game, info, destruct,
     /** draw calls / lonchas / CPU ms the player (puppet + shots + fill light) adds to the current frame */
     cost() {
       game.draw();

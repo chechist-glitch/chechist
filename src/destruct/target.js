@@ -12,8 +12,9 @@
 //   between neighbours, top for cloth that hangs, both ends for cables) are anchors. After damage, a BFS from the
 //   anchors over live cells and unbroken bonds finds everything still held; the rest are loose components
 //   that fall (index.js turns them into debris).
-// HOLES. Removed texels are cleared in the sprite's OWN copy of its SpriteData (cloned on first hit: instances of
-//   the kit may share pixels) and uploaded with engine.updateTexture once per frame, as one dirty rectangle.
+// HOLES. Removed texels are cleared in the sprite's OWN copy of its frame (copied on the first edit: instances of
+//   the kit may share pixels, the slabs of a street share atlas sheets) and uploaded with engine.updateTexture once
+//   per frame, as a few dirty rectangles.
 //   Walls hollow out in two stages: a cell knocked off leaves a CAVITY (the broken core of the wall at level 0, deep
 //   behind the wall face) and only a second / stronger hit goes THROUGH, showing the layers behind (the room
 //   behind the shop window, the back street).
@@ -23,7 +24,7 @@
 //   Z = layer.z + sprite.dz - level * (1 + gap) * k / p          (p = parallax(layer.z), k = sprite.scale)
 
 import { parallax } from '../constants.js';
-import { MATERIAL_LIST, MATERIALS, classifyTexel, pieceRule } from './materials.js';
+import { MATERIAL_LIST, MATERIALS, classifyLUT, pieceRule } from './materials.js';
 import { createSpriteData } from '../art/spritedata.js';
 
 const ANCHORS = {
@@ -35,9 +36,15 @@ const ANCHORS = {
   explosive: { bottom: true },
   vehicle: { bottom: true },
   prop: { bottom: true },
+  fixture: { top: true, sides: true, bottom: true },
 };
-/** loose components bigger than this (cells) are held anyway (a facade does not fall over in one piece) */
+/** loose components of a BUILDING bigger than this (cells) are held anyway (a facade does not fall over in one piece);
+ *  anything else (a lamp post, a sign, an awning) falls whole however big */
 const HOLD_CELLS = 260;
+/** tile size (texels) of the grid of cells that blasts look up */
+const GRID = 16;
+/** dirty rectangles kept apart per target before they merge */
+const DIRTY_RECTS = 4;
 
 const hash2 = (x, y, s) => {
   let h = (Math.imul(x | 0, 0x27d4eb2d) ^ Math.imul(y | 0, 0x165667b1) ^ Math.imul(s | 0, 0x9e3779b1)) >>> 0;
@@ -45,45 +52,48 @@ const hash2 = (x, y, s) => {
   return (h >>> 8) / 16777216;
 };
 
-/** Pattern key of texel (x, y) for a material: texels with the same key (and material) form one cell. */
-function patternKey(m, x, y, seed) {
+/**
+ * The pattern of a material over a frame of fw x fh texels: a function (x, y) -> key (under 2^22); texels with the
+ * same key (and material) form one cell. Bricks in courses, splinters and strips with a random offset per column, a
+ * grid, or Voronoi chunks from a jittered grid of seeds (glass shards stretched along a random direction per seed).
+ * The seeds and offsets are computed once per frame, not per texel.
+ */
+function makeKeyer(m, seed, fw, fh) {
   const [cw, ch] = m.cell;
   switch (m.pattern) {
-    case 'brick': {
-      const row = Math.floor(y / ch);
-      const off = (row & 1) ? cw >> 1 : 0;
-      return row * 4096 + Math.floor((x + off) / cw) + 2048;
-    }
-    case 'splinter': {
-      const col = Math.floor(x / cw);
-      const off = Math.floor(hash2(col, 7, seed) * ch);
-      return Math.floor((y + off) / ch) * 4096 + col + 2048;
-    }
+    case 'brick':
+      return (x, y) => { const row = (y / ch) | 0; return row * 4096 + (((x + ((row & 1) ? cw >> 1 : 0)) / cw) | 0) + 2048; };
+    case 'splinter':
     case 'strips': {
-      const col = Math.floor(x / cw);
-      const off = Math.floor(hash2(col, 3, seed) * ch);
-      return Math.floor((y + off) / ch) * 4096 + col + 2048;
+      const k = m.pattern === 'splinter' ? 7 : 3, cols = Math.ceil(fw / cw) + 1, off = new Int32Array(cols);
+      for (let c = 0; c < cols; c++) off[c] = Math.floor(hash2(c, k, seed) * ch);
+      return (x, y) => { const col = (x / cw) | 0; return (((y + off[col]) / ch) | 0) * 4096 + col + 2048; };
     }
     case 'grid':
-      return Math.floor(y / ch) * 4096 + Math.floor(x / cw) + 2048;
+      return (x, y) => ((y / ch) | 0) * 4096 + ((x / cw) | 0) + 2048;
     case 'voronoi':
     default: {
-      // jittered grid of seeds, nearest seed wins; glass shards are stretched along a random direction per seed
-      const S = cw, gx = Math.floor(x / S), gy = Math.floor(y / S);
-      let best = 1e9, bk = 0;
-      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
-        const cx = gx + i, cy = gy + j;
-        const px = (cx + 0.15 + 0.7 * hash2(cx, cy, seed)) * S, py = (cy + 0.15 + 0.7 * hash2(cx, cy, seed + 1)) * S;
-        let dx = x + 0.5 - px, dy = y + 0.5 - py;
-        if (m.fracture === 'shatter' || m.fracture === 'pop') {
-          const a = hash2(cx, cy, seed + 2) * Math.PI, c = Math.cos(a), s = Math.sin(a);
-          const u = dx * c + dy * s, v = -dx * s + dy * c;
-          dx = u * 0.55; dy = v * 1.4;
-        }
-        const d = dx * dx + dy * dy;
-        if (d < best) { best = d; bk = (cy + 1024) * 4096 + (cx + 2048); }
+      // seeds of the grid cells -1 .. n in both directions (table index = cell + 1)
+      const S = cw, gw = Math.ceil(fw / S) + 3, gh = Math.ceil(fh / S) + 3, n = gw * gh;
+      const PX = new Float32Array(n), PY = new Float32Array(n), C = new Float32Array(n), SN = new Float32Array(n);
+      const stretch = m.fracture === 'shatter' || m.fracture === 'pop';
+      for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
+        const cx = i - 1, cy = j - 1, q = j * gw + i;
+        PX[q] = (cx + 0.15 + 0.7 * hash2(cx, cy, seed)) * S; PY[q] = (cy + 0.15 + 0.7 * hash2(cx, cy, seed + 1)) * S;
+        if (stretch) { const a = hash2(cx, cy, seed + 2) * Math.PI; C[q] = Math.cos(a); SN[q] = Math.sin(a); }
       }
-      return bk;
+      return (x, y) => {
+        const gx = (x / S) | 0, gy = (y / S) | 0;
+        let best = 1e9, bk = 0;
+        for (let j = 0; j <= 2; j++) for (let i = 0; i <= 2; i++) {
+          const q = (gy + j) * gw + gx + i;
+          let dx = x + 0.5 - PX[q], dy = y + 0.5 - PY[q];
+          if (stretch) { const u = dx * C[q] + dy * SN[q], v = -dx * SN[q] + dy * C[q]; dx = u * 0.55; dy = v * 1.4; }
+          const d = dx * dx + dy * dy;
+          if (d < best) { best = d; bk = q; }
+        }
+        return bk;
+      };
     }
   }
 }
@@ -111,6 +121,7 @@ export class Target {
     this.hp = o.hp !== undefined ? o.hp : (this.kind === 'explosive' ? 45 : this.kind === 'vehicle' ? 220 : Infinity);
     this.explosive = o.explosive || (this.kind === 'explosive' ? { radius: 70, energy: 130, delay: 0.35 } : this.kind === 'vehicle' ? { radius: 115, energy: 170, delay: 2.6 } : null);
     this.group = o.group || null;     // targets of one Piece share a group (a neon sign and its backing go dark together)
+    this.inPlace = !!o.inPlace;       // its frame is used by no other sprite and its sheet belongs to the scene: no copy
     this.popped = false;
     this.armed = false;
     this.ready = false;
@@ -175,47 +186,80 @@ export class Target {
   }
 
   // ------------------------------------------------------------------------------------------------ preparation
-  /** Own the pixels (clone the SpriteData on first use) and build the material map, the cells and the bonds. */
+  /**
+   * Copy on write: before the first edit, the sprite gets its OWN texture holding only its frame (the pixels of
+   * the kit may be shared by other instances, and the slabs of a street share atlas sheets of up to 2048 x 4096) -
+   * unless it was registered inPlace (the only user of its frame in a sheet built for the scene: edited there).
+   * The sprite object is kept (rooms and cutaways hold it): only its tex / frame change. Frame-relative data
+   * (material map, cells, bonds) stays valid.
+   */
+  own() {
+    if (this.owned) return;
+    this.owned = true;
+    if (this.inPlace) return;     // the only user of its frame in a sheet of the scene: edited where it is
+    const s = this.sprite, src = this.sd, fr = this.fr, fw = this.fw, fh = this.fh;
+    const sd = createSpriteData(fw, fh);
+    for (let y = 0; y < fh; y++) {
+      const a = ((fr.y + y) * src.w + fr.x) * 4, b = (y * fw) * 4, n = fw * 4;
+      sd.albedo.set(src.albedo.subarray(a, a + n), b); sd.normal.set(src.normal.subarray(a, a + n), b); sd.emissive.set(src.emissive.subarray(a, a + n), b);
+    }
+    sd.frames = [{ x: 0, y: 0, w: fw, h: fh, ax: fr.ax, ay: fr.ay }];
+    if (src.relief) sd.relief = { ...src.relief };
+    sd.name = this.name;
+    const tex = this.sys.engine.createTexture(sd);
+    s.tex = tex; s.frame = 0;
+    this.tex = tex; this.sd = sd;
+    this._geom();
+    this.sys._owned.add(tex);
+  }
+
+  /** Build the material map, the cells and the bonds now (reads the shared pixels: nothing is copied until an edit). */
   prepare() {
     if (this.ready) return;
-    this.ready = true;
-    const engine = this.sys.engine, s = this.sprite;
-    let tex = s.tex;
-    if (!this.sys._owned.has(tex)) {
-      const src = tex.data;
-      const sd = createSpriteData(src.w, src.h);
-      sd.albedo.set(src.albedo); sd.normal.set(src.normal); sd.emissive.set(src.emissive);
-      if (src.frames) sd.frames = src.frames;
-      if (src.meta) sd.meta = src.meta;
-      if (src.relief) sd.relief = { ...src.relief };
-      tex = engine.createTexture(sd);
-      this.sys._owned.add(tex);
-      s.tex = tex;
-    }
-    this.tex = tex;
-    this.sd = tex.data;
+    const g = this._gen || (this._gen = this._build());
+    while (!g.next().done);
+  }
+
+  /** Build for at most ms milliseconds (idle time: a big wall takes ~30 ms in all); true once it is ready. */
+  prepareSome(ms) {
+    if (this.ready) return true;
+    const g = this._gen || (this._gen = this._build()), t0 = performance.now();
+    do { if (g.next().done) return true; } while (performance.now() - t0 < ms);
+    return false;
+  }
+
+  /** The build, as steps of 16 rows (prepare / prepareSome run it). */
+  *_build() {
+    this.tex = this.sprite.tex;
+    this.sd = this.tex.data;
+    this.owned = this.sys._owned.has(this.tex);
     this._geom();
     const { fw, fh } = this, n = fw * fh;
     const A = this.sd.albedo, N = this.sd.normal, E = this.sd.emissive;
     const mat = this.mat = new Uint8Array(n);
     const cellOf = this.cellOf = new Int32Array(n).fill(-1);
-    const keyMap = new Map();
+    const keyMap = new Map(), keyers = [], lut = classifyLUT(this.rule, this.forced);
     const seed = this.id * 31 + 7;
-    let nc = 0;
+    let nc = 0, lastKey = -1, lastC = -1;
     const cMatL = [];
     for (let ty = 0; ty < fh; ty++) {
       let i = this.sheetIndex(0, ty);
       for (let tx = 0; tx < fw; tx++, i += 4) {
         if (A[i + 3] === 0) continue;
         const t = ty * fw + tx;
-        const g = Math.max(E[i], E[i + 1], E[i + 2]);
-        const m = classifyTexel(N[i + 2], g, this.rule, this.forced, A[i], A[i + 1]);
+        const glow = E[i] > 70 || E[i + 1] > 70 || E[i + 2] > 70 ? 2 : 0, brick = A[i] > 45 && A[i + 1] < A[i] * 0.66 ? 1 : 0;
+        const m = lut[(N[i + 2] << 2) | glow | brick];
         mat[t] = m;
-        const key = m * 16777216 + patternKey(MATERIAL_LIST[m], tx, ty, seed);
-        let c = keyMap.get(key);
+        const kf = keyers[m] || (keyers[m] = makeKeyer(MATERIAL_LIST[m], seed, fw, fh));
+        const key = m * 4194304 + kf(tx, ty);
+        // (runs of texels of one cell along a row skip the map)
+        let c = key === lastKey ? lastC : keyMap.get(key);
         if (c === undefined) { c = nc++; keyMap.set(key, c); cMatL.push(m); }
+        lastKey = key; lastC = c;
         cellOf[t] = c;
       }
+      lastKey = -1;
+      if ((ty & 15) === 15) yield;
     }
     this.nc = nc;
     const cMat = this.cMat = Uint8Array.from(cMatL);
@@ -233,7 +277,9 @@ export class Target {
       if (tx < cBox[o]) cBox[o] = tx; if (ty < cBox[o + 1]) cBox[o + 1] = ty;
       if (tx > cBox[o + 2]) cBox[o + 2] = tx; if (ty > cBox[o + 3]) cBox[o + 3] = ty;
       if ((an.bottom && ty === fh - 1) || (an.top && ty === 0) || (an.sides && (tx === 0 || tx === fw - 1))) anchor[c] = 1;
+      if (tx === fw - 1 && (ty & 31) === 31) yield;
     }
+    yield;
     this.cCx = new Float32Array(nc); this.cCy = new Float32Array(nc);
     for (let c = 0; c < nc; c++) { this.cCx[c] = cSx[c] / cN[c]; this.cCy[c] = cSy[c] / cN[c]; }
     // texel lists (CSR)
@@ -254,12 +300,16 @@ export class Target {
       const key = a < b ? a * nc + b : b * nc + a;
       eMap.set(key, (eMap.get(key) || 0) + 1);
     };
-    for (let ty = 0; ty < fh; ty++) for (let tx = 0; tx < fw; tx++) {
-      const t = ty * fw + tx, c = cellOf[t];
-      if (c < 0) continue;
-      if (tx + 1 < fw) link(c, cellOf[t + 1]);
-      if (ty + 1 < fh) link(c, cellOf[t + fw]);
+    for (let ty = 0; ty < fh; ty++) {
+      for (let tx = 0; tx < fw; tx++) {
+        const t = ty * fw + tx, c = cellOf[t];
+        if (c < 0) continue;
+        if (tx + 1 < fw && cellOf[t + 1] !== c) link(c, cellOf[t + 1]);
+        if (ty + 1 < fh && cellOf[t + fw] !== c) link(c, cellOf[t + fw]);
+      }
+      if ((ty & 15) === 15) yield;
     }
+    yield;
     const ne = this.ne = eMap.size;
     const eA = this.eA = new Int32Array(ne), eB = this.eB = new Int32Array(ne), eHp = this.eHp = new Float32Array(ne);
     this.eStamp = new Int32Array(ne);
@@ -274,6 +324,7 @@ export class Target {
       deg[a + 1]++; deg[b + 1]++;
       e++;
     }
+    yield;
     for (let c = 0; c < nc; c++) deg[c + 1] += deg[c];
     this.adjStart = deg;
     const adjE = this.adjE = new Int32Array(ne * 2);
@@ -282,8 +333,20 @@ export class Target {
     this._queue = new Int32Array(nc);
     this._seen = new Int32Array(nc);
     this._seenStamp = 0;
+    this._seeds = [];                       // cells next to the damage since the last support check
+    // spatial grid of the cells (by centroid, GRID x GRID texel tiles): a blast only looks at the tiles it reaches
+    const gw = this.gw = Math.ceil(fw / GRID), gh = this.gh = Math.ceil(fh / GRID);
+    const gStart = this.gStart = new Int32Array(gw * gh + 1);
+    const tileOf = new Int32Array(nc);
+    for (let c = 0; c < nc; c++) { const g = Math.min(gh - 1, (this.cCy[c] / GRID) | 0) * gw + Math.min(gw - 1, (this.cCx[c] / GRID) | 0); tileOf[c] = g; gStart[g + 1]++; }
+    for (let g = 0; g < gw * gh; g++) gStart[g + 1] += gStart[g];
+    const gFill = new Int32Array(gw * gh);
+    const gCells = this.gCells = new Int32Array(nc);
+    for (let c = 0; c < nc; c++) gCells[gStart[tileOf[c]] + gFill[tileOf[c]]++] = c;
     this.materialCount = new Int32Array(MATERIAL_LIST.length);
     for (let c = 0; c < nc; c++) this.materialCount[cMat[c]] += cN[c];
+    this.ready = true;
+    this._gen = null;
   }
 
   /** World position of a cell's centroid (face depth) into out. */
@@ -295,20 +358,51 @@ export class Target {
     return out;
   }
 
-  /** Mark the frame rectangle (tx0, ty0) .. (tx1, ty1) inclusive as dirty. */
+  /**
+   * Mark the frame rectangle (tx0, ty0) .. (tx1, ty1) inclusive as dirty. Up to DIRTY_RECTS rectangles are kept
+   * apart (damage in two places of a wall uploads two small patches, not the box around both): a rectangle that
+   * overlaps (or nearly touches) one already there grows it; past the limit the two that cost least together merge.
+   */
   touch(tx0, ty0, tx1, ty1) {
-    const d = this.dirty;
-    if (!d) { this.dirty = { x0: tx0, y0: ty0, x1: tx1, y1: ty1 }; this.sys._dirty.add(this); return; }
-    if (tx0 < d.x0) d.x0 = tx0; if (ty0 < d.y0) d.y0 = ty0; if (tx1 > d.x1) d.x1 = tx1; if (ty1 > d.y1) d.y1 = ty1;
+    let D = this.dirty;
+    if (!D) { D = this.dirty = []; this.sys._dirty.add(this); }
+    for (const d of D) {
+      if (tx0 <= d.x1 + 4 && tx1 >= d.x0 - 4 && ty0 <= d.y1 + 4 && ty1 >= d.y0 - 4) {
+        if (tx0 < d.x0) d.x0 = tx0; if (ty0 < d.y0) d.y0 = ty0; if (tx1 > d.x1) d.x1 = tx1; if (ty1 > d.y1) d.y1 = ty1;
+        return;
+      }
+    }
+    D.push({ x0: tx0, y0: ty0, x1: tx1, y1: ty1 });
+    if (D.length <= DIRTY_RECTS) return;
+    // merge the pair whose union adds the least area
+    const area = (a) => (a.x1 - a.x0 + 1) * (a.y1 - a.y0 + 1);
+    let bi = 0, bj = 1, best = Infinity;
+    for (let i = 0; i < D.length; i++) for (let j = i + 1; j < D.length; j++) {
+      const a = D[i], b = D[j];
+      const u = (Math.max(a.x1, b.x1) - Math.min(a.x0, b.x0) + 1) * (Math.max(a.y1, b.y1) - Math.min(a.y0, b.y0) + 1) - area(a) - area(b);
+      if (u < best) { best = u; bi = i; bj = j; }
+    }
+    const a = D[bi], b = D[bj];
+    a.x0 = Math.min(a.x0, b.x0); a.y0 = Math.min(a.y0, b.y0); a.x1 = Math.max(a.x1, b.x1); a.y1 = Math.max(a.y1, b.y1);
+    D.splice(bj, 1);
   }
 
-  /** Upload the dirty rectangle (called once per frame by the system). */
+  /** Texels waiting to be uploaded. */
+  get dirtyArea() {
+    let n = 0;
+    if (this.dirty) for (const d of this.dirty) n += (d.x1 - d.x0 + 1) * (d.y1 - d.y0 + 1);
+    return n;
+  }
+
+  /** Upload the dirty rectangles (called once per frame by the system, within its upload budget). */
   flush() {
-    const d = this.dirty;
-    if (!d) return;
+    const D = this.dirty;
+    if (!D) return;
     this.dirty = null;
-    this.sys.engine.updateTexture(this.tex, this.sd, { x: this.fr.x + d.x0, y: this.fr.y + d.y0, w: d.x1 - d.x0 + 1, h: d.y1 - d.y0 + 1 });
-    this.sys.stats.uploads++;
+    for (const d of D) {
+      this.sys.engine.updateTexture(this.tex, this.sd, { x: this.fr.x + d.x0, y: this.fr.y + d.y0, w: d.x1 - d.x0 + 1, h: d.y1 - d.y0 + 1 });
+      this.sys.stats.uploads++;
+    }
   }
 
   // ------------------------------------------------------------------------------------------------ editing
@@ -317,6 +411,7 @@ export class Target {
    */
   removeCell(c, cavity) {
     if (!this.cAlive[c]) return;
+    this.own();
     const A = this.sd.albedo, N = this.sd.normal, E = this.sd.emissive;
     const m = MATERIAL_LIST[this.cMat[c]];
     const fw = this.fw;
@@ -338,6 +433,8 @@ export class Target {
     }
     const b = c * 4;
     this.touch(this.cBox[b], this.cBox[b + 1], this.cBox[b + 2], this.cBox[b + 3]);
+    // its neighbours may have lost their hold
+    for (let k = this.adjStart[c]; k < this.adjStart[c + 1]; k++) { const e = this.adjE[k]; this._seeds.push(this.eA[e] === c ? this.eB[e] : this.eA[e]); }
     if (keep) {
       // the hollow stays: anchored to the back of the wall, no longer bonded to anything, cheap to knock through
       this.cCavity[c] = 1;
@@ -352,6 +449,7 @@ export class Target {
 
   /** Sink the texels of a cell by `levels` and darken them (dents in metal, craters in masonry). */
   dentCell(c, levels, shade) {
+    this.own();
     const A = this.sd.albedo, N = this.sd.normal, fw = this.fw, sc = this.levelScale;
     const dA = sc > 0 ? Math.round(levels / sc) : 0;
     for (let k = this.cStart[c]; k < this.cStart[c + 1]; k++) {
@@ -369,23 +467,28 @@ export class Target {
 
   /** Darken the texels around (cx, cy) (scorch of a blast): f = strength 0..1 at the centre, r in texels. */
   scorch(cx, cy, r, f) {
+    this.own();
     const A = this.sd.albedo, E = this.sd.emissive, fw = this.fw, fh = this.fh;
     const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(fw - 1, Math.ceil(cx + r));
     const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(fh - 1, Math.ceil(cy + r));
     if (x0 > x1 || y0 > y1) return;
     const r2 = r * r;
-    for (let ty = y0; ty <= y1; ty++) {
-      let i = this.sheetIndex(x0, ty);
-      for (let tx = x0; tx <= x1; tx++, i += 4) {
-        if (!A[i + 3]) continue;
-        const dx = tx + 0.5 - cx, dy = ty + 0.5 - cy, d2 = dx * dx + dy * dy;
+    // one darkening per 2 x 2 block of texels (the grain of the soot)
+    for (let by = y0 & ~1; by <= y1; by += 2) {
+      for (let bx = x0 & ~1; bx <= x1; bx += 2) {
+        const dx = bx + 1 - cx, dy = by + 1 - cy, d2 = dx * dx + dy * dy;
         if (d2 > r2) continue;
         const q = 1 - Math.sqrt(d2) / r;
-        const hq = Math.imul((tx >> 1) * 73856093 ^ (ty >> 1) * 19349663, 0x27d4eb2d) >>> 24;
-        const noise = hq / 255;
-        const k = 1 - f * q * (0.55 + 0.45 * noise);
-        A[i] *= k; A[i + 1] *= k * 0.96; A[i + 2] *= k * 0.92;
-        if (q > 0.5) { E[i] *= k; E[i + 1] *= k; E[i + 2] *= k; }
+        const noise = (Math.imul((bx >> 1) * 73856093 ^ (by >> 1) * 19349663, 0x27d4eb2d) >>> 24) / 255;
+        const k = 1 - f * q * (0.55 + 0.45 * noise), kg = k * 0.96, kb = k * 0.92, glow = q > 0.5;
+        for (let ty = Math.max(by, y0); ty <= Math.min(by + 1, y1); ty++) {
+          let i = this.sheetIndex(Math.max(bx, x0), ty);
+          for (let tx = Math.max(bx, x0); tx <= Math.min(bx + 1, x1); tx++, i += 4) {
+            if (!A[i + 3]) continue;
+            A[i] *= k; A[i + 1] *= kg; A[i + 2] *= kb;
+            if (glow) { E[i] *= k; E[i + 1] *= k; E[i + 2] *= k; }
+          }
+        }
       }
     }
     this.touch(x0, y0, x1, y1);
@@ -406,6 +509,7 @@ export class Target {
    */
   blast(cx, cy, r, energy, out, o) {
     this.prepare();
+    const k0 = this.sys.trace && performance.now();
     const stamp = ++this.sys._stamp;
     const { cCx, cCy, cMat, cAlive, cDmg, cStamp, cBox } = this;
     const rnd = o.rnd;
@@ -413,7 +517,12 @@ export class Target {
     const hit = this._hit || (this._hit = []);
     hit.length = 0;
     const r2 = (r + 6) * (r + 6);
-    for (let c = 0; c < this.nc; c++) {
+    // only the grid tiles the blast reaches
+    const { gw, gh, gStart, gCells } = this;
+    const gx0 = Math.max(0, Math.floor((cx - r - 6) / GRID)), gx1 = Math.min(gw - 1, Math.floor((cx + r + 6) / GRID));
+    const gy0 = Math.max(0, Math.floor((cy - r - 6) / GRID)), gy1 = Math.min(gh - 1, Math.floor((cy + r + 6) / GRID));
+    for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) for (let q = gStart[gy * gw + gx], qe = gStart[gy * gw + gx + 1]; q < qe; q++) {
+      const c = gCells[q];
       if (!cAlive[c]) continue;
       const dx = cCx[c] - cx, dy = cCy[c] - cy;
       if (dx * dx + dy * dy > r2) continue;
@@ -438,9 +547,10 @@ export class Target {
         const a = this.eA[e], b = this.eB[e];
         const da = cStamp[a] === stamp ? cDmg[a] : 0, db = cStamp[b] === stamp ? cDmg[b] : 0;
         this.eHp[e] -= (da + db) * 0.5;
-        if (this.eHp[e] <= 0) this._needSupport = true;
+        if (this.eHp[e] <= 0) { this._needSupport = true; this._seeds.push(a, b); }
       }
     }
+    const T = this.sys.trace, k1 = T && performance.now();
     for (let h = 0; h < hit.length; h++) {
       const c = hit[h], dmg = cDmg[c];
       const m = MATERIAL_LIST[cMat[c]];
@@ -462,7 +572,9 @@ export class Target {
       if (ratio > through * (o.pierce ? 3 : 1)) { this.removeCell(c, false); out.dust.push(c); continue; }
       out.loose.push(c, ratio);
     }
+    const k2 = T && performance.now();
     if (!o.pierce && energy > 25) this.scorch(cx, cy, r * 1.1, Math.min(0.75, energy / 220));
+    if (T) T.push(['cells+bonds', +(k1 - k0).toFixed(2), 'decide', +(k2 - k1).toFixed(2), 'scorch', +(performance.now() - k2).toFixed(2), 'hit', hit.length]);
     return out;
   }
 
@@ -495,51 +607,48 @@ export class Target {
   }
 
   /**
-   * Re-check support: BFS from the anchored cells over live cells and unbroken bonds. Returns the loose
-   * components (arrays of cells) that are no longer held, smallest first; huge ones are held anyway.
+   * Re-check support around the damage: from every cell next to what broke since the last check (the seeds), a
+   * BFS over live cells and unbroken bonds that stops as soon as it reaches an anchored cell or, in a building, more
+   * than HOLD_CELLS cells (held either way: a huge loose part of a wall is held anyway). Only a search that runs
+   * out of cells first has found a loose component. Same answer as a BFS from every anchor, at the cost of the damage.
+   * Returns the loose components (arrays of cells), smallest first.
    * @param {number[]} [exclude]  cells about to be removed (they hold nothing)
    * @returns {number[][]}
    */
   support(exclude) {
     if (!this.ready || !this._needSupport) return [];
     this._needSupport = false;
-    const nc = this.nc, seen = this._seen, q = this._queue, alive = this.cAlive;
-    const s = ++this._seenStamp;
-    if (exclude) for (let i = 0; i < exclude.length; i++) seen[exclude[i]] = s;
-    let tail = 0;
-    const queued = this.cQueued;
-    for (let c = 0; c < nc; c++) if (queued[c]) seen[c] = s;
-    for (let c = 0; c < nc; c++) if (alive[c] && this.cAnchor[c] && seen[c] !== s) { seen[c] = s; q[tail++] = c; }
-    let head = 0;
+    const seeds = this._seeds;
+    this._seeds = [];
+    if (!seeds.length) return [];
+    const seen = this._seen, q = this._queue, alive = this.cAlive, queued = this.cQueued, anchor = this.cAnchor;
+    // stamps: blk = holds nothing (excluded, or already in a loose component), hold = known to be held,
+    // cur = visited by the current search (every visited cell is settled to blk or hold when the search ends)
+    const blk = (this._seenStamp += 3) - 2, hold = blk + 1, cur = blk + 2;
+    if (exclude) for (let i = 0; i < exclude.length; i++) seen[exclude[i]] = blk;
     const { adjStart, adjE, eA, eB, eHp } = this;
-    while (head < tail) {
-      const a = q[head++];
-      for (let k = adjStart[a]; k < adjStart[a + 1]; k++) {
-        const e = adjE[k];
-        if (eHp[e] <= 0) continue;
-        const b = eA[e] === a ? eB[e] : eA[e];
-        if (seen[b] === s || !alive[b]) continue;
-        seen[b] = s; q[tail++] = b;
-      }
-    }
-    // the rest: group into components
-    const comps = [];
-    for (let c = 0; c < nc; c++) {
-      if (!alive[c] || seen[c] === s) continue;
-      const comp = [];
-      seen[c] = s; q[0] = c; let h = 0, t = 1;
-      while (h < t) {
-        const a = q[h++];
-        comp.push(a);
+    const comps = [], holdMax = this.kind === 'building' ? HOLD_CELLS : this.nc;
+    for (const c0 of seeds) {
+      if (!alive[c0] || queued[c0] || seen[c0] === blk || seen[c0] === hold) continue;
+      seen[c0] = cur; q[0] = c0;
+      let head = 0, tail = 1, held = !!anchor[c0];
+      while (head < tail && !held) {
+        const a = q[head++];
         for (let k = adjStart[a]; k < adjStart[a + 1]; k++) {
           const e = adjE[k];
           if (eHp[e] <= 0) continue;
           const b = eA[e] === a ? eB[e] : eA[e];
-          if (seen[b] === s || !alive[b]) continue;
-          seen[b] = s; q[t++] = b;
+          const sb = seen[b];
+          if (sb === cur || sb === blk || !alive[b] || queued[b]) continue;
+          if (sb === hold) { held = true; break; }
+          seen[b] = cur; q[tail++] = b;
+          if (anchor[b] || tail > holdMax) { held = true; break; }
         }
       }
-      if (comp.length <= HOLD_CELLS) comps.push(comp);
+      // settle what this search saw: held (later searches that touch it stop there) or a loose component
+      const mark = held ? hold : blk;
+      for (let i = 0; i < tail; i++) seen[q[i]] = mark;
+      if (!held) comps.push(Array.from(q.subarray(0, tail)));
     }
     comps.sort((a, b) => a.length - b.length);
     return comps;

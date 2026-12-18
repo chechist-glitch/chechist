@@ -7,11 +7,11 @@
 //   dust       LIT puffs in the colour of what broke: they hang in the air and catch every light around (the
 //              volumetric look of a dusty blast), fading over seconds
 //   fires      burning spots (wood, cloth, plastic, plants, a car): flames + smoke + a flickering light, for seconds
-// Light budget: at most MAX_LIGHTS dynamic lights at once (the oldest is dropped).
+// Light budget: at most `maxLights` dynamic lights at once (createFx option, default 8; the oldest is dropped). Every
+// one is a deferred light pass over its screen rectangle, so a blast (flash, fireball, two bounces) costs four.
 
-const MAX_LIGHTS = 10;
-
-export function createFx(sys) {
+export function createFx(sys, o = {}) {
+  const MAX_LIGHTS = o.maxLights || 8;
   const engine = sys.engine, scene = engine.scene, rnd = sys.rnd;
   const lights = [];   // { light, t, life, kind, i0, color, fire }
   const fires = [];    // { x, y, z, t, life, size, acc, light }
