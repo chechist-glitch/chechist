@@ -24,6 +24,7 @@ import { PAL } from '../palette.js';
 import { hash2, valueNoise2, mix } from '../pix.js';
 import { FONT_TINY, FONT_SMALL, FONT_BOLD, toGlyphs } from '../font.js';
 import { Rng, Slab, dim, textSize } from './core.js';
+import { createSpriteData } from '../spritedata.js';
 
 const CLS = [
   { key: 'far', R: PAL.nightFar, FH: [3, 4], col: [3, 4], u: 1 },
@@ -681,7 +682,11 @@ function building(s, x, yb, w, h, kind, r, D, out, o = {}) {
   return tops;
 }
 
-/** Slab -> Piece; the recorded beacons and flickers become fx (those outside the sprite are dropped). */
+/**
+ * Slab -> Piece; the recorded beacons and flickers become fx (those outside the sprite are dropped). The sprite is
+ * exported flat and pre-lit, without the normals and levels of Slab.done(): the far rows are unlit and baked flat,
+ * and skipping them halves the time these large slabs take to make.
+ */
 function piece(b, out, info) {
   for (const f of out) {
     if (!(f.x >= 0 && f.x < b.w && f.y >= 0 && f.y < b.h)) continue;
@@ -691,8 +696,14 @@ function piece(b, out, info) {
       Object.assign(b.fx[b.fx.length - 1], { w: f.w, h: f.h, rgb: f.rgb });
     } else b.fxAt(f.x, f.y, f.kind, 0);
   }
-  const p = b.done();
-  p.info = info;
+  const S = b.s, n = b.w * b.h, sd = createSpriteData(b.w, b.h);
+  sd.albedo.set(S.albedo);
+  for (let i = 0, j = 0, k = 0; i < n; i++, j += 4, k += 3) {
+    if (!S.albedo[j + 3]) continue;
+    sd.emissive[j] = S.emissive[k]; sd.emissive[j + 1] = S.emissive[k + 1]; sd.emissive[j + 2] = S.emissive[k + 2];
+  }
+  const p = { name: b.name, sprite: sd, w: b.w, h: b.h, ax: b.ax, ay: b.ay, casts: false, info };
+  if (b.fx.length) p.fx = b.fx;
   return p;
 }
 
