@@ -122,7 +122,7 @@ export function runLoaderScene(self) {
     // the wet street (lit only by what stands on it)
     const slabs = makeGroundTile('slabs', 12, { w: 128, d: 128 });
     ground = scene.addGround({ x0: -900, x1: 900, z0: -300, z1: 60, y: 0, tex: slabs.sprite, tileW: 96, tileD: 96, gloss: 0.9, puddles: 0.6, seed: 5, tint: [0.5, 0.5, 0.58] });
-    Object.assign(engine.camera, { x: 0, y: 66, zoom: 1.25, shiftY: 0, pitch: 3 * Math.PI / 180, roll: 0, fisheye: 0.08 });
+    Object.assign(engine.camera, { x: 0, y: 84, zoom: 1.0, shiftY: 0, pitch: 3 * Math.PI / 180, roll: 0, fisheye: 0.08 });
   }
   /** an in-scene text sign, put up again when its text changes (the old one taken down) */
   function swap(key, piece) {
@@ -243,10 +243,10 @@ export function runLoaderScene(self) {
     P2.exposure = (0.74 + 0.08 * q) * (mode === 'blackout' ? blackout() : 1);
     P2.vignette = 0.72 - 0.1 * q;
     // the camera: comes slowly towards the sign, the mouse moves it (the layers part), rushes in at the end
-    const cam = engine.camera, z = 1.25 + 0.75 * ss(0, 1, q) + 0.03 * Math.sin(t * 0.6) + rush * 2;
+    const cam = engine.camera, z = 1.0 + 0.55 * ss(0, 1, q) + 0.03 * Math.sin(t * 0.6) + rush * 2;
     cam.zoom = z;
     cam.x = ptr.sx * 60 / z + Math.sin(t * 0.21) * 4;
-    cam.y = 66 + 12 * ss(0, 1, q) - ptr.sy * 26 / z + Math.sin(t * 0.33) * 1.5;
+    cam.y = 84 - ptr.sy * 26 / z + Math.sin(t * 0.33) * 1.5;
     cam.pitch = (1 - ptr.sy * 2) * Math.PI / 180;
     cam.roll = (Math.sin(t * 0.17) * 0.6 - ptr.sx * 0.8) * Math.PI / 180;
     engine.render(t, dt);
@@ -287,7 +287,7 @@ export function runLoaderScene(self) {
   }
 
   function standIn(a) {
-    const w = Math.round(clamp(cssH * 0.2, 60, 220)), h = Math.round(w * 0.68), x = Math.round(cssW / 2 - w / 2), y = Math.round(cssH * 0.305 - h / 2);
+    const w = Math.round(clamp(cssH * 0.2, 60, 220)), h = Math.round(w * 0.68), x = Math.round(cssW / 2 - w / 2), y = Math.round(cssH * 0.37 - h / 2);
     hx.globalAlpha = a;
     hx.fillStyle = '#07040c'; hx.fillRect(x, y, w, h);
     hx.shadowBlur = 10; hx.shadowColor = '#22e8ff'; hx.strokeStyle = '#7ff4ff'; hx.lineWidth = 2; hx.strokeRect(x + 2, y + 2, w - 4, h - 4);
