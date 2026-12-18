@@ -52,6 +52,7 @@ import { attachDestruction } from '../destruct/game.js';
 import { attachPowers } from '../destruct/powers.js';
 import { attachPhysicalWeapons } from '../game/physical.js';
 import { attachDress } from '../life/dress.js';
+import { installGameLife } from '../life/game.js';
 import { buildCourse } from '../game/course.js';
 import { createLoader, IN_LOADER_WORKER, runLoaderScene } from '../ui/loader.js';
 
@@ -215,6 +216,8 @@ async function load(params, num, loader, at) {
   };
   await at(0.836, 'dress');
   const dress = attachDress(engine, game);      // the rooms dressed: things, life, light (src/life/dress.js)
+  // the street's life (src/life/game.js): asphalt, traffic, the near pavement, animals; ?vida=0 leaves it out
+  const life = params.get('vida') === '0' ? null : installGameLife(engine, info, game, { people: dress.people });
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
   if (script && PICKS[script]) {
@@ -238,7 +241,7 @@ async function load(params, num, loader, at) {
   window.addEventListener('resize', layout);
 
   window.__azahar = {
-    engine, game, info, destruct, powers, gear, dress,
+    engine, game, info, destruct, powers, gear, dress, life,
     /** draw calls / lonchas / CPU ms the player (puppet + shots + fill light) adds to the current frame */
     cost() {
       game.draw();
