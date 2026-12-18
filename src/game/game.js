@@ -59,7 +59,10 @@ export function createGame(engine, o = {}) {
   const rooms = createRooms(engine, { shops: o.shops || [], makeRoom: o.makeRoom, cutaways: o.cutaways, doors: o.doors,
     placeholders: o.placeholders, bus, director, floor: o.roomFloor, tune: o.roomTune });
   for (const b of rooms.built) for (const p of b.room.pois || []) director.pois.push({ x: p.x, z: 38.4 + p.zRel, weight: p.weight, r: 200 });
-  const weapon = createWeapon(engine, { bus, getWorld: () => player.world, getZ: () => rooms.z, tune: tune.weapon });
+  // the depth of the player's plane: the street / a room's walk plane, plus how far into a facade a climb takes it
+  const planeZ = () => rooms.z + (player.depth || 0);
+  const weapon = createWeapon(engine, { bus, getWorld: () => player.world, getZ: planeZ, tune: tune.weapon });
+  if (avatar.fill) avatar.fill.lookFree = true;          // the eye light keeps its reach under the look's shorter lights
   director.reserve();
   const feel = createFeel(engine, { bus, input });
   const occluders = createOccluders(engine);
@@ -72,6 +75,7 @@ export function createGame(engine, o = {}) {
   bus.on('explode', (e) => { if ((+e.energy || 0) >= 90) director.reveal(Math.min(1, e.energy / 150)); });   // look what you did
   bus.on('camhit', (e) => game.cameraHit(e));
   let slowLeft = 0, slowScale = 1, flash = 0;
+  let dofBase = null;                              // engine.post.dof before the weapon menu softened it
   // slow motion has two owners: a camera hit (a moment) and the weapon menu (while it is open); the slower wins
   const baseExposure = engine.post.exposure === undefined ? 1 : engine.post.exposure;
 
@@ -85,6 +89,8 @@ export function createGame(engine, o = {}) {
     secondary: null,
     /** the weapon menu (wheel.js): Tab / middle button / LB held, slow motion while it is open */
     wheel: null,
+    /** depth of the plane the player is on now (rooms.z + player.depth while climbing a facade) */
+    get planeZ() { return planeZ(); },
     /** extra systems: { update(dt, game) } (abilities, powers ... see the header) */
     abilities: [],
     /**
@@ -118,7 +124,7 @@ export function createGame(engine, o = {}) {
       const aim = game.aim, sight = aim.active && aim.recent;
       director.update(dt, t, { x: player.x, y: player.y, vx: player.vx, vy: player.vy, facing: player.facing,
         grounded: player.grounded, running: player.running, still: player.aim < 0.8 || sight ? 0 : player.still,
-        aiming: player.aim < player.tune.aimHold, z: rooms.z, support: player.support,
+        aiming: player.aim < player.tune.aimHold, z: planeZ(), support: player.support,
         sight: sight ? { x: aim.plane.x, y: aim.plane.y, z: aim.target.z } : null });
       director.pose(pose1);
       feel.update(dt, player, rooms.z, rooms.phase === 'street' && engine.scene.rain && engine.scene.rain.intensity > 0);
@@ -132,7 +138,12 @@ export function createGame(engine, o = {}) {
       // dies per drawn frame, not game time)
       const mk = game.wheel ? game.wheel.k : 0;        // the weapon menu darkens and softens the scene
       engine.post.exposure = baseExposure * rooms.exposure * Math.max(0.35, 1 + flash) * (1 - 0.4 * mk);
-      if (mk > 0) engine.post.dof *= 1 + 2.5 * mk;
+      // the menu's softening scales the DOF it found when it opened (never the value of the last frame: that
+      // compounded frame after frame and left the whole street blurred once the menu had been open)
+      if (mk > 0) {
+        if (dofBase === null) dofBase = engine.post.dof;
+        engine.post.dof = dofBase * (1 + 2.5 * mk);
+      } else if (dofBase !== null) { engine.post.dof = dofBase; dofBase = null; }
       if (flash) flash = Math.abs(flash) < 0.01 ? 0 : flash * 0.72;
       avatar.place(alpha);
       game.aim.draw();

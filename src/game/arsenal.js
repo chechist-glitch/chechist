@@ -89,7 +89,7 @@ export function createArsenal(game, o = {}) {
       // the context of this step: where the hand is, where it points, what is under the sight
       ctx.facing = p.facing || 1;
       const m = game.avatar.muzzle(p);
-      ctx.x = m[0]; ctx.y = m[1]; ctx.z = game.rooms ? game.rooms.z : 0; ctx.t = t;
+      ctx.x = m[0]; ctx.y = m[1]; ctx.z = game.planeZ !== undefined ? game.planeZ : game.rooms ? game.rooms.z : 0; ctx.t = t;
       const aim = game.aim;
       if (aim && aim.active && p.aimAng !== null && p.aimAng !== undefined) {
         ctx.aim[0] = Math.cos(p.aimAng); ctx.aim[1] = Math.sin(p.aimAng);

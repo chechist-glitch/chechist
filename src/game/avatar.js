@@ -30,7 +30,7 @@ export function createAvatar(engine, o = {}) {
   const aimIdx = sheet.parts.map((n, k) => (AIM_PARTS.includes(n) ? k : -1)).filter((k) => k >= 0);
   // the shoulder in feet space (facing right) of the current frame: the gun of the aiming pose sits 30.1 px along
   // the arm from it (character.js skeleton: wrist = shoulder + (15.5, -3.2), muzzle = wrist + (14.6, 2.3))
-  const SH_TO_MUZZLE = [30.1, -0.9];
+  const SH_TO_MUZZLE = sheet.shToMuzzle || [23.59, -0.71];   // shoulder to muzzle (src/art/player: the 58 px character)
   const shoulderLocal = () => { const m = sheet.muzzle(av.clip, av.frame, true); return [m[0] - SH_TO_MUZZLE[0], m[1] - SH_TO_MUZZLE[1]]; };
   const av = {
     fill,
@@ -79,7 +79,7 @@ export function createAvatar(engine, o = {}) {
       const z = prev.z + (cur.z - prev.z) * alpha;
       layer.z = z;
       const pz = CAM_D / (CAM_D + z);
-      fill.x = x - (cur.facing || 1) * 26; fill.y = y + 58; fill.z = z + av.fillDz;
+      fill.x = x - (cur.facing || 1) * 20; fill.y = y + 45; fill.z = z + av.fillDz;
       for (const s of sprites) { s.x = x * pz; s.y = y * pz; s.scale = av.scale * pz; s.ax = undefined; s.ay = undefined; s.rot = 0; }   // world px of its plane
       // free aim: the arms and the gun turn about the shoulder (the sprite's anchor moved there)
       if (cur.aim !== null) {
