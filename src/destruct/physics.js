@@ -38,6 +38,7 @@ export function createPhysics(sys, o = {}) {
   const texs = new Array(MAX).fill(null);     // CHUNKS (a big piece that fell whole): their own texture, frame 0
   const brittle = new Uint8Array(MAX);        // a chunk that breaks up when it lands hard
   const glow = f32(), lift = f32();           // voxels (kind 2): flame glow (0 = smoke), rise (px/s2)
+  const slept = f32();                        // time it went to sleep (heaps.js bakes the old sleepers)
   const free = [];
   for (let i = MAX - 1; i >= 0; i--) free.push(i);
   const piles = new Map();
@@ -104,10 +105,11 @@ export function createPhysics(sys, o = {}) {
     return i;
   }
 
-  function remove(i) {
+  function remove(i, keepPile) {
     if (state[i] === 0) return;
     if (state[i] === 1) awake--; else asleep--;
-    unpile(i);
+    if (!keepPile) unpile(i);
+    pileH[i] = 0;
     state[i] = 0;
     const s = sprites[i];
     if (s) s.layer.remove(s);
@@ -128,7 +130,7 @@ export function createPhysics(sys, o = {}) {
   }
 
   function sleep(i) {
-    state[i] = 2; awake--; asleep++;
+    state[i] = 2; awake--; asleep++; slept[i] = time;
     vx[i] = vy[i] = vz[i] = va[i] = 0;
     // raise the pile under it by its thickness (so the next pieces land on top)
     const key = Math.floor(x[i] / PILE) * 65536 + Math.floor(z[i] / PILE);
@@ -303,8 +305,12 @@ export function createPhysics(sys, o = {}) {
     /** everything about body i (null if free) */
     body(i) {
       return state[i] ? { x: x[i], y: y[i], z: z[i], vx: vx[i], vy: vy[i], vz: vz[i], a: a[i], va: va[i], hw: hw[i], hh: hh[i], mat: mat[i],
-        tex: texs[i], texelWorld: scale0[i], kind: kind[i] } : null;
+        tex: texs[i], texelWorld: scale0[i], kind: kind[i], cell: cell[i], asleep: state[i] === 2, slept: slept[i] } : null;
     },
+    /** the debris layer body i is drawn on */
+    layerOf(i) { return state[i] && bucketOf[i] ? bucketOf[i].layer : null; },
+    /** debris pieces of the atlas asleep for at least `age` seconds, at most n (heaps.js) */
+    sleepers(age, n) { const out = []; for (let i = 0; i < MAX && out.length < n; i++) if (state[i] === 2 && kind[i] === 0 && !texs[i] && time - slept[i] >= age) out.push(i); return out; },
     /** live chunks (bodies with a texture of their own), oldest first */
     chunks() { const out = []; for (let i = 0; i < MAX; i++) if (state[i] && texs[i]) out.push(i); return out.sort((p, q) => born[p] - born[q]); },
     vel(i, X, Y, Z) { vx[i] = X; vy[i] = Y; vz[i] = Z; },
