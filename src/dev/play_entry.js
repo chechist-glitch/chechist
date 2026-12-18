@@ -25,7 +25,7 @@
 //   roomLights=<n>     lights of a room that stay on seen from the street (default 2); roomShadows=1: with shadows
 //   loader=0           no loading screen (src/ui/loader.js; never with manual=1); loader=page: drawn on the page, not
 //                      in a worker; loader=demo: only the loading screen, the load faked (demo:0.47 frozen at 47 %);
-//                      loaderDebug=1: window.__loader tells where its bubbles are (scripted captures)
+//                      loaderDebug=1: window.__loader tells its state and frame rate (scripted captures)
 //
 // window.__azahar = { engine, game, info, at(t) } ; at(t) advances the simulation to time t (never backwards),
 // draws that frame and returns engine.stats. window.__ready = true after the first frame (and once the loading screen
