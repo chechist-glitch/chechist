@@ -264,6 +264,7 @@ export function createWeapon(engine, o) {
     flame.s = T.flameScale * (0.82 + 0.45 * rnd());
     flame.peak = 0.8 + 0.4 * rnd();
     muzzleBurst(mx, my, z, dx, dy);
+    if (w.smoke) w.smoke(mx + dx * 4, my + dy * 4, z, [dx, dy], 1);
     shots++;
     barrel += T.barrelHeat; sinceShot = 0;
     // the casing: a little brass spark thrown up and back
@@ -287,6 +288,9 @@ export function createWeapon(engine, o) {
     tune: T, layer,
     /** null, or (x, y, z, dx, dy, maxT) => { t, x, y, z?, normal?, target? } | null (see the header) */
     hitTest: null,
+    /** null, or (x, y, z, [dx, dy], k) => the destruction's smoke out of the barrel (src/destruct/game.js
+     *  muzzleSmoke: wisps of 3-6 s); while it is set the weapon's own barrel wisps stay off */
+    smoke: null,
     get shots() { return shots; },
     /** one simulation step */
     update(dt, player, avatar, input, enabled = true) {
@@ -328,7 +332,7 @@ export function createWeapon(engine, o) {
       sinceShot += dt;
       // (a single shot smokes for half a second, a long burst for ~8 s; each wisp lives 2-3.5 s)
       barrel = Math.max(0, Math.min(8, barrel - T.barrelCool * dt));
-      if (sinceShot > 0.12 && barrel > 0.55) {
+      if (!w.smoke && sinceShot > 0.12 && barrel > 0.55) {
         smokeAcc += dt * (5 + 2.5 * barrel);
         for (; smokeAcc >= 1; smokeAcc--) {
           scene.spawn({ x: mx + (rnd() - 0.5) * 2, y: my + 1, z: z - 4, vx: (rnd() - 0.5) * 7, vy: 12 + 12 * rnd(), life: 2 + 1.5 * rnd(),

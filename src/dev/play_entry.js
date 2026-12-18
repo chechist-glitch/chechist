@@ -195,6 +195,7 @@ async function load(params, num, loader, at) {
   const gear = attachPhysicalWeapons(engine, game, destruct);   // 7 harpoon, 8 magnet, 9 hammer; wave and saw on the wheel
   // the sight finds what is under it at its own depth (the nearest destructible texel along the view ray)
   game.aim.pick = (cx, cy) => destruct.destruct.pick(cx, cy);
+  if (destruct.muzzleSmoke) game.weapon.smoke = destruct.muzzleSmoke;   // the carbine's barrel smoke (Destruction's)
   // holes: the front of a room (its cutaway wall, its door and the ground-floor wall they sit in, as destruction
   // pieces) broken through where the player stands - nothing solid across a body's width from over a low sill (14 px)
   // to over the head - lets them in and out there

@@ -267,7 +267,7 @@ export function attachPhysicalWeapons(engine, game, bridge) {
       }
       D.impact({ x: S.x, y: S.y, z: S.z, dir: [f, 0, 0.3], energy: (40 + 160 * k) * fk, radius: 8 + 16 * k });
       // a charged blow goes through the wall behind
-      if (k > 0.35) D.explode({ x: S.x + f * 16, y: S.y, z: inside() ? backZ(c) : FACADE_Z + (c.z > 0 ? c.z - FACADE_Z + 40 : 0), radius: (14 + 26 * k) * R(), energy: (80 + 220 * k) * fk, quiet: true });
+      if (k > 0.35) D.explode({ x: S.x + f * 16, y: S.y, z: inside() ? backZ(c) : FACADE_Z + (c.z > 0 ? c.z - FACADE_Z + 40 : 0), radius: (14 + 26 * k) * R(), energy: (80 + 220 * k) * fk, quiet: true, color: [1, 0.68, 0.28] });   // amber
       phys.blast(S.x, S.y, S.z, (90 + 120 * k) * R(), (300 + 600 * k) * fk);
       fx.dust(S.x, P.y + 4, S.z - 2, Math.round(10 + 20 * k), [0.42, 0.42, 0.46], 18, 30);
       fx.sparks(S.x, S.y, S.z - 2, Math.round(8 + 20 * k), [3, 2, 1], 320, 0.5);
