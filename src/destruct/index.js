@@ -708,9 +708,10 @@ export function createDestruct(engine, opts = {}) {
       const parts = new Map();
       for (const c of cells) { const k = ((t.cCy[c] / 22) | 0) * 1024 + ((t.cCx[c] / 22) | 0); if (!parts.has(k)) parts.set(k, []); parts.get(k).push(c); }
       for (const part of parts.values()) {
-        const cap = capture(t, part, false, false, true);
+        // (past ~24 plates a blast only bares the bricks: no more falling plates to copy)
+        const cap = n < 24 ? capture(t, part, false, false, true) : null;
         for (const c of part) t.paintMasonry(c);
-        if (!cap || n > 40) continue;
+        if (!cap) continue;
         n++;
         t.cellWorld(part[0], tmp);
         const dx = tmp.x - X, d = Math.abs(dx) + 8;
