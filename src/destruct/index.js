@@ -490,6 +490,8 @@ export function createDestruct(engine, opts = {}) {
         const bx = -(dir ? dir[0] : 0), by = -(dir ? dir[1] : 0);
         dx = dx * 0.5 + bx * 0.5 + (rnd() - 0.5) * 0.6; dy = dy * 0.5 + by * 0.5 + rnd() * 0.5;
         vz = -(40 + 100 * rnd());
+        // (a shot flying towards the camera - dir[2] < 0 - carries some of them on, at the lens)
+        if (dir && dir[2] < -0.2 && rnd() < 0.45) { dx = dir[0] + (rnd() - 0.5) * 0.5; dy = dir[1] + rnd() * 0.4; vz = dir[2] * (220 + 320 * rnd()); sp *= 1.6; }
       } else {
         sp = (90 + R * 2.4 * Math.min(1, ratio / 3) + 90 * rnd()) * Math.sqrt(Math.min(ratio, 4)) * heavy * 0.7;
         vz = (front ? -1 : 1) * (40 + 180 * rnd()) * Math.sqrt(Math.min(ratio, 4)) * heavy * (rnd() < 0.25 ? -0.6 : 1);
@@ -747,8 +749,9 @@ export function createDestruct(engine, opts = {}) {
   // cable and falls at the next hit (its light goes with it); a box spills what it held.
   const swings = [];
   function hitLoose(t, X, Y, Z, energy, isImpact, dir) {
-    const L = t.loose, all = t.group ? t.group.targets : [t];
+    const L = t.loose, all = t.group && !L.ownGroup ? t.group.targets : [t];
     if (t._launched) return false;
+    if (isImpact && L.hp > 1 && (t._hits = (t._hits || 0) + 1) < L.hp) { fx.sparks(X, Y, Z - 2, 6, [3.6, 2.4, 1.2], 120, 0.4); return true; }
     for (const q of all) if (q.dressPiece && !q.dressPiece.stopped) q.dressPiece.stop();
     const cx = (t.X0 + t.X1) / 2, cy = (t.Y0 + t.Y1) / 2;
     if (L.screen && (isImpact || energy < 90) && (t._cracks || 0) < 3) {
