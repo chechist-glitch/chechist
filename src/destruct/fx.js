@@ -26,6 +26,8 @@ export function createFx(sys, o = {}) {
   function addLight(spec, life, kind) {
     if (lights.length >= MAX_LIGHTS) { const old = lights.shift(); scene.removeLight(old.light); if (old.fire) old.fire.light = null; }
     const light = scene.addLight(spec);
+    // (out of the street's light look - shorter reach, softer - so a blast or a fire stands out of the dark street)
+    light.lookFree = true;
     const L = { light, t: 0, life, kind, i0: spec.intensity, fire: null };
     lights.push(L);
     return L;
@@ -71,7 +73,7 @@ export function createFx(sys, o = {}) {
         const dr = Math.exp(-(ember ? 1.4 : 0.6) * dt);
         s.vx *= dr; s.vy *= dr;
         s.x += s.vx * dt; s.y += s.vy * dt;
-        const gy = sys.groundAt(s.x, s.z);
+        const gy = sys.groundAt(s.x, s.z, s.y);
         if (s.y <= gy) {
           s.y = gy;
           if (ember || Math.abs(s.vy) < 90) { s.landed = true; if (ember) s.life = Math.min(s.life, s.t + 0.4); }

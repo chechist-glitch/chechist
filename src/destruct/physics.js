@@ -37,6 +37,8 @@ export function createPhysics(sys, o = {}) {
   const onDone = new Array(MAX).fill(null);
   const texs = new Array(MAX).fill(null);     // CHUNKS (a big piece that fell whole): their own texture, frame 0
   const brittle = new Uint8Array(MAX);        // a chunk that breaks up when it lands hard
+  const brk = new Float32Array(MAX);          // landing speed it breaks at (0 = its kind's: 150 a chunk, 230 a piece)
+  const tag = new Uint8Array(MAX), tagN = new Int32Array(256);   // the room a body belongs to (0 = the street), counts
   const glow = f32(), lift = f32();           // voxels (kind 2): flame glow (0 = smoke), rise (px/s2)
   const slept = f32();                        // time it went to sleep (heaps.js bakes the old sleepers)
   const gen = new Uint8Array(MAX), hits = new Uint8Array(MAX);   // pieces of pieces (fragments), hard knocks taken
@@ -98,7 +100,7 @@ export function createPhysics(sys, o = {}) {
     const m = MATERIAL_LIST[mat[i]];
     drag[i] = b.drag !== undefined ? b.drag : m.drag;
     onDone[i] = b.onDone || null;
-    texs[i] = b.tex || null; brittle[i] = b.brittle ? 1 : 0; gen[i] = b.gen || 0; hits[i] = 0; glow[i] = b.glow || 0; lift[i] = b.lift === undefined ? 26 : b.lift;
+    texs[i] = b.tex || null; brittle[i] = b.brittle ? 1 : 0; brk[i] = b.brk || 0; tag[i] = b.tag || 0; tagN[tag[i]]++; gen[i] = b.gen || 0; hits[i] = 0; glow[i] = b.glow || 0; lift[i] = b.lift === undefined ? 26 : b.lift;
     state[i] = 1; awake++;
     const L = bucketFor(z[i]);
     bucketOf[i] = L;
@@ -109,6 +111,7 @@ export function createPhysics(sys, o = {}) {
   function remove(i, keepPile) {
     if (state[i] === 0) return;
     if (state[i] === 1) awake--; else asleep--;
+    tagN[tag[i]]--; tag[i] = 0;
     if (!keepPile) unpile(i);
     pileH[i] = 0;
     state[i] = 0;
@@ -219,7 +222,7 @@ export function createPhysics(sys, o = {}) {
       }
       // ground (+ piles)
       const ext = Math.abs(hw[i] * Math.sin(a[i])) + Math.abs(hh[i] * Math.cos(a[i]));
-      const gy = sys.groundAt(x[i], z[i]) + pileAt(x[i], z[i]);
+      const gy = sys.groundAt(x[i], z[i], y[i]) + pileAt(x[i], z[i]);
       if (y[i] - ext <= gy) {
         y[i] = gy + ext;
         if (vy[i] < 0) {
@@ -233,9 +236,9 @@ export function createPhysics(sys, o = {}) {
           if (kind[i] === 1 && fuse[i] <= 0) continue;
           if (impact > 140 && m.spark && sys.rnd() < 0.3) sys._clink(x[i], gy, z[i], m);
           // a brittle chunk that lands hard breaks up into pieces (index.js)
-          if (texs[i] && brittle[i] && impact > 150 && sys._shatter(i, impact)) continue;
+          if (texs[i] && brittle[i] && impact > (brk[i] || 150) && sys._shatter(i, impact)) continue;
           // a piece that lands hard breaks into smaller ones by its material (index.js fragment)
-          if (!texs[i] && kind[i] === 0 && impact > 230 && sys._fragment && sys._fragment(i, impact)) continue;
+          if (!texs[i] && kind[i] === 0 && impact > (brk[i] || 230) && sys._fragment && sys._fragment(i, impact)) continue;
         }
         // sliding friction while in contact; settle on a side
         const k = Math.exp(-m.friction * 10 * h);
@@ -255,7 +258,7 @@ export function createPhysics(sys, o = {}) {
         let q = Math.round(a[i] / (Math.PI / 2));
         if ((hw[i] < hh[i] * 0.8 && (q & 1) === 0) || (hh[i] < hw[i] * 0.8 && (q & 1) === 1)) q += 1;
         a[i] = q * (Math.PI / 2);
-        y[i] = sys.groundAt(x[i], z[i]) + pileAt(x[i], z[i]) + ((q & 1) ? hw[i] : hh[i]);
+        y[i] = sys.groundAt(x[i], z[i], y[i]) + pileAt(x[i], z[i]) + ((q & 1) ? hw[i] : hh[i]);
         sleep(i); continue;
       }
       if (y[i] < -300 || z[i] < -110 || z[i] > 3000) remove(i);
@@ -308,7 +311,7 @@ export function createPhysics(sys, o = {}) {
     /** everything about body i (null if free) */
     body(i) {
       return state[i] ? { x: x[i], y: y[i], z: z[i], vx: vx[i], vy: vy[i], vz: vz[i], a: a[i], va: va[i], hw: hw[i], hh: hh[i], mat: mat[i],
-        tex: texs[i], texelWorld: scale0[i], kind: kind[i], cell: cell[i], asleep: state[i] === 2, slept: slept[i], gen: gen[i], hits: hits[i] } : null;
+        tex: texs[i], texelWorld: scale0[i], kind: kind[i], cell: cell[i], asleep: state[i] === 2, slept: slept[i], gen: gen[i], hits: hits[i], tag: tag[i] } : null;
     },
     /** count a hard knock on body i (metal bends at the first, comes apart at the next); returns the count */
     knock(i) { return state[i] ? ++hits[i] : 0;
@@ -322,6 +325,27 @@ export function createPhysics(sys, o = {}) {
     /** live chunks (bodies with a texture of their own), oldest first */
     chunks() { const out = []; for (let i = 0; i < MAX; i++) if (state[i] && texs[i]) out.push(i); return out.sort((p, q) => born[p] - born[q]); },
     vel(i, X, Y, Z) { vx[i] = X; vy[i] = Y; vz[i] = Z; },
+    /** bodies with tag k (a room's) */
+    tagged(k) { return tagN[k]; },
+    /** the oldest body with tag k (a sleeper first), or -1 */
+    oldestTagged(k) {
+      let best = -1, bs = 2, bt = Infinity;
+      for (let i = 0; i < MAX; i++) {
+        if (!state[i] || tag[i] !== k) continue;
+        const st = state[i] === 2 ? 0 : 1, t0 = state[i] === 2 ? slept[i] : born[i];
+        if (st < bs || (st === bs && t0 < bt)) { best = i; bs = st; bt = t0; }
+      }
+      return best;
+    },
+    /** call fn(i) for every body with tag k */
+    eachTagged(k, fn) { if (tagN[k]) for (let i = 0; i < MAX; i++) if (state[i] && tag[i] === k) fn(i, state[i] === 2); },
+    /** keep body i inside x0..x1, z0..z1 (the walls of a room): it bounces off them, slowed; true if it touched */
+    keepIn(i, x0, x1, z0, z1) {
+      let hit = false;
+      if (x[i] < x0) { x[i] = x0; vx[i] = Math.abs(vx[i]) * 0.3; hit = true; } else if (x[i] > x1) { x[i] = x1; vx[i] = -Math.abs(vx[i]) * 0.3; hit = true; }
+      if (z[i] < z0) { z[i] = z0; vz[i] = Math.abs(vz[i]) * 0.3; hit = true; } else if (z[i] > z1) { z[i] = z1; vz[i] = -Math.abs(vz[i]) * 0.3; hit = true; }
+      return hit;
+    },
     /**
      * Loose pieces near a point (the gameplay weapons grab, steer and throw them): indices of the bodies within r of
      * (X, Y, Z), at most max of them, nearest first; grenades and smoke puffs are left out. mats: only these

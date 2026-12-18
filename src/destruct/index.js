@@ -36,6 +36,7 @@ import { createPhysics } from './physics.js';
 import { createFx } from './fx.js';
 import { createHeaps } from './heaps.js';
 import { createSmoke } from './smoke.js';
+import { createCraters } from './craters.js';
 import { MATERIAL_LIST, MATERIALS } from './materials.js';
 import { placePiece, flattenPiece } from '../art/city/core.js';
 import { createSpriteData } from '../art/spritedata.js';
@@ -80,6 +81,8 @@ export function createDestruct(engine, opts = {}) {
   sys.atlas = createAtlas(engine);
   sys.phys = createPhysics(sys, { max: opts.maxBodies || 1500 });
   sys.fx = createFx(sys, { maxLights: opts.maxLights });
+  // the holes blasts leave in the ground (craters.js)
+  sys.craters = opts.craters === false ? null : createCraters(sys);
   const atlas = sys.atlas, phys = sys.phys, fx = sys.fx;
   sys.heaps = createHeaps(sys);
   // the voxel fluid of the smoke (GPU); null where the engine cannot (then the voxel puffs carry the smoke)
@@ -89,6 +92,8 @@ export function createDestruct(engine, opts = {}) {
     const cap = capture(q.t, q.cells, q.cavity, q.big);
     if (!cap) return;
     q.cells = null;
+    if (q.t.loose) cap.brk = q.t.loose.brk;
+    if (q.t.roomTag) cap.tag = q.t.roomTag;
     // a brick torn off hard breaks in two on the way out (a broken brick, not a clean one)
     if (q.split && cap.w >= 7) {
       const [a, b] = splitCap(cap, 3 + Math.floor(rnd() * (cap.w - 5)));
@@ -228,8 +233,14 @@ export function createDestruct(engine, opts = {}) {
     return cap;
   }
 
+  /** A room's share of the pool (sys.roomCap): past it the room's oldest body goes (never the street's). */
+  function roomRoom(cap) {
+    if (!cap.tag || !sys.roomCap) return;
+    while (phys.tagged(cap.tag) >= sys.roomCap) { const o = phys.oldestTagged(cap.tag); if (o < 0) break; phys.remove(o); }
+  }
   /** Copy a captured piece into an atlas cell and make it a body. Returns the body, or -1 (atlas / pool full). */
   function spawnPiece(cap, vx, vy, vz, va) {
+    roomRoom(cap);
     const { w, h, px } = cap;
     const cell = atlas.alloc(w, h);
     if (cell < 0) return -1;
@@ -247,7 +258,7 @@ export function createDestruct(engine, opts = {}) {
     }
     atlas.touch(cell);
     const tw = cap.tw;
-    const i = phys.add({ x: cap.x, y: cap.y, z: cap.z, vx, vy, vz, a: 0, va, hw: w * tw * 0.5, hh: h * tw * 0.5, mat: cap.mat, cell, texelWorld: tw, gen: cap.gen || 0 });
+    const i = phys.add({ x: cap.x, y: cap.y, z: cap.z, vx, vy, vz, a: 0, va, hw: w * tw * 0.5, hh: h * tw * 0.5, mat: cap.mat, cell, texelWorld: tw, gen: cap.gen || 0, brk: cap.brk || 0, tag: cap.tag || 0 });
     if (i < 0) { atlas.free(cell); return -1; }
     sys.stats.spawned++;
     return i;
@@ -279,6 +290,7 @@ export function createDestruct(engine, opts = {}) {
 
   /** A captured big piece becomes ONE body with a texture of its own (it tips over, lands, maybe breaks up). */
   function spawnChunk(cap, vx, vy, vz, va) {
+    roomRoom(cap);
     const { w, h, px } = cap;
     const tex = takeChunkTex(w, h), D = tex.data, DW = D.w;
     const ox = (DW - w) >> 1, oy = (D.h - h) >> 1;
@@ -299,7 +311,7 @@ export function createDestruct(engine, opts = {}) {
     const tw = cap.tw, m = MATERIAL_LIST[cap.mat];
     chunksAlive++;
     const i = phys.add({ x: cap.x, y: cap.y, z: cap.z, vx, vy, vz, a: 0, va, hw: w * tw * 0.5, hh: h * tw * 0.5, mat: cap.mat, cell: -1, tex,
-      texelWorld: tw, brittle: m.fracture === 'crumble' || m.fracture === 'shatter' || m.fracture === 'splinter' });
+      texelWorld: tw, brittle: m.fracture === 'crumble' || m.fracture === 'shatter' || m.fracture === 'splinter' || cap.brk > 0, brk: cap.brk || 0, tag: cap.tag || 0 });
     if (i < 0) { sys._releaseChunk(tex); return -1; }
     sys.stats.spawned++;
     return i;
@@ -335,7 +347,7 @@ export function createDestruct(engine, opts = {}) {
       const X = b.x + ux * c - uy * s, Y = b.y + ux * s + uy * c;
       const sp = 40 + impact * 0.35 * rnd();
       const ang = Math.atan2(uy, ux) + (rnd() - 0.5);
-      queue.push({ cap: { w, h, px, mat: b.mat, x: X, y: Math.max(Y, b.y - b.hh * 0.3), z: b.z + (rnd() - 0.5) * 6, tw },
+      queue.push({ cap: { w, h, px, mat: b.mat, x: X, y: Math.max(Y, b.y - b.hh * 0.3), z: b.z + (rnd() - 0.5) * 6, tw, tag: b.tag },
         vx: b.vx * 0.6 + Math.cos(ang) * sp, vy: Math.abs(Math.sin(ang)) * sp * 0.6 + 20 * rnd(), vz: b.vz * 0.6 + (rnd() - 0.5) * 50, va: (rnd() - 0.5) * 14 });
       n++;
     }
@@ -365,6 +377,14 @@ export function createDestruct(engine, opts = {}) {
     const m = MATERIAL_LIST[mid];
     const w = bx1 - bx0 + 1, h = by1 - by0 + 1;
     const pv = push || [0, 0, 0];
+    if (t.loose) {
+      const big = !(w < 28 && h < 28);
+      if (!big || chunksAlive < MAX_CHUNKS) {
+        const spin = (pv[0] >= 0 ? -1 : 1) * (1.5 + 4 * rnd()) * (t.loose.spin || 1);
+        enqueue({ t, cells: comp, big, vx: pv[0], vy: pv[1], vz: pv[2], va: spin, cavity: false, burst: t._burst });
+        return;
+      }
+    }
     if (w < 28 && h < 28 && comp.length <= 8 && m.fracture !== 'shatter') {
       enqueue({ t, cells: comp, vx: pv[0] + (rnd() - 0.5) * 30, vy: pv[1] + rnd() * 10, vz: pv[2] + (rnd() - 0.5) * 30, va: (rnd() - 0.5) * 3, cavity: false });
       return;
@@ -508,7 +528,7 @@ export function createDestruct(engine, opts = {}) {
     if (popAt >= 0) pop(t, popAt);
     if (burnAt >= 0 && !isImpact) {
       t.cellWorld(burnAt, tmp);
-      fx.fire(tmp.x, Math.max(sys.groundAt(tmp.x, tmp.z), tmp.y - 6), tmp.z, 4 + rnd() * 6, 0.6 + rnd() * 0.5);
+      fx.fire(tmp.x, Math.max(sys.groundAt(tmp.x, tmp.z, tmp.y), tmp.y - 6), tmp.z, 4 + rnd() * 6, 0.6 + rnd() * 0.5);
       emit('ignite', { x: tmp.x, y: tmp.y, z: tmp.z });
     }
     // chain reactions: gas bottles, cars
@@ -660,6 +680,7 @@ export function createDestruct(engine, opts = {}) {
     const rEff = Math.sqrt(R * R - dzDist * dzDist);
     if (X + rEff < t.X0 || X - rEff > t.X1 || Y + rEff < t.Y0 || Y - rEff > t.Y1) return false;
     const eEff = energy * (isImpact ? 1 : Math.pow(rEff / R, 1.5));
+    if (t.loose) return hitLoose(t, X, Y, Z, eEff, isImpact, dir);
     t.prepare();
     if (!t._lw) firstLook(t);
     t.worldToTexel(X, Y, tmp2);
@@ -692,6 +713,81 @@ export function createDestruct(engine, opts = {}) {
     }
     if (t.cWall && !isImpact) loosenBricks(t, tmp2.x, tmp2.y, rTex);
     return true;
+  }
+
+  // ---- LOOSE THINGS (the objects of the rooms: a bottle, a plate, a stool, a TV, a lamp): each one is a body of
+  // its own. A hit knocks it off whole (it flies, falls; glass and china burst where they land, a bottle hit by a
+  // bullet bursts at once); a screen cracks and sparks, and only a blast throws it; a hanging lamp swings on its
+  // cable and falls at the next hit (its light goes with it); a box spills what it held.
+  const swings = [];
+  function hitLoose(t, X, Y, Z, energy, isImpact, dir) {
+    const L = t.loose, all = t.group ? t.group.targets : [t];
+    if (t._launched) return false;
+    for (const q of all) if (q.dressPiece && !q.dressPiece.stopped) q.dressPiece.stop();
+    const cx = (t.X0 + t.X1) / 2, cy = (t.Y0 + t.Y1) / 2;
+    if (L.screen && (isImpact || energy < 90) && (t._cracks || 0) < 3) {
+      t.prepare();
+      if (!t._lw) firstLook(t);
+      t._cracks = (t._cracks || 0) + 1;
+      t.worldToTexel(X, Y, tmp2);
+      t.crack(Math.max(0, Math.min(t.fw - 1, tmp2.x)), Math.max(0, Math.min(t.fh - 1, tmp2.y)), rnd, t._cracks >= 3 ? 0.15 : 0.6);
+      fx.sparks(X, Y, Z - 2, 16, [2.0, 2.6, 3.6], 170, 0.6);
+      fx.glitter(X, Y, Z - 1, 4);
+      emit('break', { target: t, count: 1 });
+      return true;
+    }
+    if (L.swing && !t._swing && energy < 140) { startSwing(t, all, dir ? dir[0] : Math.sign(cx - X) || 1, energy); fx.sparks(cx, t.Y1, Z - 2, 6, [3, 2.6, 1.4], 90, 0.3); return true; }
+    // knocked off whole: along the shot, or away from the blast
+    let vx, vy;
+    if (isImpact) { const d = dir || [Math.sign(cx - X) || 1, 0], sp = 80 + energy * 3; vx = d[0] * sp; vy = 40 + Math.max(0, d[1]) * sp * 0.5 + 40 * rnd(); }
+    else { const dx = cx - X, dy = cy - Y, d = Math.hypot(dx, dy) + 10, sp = Math.min(650, energy * 500 / d); vx = dx / d * sp; vy = Math.max(0, dy / d) * sp * 0.6 + 50 + sp * 0.25; }
+    if (t._swing) stopSwing(t._swing);
+    // a bottle (glass, china) shot point blank bursts where it stands
+    if (isImpact && L.brk && L.brk < 100) for (const q of all) q._burst = true;
+    let any = false;
+    for (const q of all) any = launch(q, [vx * (0.9 + 0.2 * rnd()), vy, (rnd() - 0.5) * 20]) || any;
+    if (!any) return false;
+    if (L.box) for (const col of [[0.5, 0.12, 0.08], [0.85, 0.7, 0.2], [0.15, 0.3, 0.6]]) chips(cx, cy, t.zFront - 1, 5, col);
+    for (const q of all) for (const Lt of q.lights) if (Lt.intensity > 0) { Lt.intensity = 0; fx.sparks(Lt.x, Lt.y, Lt.z, 10, [3, 2.6, 1.6], 120, 0.4); }
+    emit('break', { target: t, count: 1 });
+    return true;
+  }
+  /** A hanging thing starts swinging from the middle of its top: a damped pendulum (its sprites and its light). */
+  function startSwing(t, all, side, energy) {
+    const p = t.p;
+    const px = (t.X0 + t.X1) / 2 * p, py = t.Y1 * p;
+    const s = { all, ang: 0, av: side * (1.2 + Math.min(3, energy / 25)), len: Math.max(14, (t.Y1 - t.Y0) + 18) * p, px, py, t: 0,
+      sprites: all.map((q) => ({ sp: q.sprite, x: q.sprite.x, y: q.sprite.y, rot: q.sprite.rot || 0 })),
+      lights: [].concat(...all.map((q) => q.lights)).map((l) => ({ l, x: l.x, y: l.y })) };
+    swings.push(s);
+    for (const q of all) q._swing = s;
+  }
+  function stopSwing(s) {
+    for (const e of s.sprites) { e.sp.x = e.x; e.sp.y = e.y; e.sp.rot = e.rot; }
+    for (const e of s.lights) { e.l.x = e.x; e.l.y = e.y; }
+    for (const q of s.all) q._swing = null;
+    const i = swings.indexOf(s);
+    if (i >= 0) swings.splice(i, 1);
+  }
+  function updateSwings(dt) {
+    for (let i = swings.length - 1; i >= 0; i--) {
+      const s = swings[i];
+      s.t += dt;
+      s.av += (-420 / s.len * Math.sin(s.ang) - s.av * 0.35) * dt;
+      s.ang += s.av * dt;
+      const c = Math.cos(s.ang), sn = Math.sin(s.ang);
+      for (const e of s.sprites) {
+        const ox = e.x - s.px, oy = e.y - s.py;
+        e.sp.x = s.px + ox * c - oy * sn; e.sp.y = s.py + ox * sn + oy * c; e.sp.rot = e.rot + s.ang;
+      }
+      const p = s.all[0].p;
+      for (const e of s.lights) {
+        const ox = e.x - s.px / p, oy = e.y - s.py / p;
+        e.l.x = s.px / p + ox * c - oy * sn; e.l.y = s.py / p + ox * sn + oy * c;
+      }
+      // it settles (and can be knocked again)
+      if (s.t > 14 && Math.abs(s.av) < 0.05 && Math.abs(s.ang) < 0.02) stopSwing(s);
+    }
   }
 
   /**
@@ -865,13 +961,15 @@ export function createDestruct(engine, opts = {}) {
 
   /**
    * An explosion at a world point.
-   * @param {{x: number, y: number, z: number, radius?: number, energy?: number, chain?: boolean, quiet?: boolean}} e
+   * @param {{x: number, y: number, z: number, radius?: number, energy?: number, chain?: boolean, quiet?: boolean, crater?: boolean}} e
    *        radius in world px (default 60 = 1.4 m), energy 100 = a grenade; quiet = no fireball (pure damage)
    */
   function explode(e) {
     const t0 = performance.now();
     const X = e.x, Y = e.y, Z = e.z, R = e.radius || 60, E = e.energy === undefined ? 100 : e.energy;
     sys.stats.explosions++;
+    if (sys.onBlast) sys.onBlast(X, Y, Z, R);
+    if (e.quiet && e.crater && sys.craters) sys.craters.blast(X, Y, Z, R, E);
     if (!e.quiet) {
       fx.explosion(X, Y, Z, R, E); voxelSmoke(X, Y, Z, R, E); bounceLight(X, Y, Z, R, E); flashCasters(X, Z, R, 0.6);
       if (sys.smoke) {
@@ -880,7 +978,8 @@ export function createDestruct(engine, opts = {}) {
         sys.smoke.emit({ x: X, y: Y + 6, z: Z, r: R * 0.55, fuel: 16 * k, heat: 30 * k, soot: 4 * k, push: R * 1.6, up: 60, dur: 0.2 });
         sys.smoke.emit({ x: X, y: Y + 12, z: Z - 4, r: R * 0.75, soot: 9 * k, heat: 8 * k, up: 30, dur: 1.3 });
       }
-      fx.shockDust(X, sys.groundAt(X, Z), Z, R, E);
+      fx.shockDust(X, sys.groundAt(X, Z, Y), Z, R, E);
+      if (sys.craters && e.crater !== false) sys.craters.blast(X, Y, Z, R, E);
     }
     phys.blast(X, Y, Z, R * 1.8, E * 4);
     // the flash, the push and the shake are now; the slabs break over the next update(s) within the time budget
@@ -947,7 +1046,7 @@ export function createDestruct(engine, opts = {}) {
       fx.glowLight(X, Y + R * 0.4, wall.z - 14, [c[0], c[1], c[2]], 2.2 * k, Math.min(R * 5, 420), 0.5);
     }
     const c = [1, 0.7, 0.45];
-    fx.glowLight(X, sys.groundAt(X, Z) + 6, Z - 20, c, 1.4 * k, Math.min(R * 4, 360), 0.4);
+    fx.glowLight(X, sys.groundAt(X, Z, Y) + 6, Z - 20, c, 1.4 * k, Math.min(R * 4, 360), 0.4);
   }
   /** fireball light reflected by the colour of a slab at (X, Y): orange x albedo, normalised */
   function surfaceColor(t, X, Y) {
@@ -967,6 +1066,7 @@ export function createDestruct(engine, opts = {}) {
     const E = e.energy === undefined ? 30 : e.energy;
     const R = e.radius || 2.5 + Math.sqrt(E) * 0.35;
     const X = e.x, Y = e.y, Z = e.z;
+    if (sys.onBlast && !e.target) sys.onBlast(X, Y, Z, R);
     phys.blast(X, Y, Z, R * 3, E * 3);
     const any = hitAll(e.target ? [e.target] : sys.targets, X, Y, Z, R, E, true, e.dir);
     if (!any) fx.sparks(X, Y, Z, 4, [3, 2.4, 1.6], 120, 0.3);
@@ -1160,7 +1260,7 @@ export function createDestruct(engine, opts = {}) {
       const X = b.x + ux * c - uy * sn, Y = b.y + ux * sn + uy * c;
       if (k < 5) { small++; continue; }
       const sp = 30 + impact * 0.25 * rnd(), ang = Math.atan2(uy, ux) + (rnd() - 0.5);
-      queue.push({ cap: { w: pw, h: ph, px, mat: b.mat, x: X, y: Y + 1, z: b.z, tw, gen: b.gen + 1 },
+      queue.push({ cap: { w: pw, h: ph, px, mat: b.mat, x: X, y: Y + 1, z: b.z, tw, gen: b.gen + 1, tag: b.tag },
         vx: b.vx * 0.5 + Math.cos(ang) * sp, vy: Math.abs(b.vy) * 0.3 + Math.abs(Math.sin(ang)) * sp * 0.6, vz: b.vz * 0.5 + (rnd() - 0.5) * 30, va: (rnd() - 0.5) * 12 });
     }
     // the chips take the colour of the piece (its first texel, in linear light)
@@ -1187,6 +1287,7 @@ export function createDestruct(engine, opts = {}) {
    */
   function launch(t, v) {
     if (t._launched) return false;
+    for (const q of t.group ? t.group.targets : [t]) if (q.dressPiece && !q.dressPiece.stopped) q.dressPiece.stop();
     t.prepare();
     if (!t._lw) firstLook(t);
     const comp = [];
@@ -1241,7 +1342,7 @@ export function createDestruct(engine, opts = {}) {
    */
   let idleList = [], idleKnown = 0, idleSort = 0;
   function prepareIdle(ms) {
-    if (idleKnown !== sys.targets.length) { idleList = sys.targets.filter((t) => !t.ready); idleKnown = sys.targets.length; idleSort = 0; }
+    if (idleKnown !== sys.targets.length) { idleList = sys.targets.filter((t) => !t.ready && !t.noIdle); idleKnown = sys.targets.length; idleSort = 0; }
     while (idleList.length && idleList[idleList.length - 1].ready) idleList.pop();
     if (!idleList.length) return 0;
     const t0 = performance.now(), cx = engine.camera.x;
@@ -1272,12 +1373,14 @@ export function createDestruct(engine, opts = {}) {
     // pieces: at most perFrame, and no more than ~1.5 ms of copying per frame (the rest waits for the next frames)
     while (queue.length && n < perFrame && (n < 12 || performance.now() - tq < budgetMs)) {
       const q = queue.shift();
-      if (q.cap.big) spawnChunk(q.cap, q.vx, q.vy, q.vz, q.va); else spawnPiece(q.cap, q.vx, q.vy, q.vz, q.va);
+      if (q.cap.big) spawnChunk(q.cap, q.vx, q.vy, q.vz, q.va);
+      else { const i = spawnPiece(q.cap, q.vx, q.vy, q.vz, q.va); if (q.burst && i >= 0) sys._fragment(i, 420); }
       n++;
     }
     // what lost its support this frame falls
     for (const t of sys._dirty) if (t._needSupport) queueFalling(t);
     const tp = performance.now();
+    if (swings.length) updateSwings(dt);
     phys.update(dt);
     fx.update(dt);
     spreadFires(dt);

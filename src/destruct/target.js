@@ -544,6 +544,68 @@ export class Target {
     this.touch(this.cBox[b], this.cBox[b + 1], this.cBox[b + 2], this.cBox[b + 3]);
   }
 
+  /**
+   * Crack a screen at frame texel (cx, cy): a few jagged dark lines running out from the point (its picture dies
+   * along them) and the whole picture dimmed to dim (0..1).
+   */
+  crack(cx, cy, rnd, dim) {
+    this.own();
+    const A = this.sd.albedo, E = this.sd.emissive, fw = this.fw, fh = this.fh, len = Math.max(fw, fh) * 0.8;
+    for (let k = 0, n = 4 + Math.floor(rnd() * 3); k < n; k++) {
+      let a = (k / n) * Math.PI * 2 + rnd(), x = cx, y = cy;
+      for (let st = 0; st < len; st++) {
+        a += (rnd() - 0.5) * 0.8; x += Math.cos(a); y += Math.sin(a);
+        const tx = Math.round(x), ty = Math.round(y);
+        if (tx < 0 || ty < 0 || tx >= fw || ty >= fh) break;
+        const i = this.sheetIndex(tx, ty);
+        if (!A[i + 3]) break;
+        A[i] = A[i] * 0.2 + 12; A[i + 1] = A[i + 1] * 0.2 + 12; A[i + 2] = A[i + 2] * 0.2 + 14;
+        E[i] = 0; E[i + 1] = 0; E[i + 2] = 0;
+      }
+    }
+    if (dim < 1) for (let ty = 0; ty < fh; ty++) {
+      let i = this.sheetIndex(0, ty);
+      for (let tx = 0; tx < fw; tx++, i += 4) { E[i] *= dim; E[i + 1] *= dim; E[i + 2] *= dim; }
+    }
+    this.touch(0, 0, fw - 1, fh - 1);
+  }
+
+  /**
+   * Frost over what lies within r texels of (cx, cy): its cells turn to ice (material ice, their bonds a fraction of
+   * what they were: a knock bursts them) and its pixels to frost - pale blue, glossy, their glow dying, white specks.
+   */
+  frost(cx, cy, r, iceId, rnd) {
+    this.own();
+    const A = this.sd.albedo, N = this.sd.normal, E = this.sd.emissive, fw = this.fw, fh = this.fh, r2 = r * r;
+    for (let c = 0; c < this.nc; c++) {
+      if (!this.cAlive[c] || this.cMat[c] === iceId) continue;
+      const dx = this.cCx[c] - cx, dy = this.cCy[c] - cy;
+      if (dx * dx + dy * dy > r2) continue;
+      this.cMat[c] = iceId;
+      for (let k = this.adjStart[c]; k < this.adjStart[c + 1]; k++) this.eHp[this.adjE[k]] *= 0.15;
+    }
+    const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(fw - 1, Math.ceil(cx + r)), y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(fh - 1, Math.ceil(cy + r));
+    if (x0 > x1 || y0 > y1) return;
+    for (let by = y0 & ~1; by <= y1; by += 2) for (let bx = x0 & ~1; bx <= x1; bx += 2) {
+      const dx = bx + 1 - cx, dy = by + 1 - cy, d2 = dx * dx + dy * dy;
+      if (d2 > r2) continue;
+      const q = 1 - Math.sqrt(d2) / r, f = Math.min(1, 0.45 + 0.7 * q) * (0.75 + 0.25 * rnd()), speck = rnd() < 0.06;
+      for (let ty = Math.max(by, y0); ty <= Math.min(by + 1, y1); ty++) {
+        let i = this.sheetIndex(Math.max(bx, x0), ty);
+        for (let tx = Math.max(bx, x0); tx <= Math.min(bx + 1, x1); tx++, i += 4) {
+          if (!A[i + 3]) continue;
+          const l = (A[i] + A[i + 1] + A[i + 2]) / 3;
+          A[i] += (l * 0.6 + 120 - A[i]) * f; A[i + 1] += (l * 0.7 + 140 - A[i + 1]) * f; A[i + 2] += (l * 0.8 + 165 - A[i + 2]) * f;
+          if (speck) { A[i] = 235; A[i + 1] = 245; A[i + 2] = 255; }
+          N[i + 2] = Math.max(N[i + 2], 215);
+          E[i] *= 1 - 0.7 * f; E[i + 1] *= 1 - 0.7 * f; E[i + 2] *= 1 - 0.6 * f;
+          if (this.mat) this.mat[ty * fw + tx] = iceId;
+        }
+      }
+    }
+    this.touch(x0, y0, x1, y1);
+  }
+
   /** Darken the texels around (cx, cy) (scorch of a blast): f = strength 0..1 at the centre, r in texels. */
   scorch(cx, cy, r, f) {
     this.own();
