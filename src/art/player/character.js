@@ -61,8 +61,11 @@ function ik(root, target, a, b, pick) {
   return { joint: pick(k1, k2), end: [root[0] + dx, root[1] + dy] };
 }
 
-/** the solved skeleton of a pose (aim = arms up holding the gun level; P.hands = IK to hand targets, elbows back) */
-export function skeleton(P, aim) {
+/**
+ * The solved skeleton of a pose: aim = arms up holding the gun, turned aimAng radians about the shoulder (up +);
+ * P.hands = IK to hand targets, elbows back.
+ */
+export function skeleton(P, aim, aimAng = 0) {
   const hip = P.hip, L = P.lean, c = Math.cos(L), s = Math.sin(L);
   const T = (u, v) => [hip[0] + u * c + v * s, hip[1] - u * s + v * c];   // torso frame -> feet space
   const legs = {};
@@ -75,13 +78,14 @@ export function skeleton(P, aim) {
   const arms = {};
   let gun;
   if (aim) {
-    const wrist = add(sh.front, [15.5, -3.2]);
+    const ca = Math.cos(aimAng), sa = Math.sin(aimAng), rot = (v) => [v[0] * ca - v[1] * sa, v[0] * sa + v[1] * ca];
+    const wrist = add(sh.front, rot([15.5, -3.2]));
     const fr = ik(sh.front, wrist, BONES.upper, BONES.fore, (k1, k2) => (k1[1] < k2[1] ? k1 : k2));
-    const grip = add(fr.end, [7, 1.6]);
+    const grip = add(fr.end, rot([7, 1.6]));
     const br = ik(sh.back, grip, BONES.upper, BONES.fore, (k1, k2) => (k1[1] < k2[1] ? k1 : k2));
     arms.front = { sh: sh.front, el: fr.joint, wr: fr.end };
     arms.back = { sh: sh.back, el: br.joint, wr: br.end };
-    gun = { at: fr.end, ang: 0 };
+    gun = { at: fr.end, ang: aimAng };
   } else {
     for (const side of ['front', 'back']) {
       const Hd = P.hands && P.hands[side];
@@ -101,7 +105,7 @@ export function skeleton(P, aim) {
   const neck = T(1.2, 24.5);
   const hl = L * 0.45 + P.head, hc = Math.cos(hl), hs = Math.sin(hl);
   const head = [neck[0] + 0.6 * hc + 5.2 * hs, neck[1] - 0.6 * hs + 5.2 * hc];
-  return { hip, T, legs, arms, gun, neck, head, headAng: hl };
+  return { hip, T, legs, arms, gun, neck, head, headAng: hl, lean: L };
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -153,7 +157,7 @@ function drawGun(cel, g) {
 /** muzzle point of a gun pose */
 export const muzzleOf = (g) => [g.at[0] + 14.6 * Math.cos(g.ang) - 2.3 * Math.sin(g.ang), g.at[1] + 14.6 * Math.sin(g.ang) + 2.3 * Math.cos(g.ang)];
 
-function drawBody(cel, K) {
+function drawBody(cel, K, P = {}) {
   const { T, hip } = K;
   // hips / seat
   cel.capsule(hip[0] - 1.2, hip[1] - 1, hip[0] + 1.4, hip[1] + 1.5, 5.6, 5.6, PAL.pants);
@@ -168,7 +172,8 @@ function drawBody(cel, K) {
   cel.dot(...H(5.6, 0.8), PAL.skin);                                                             // nose
   // hair: over the top and the back of the skull, a swept tuft behind and two spikes on top
   cel.recolor((x, y) => { const u = (x - h[0]) * c - (y - h[1]) * s, v = (x - h[0]) * s + (y - h[1]) * c; return (u * u + v * v <= 30) && (v > 1.4 + 0.25 * u || u < -1.8); }, PAL.hair);
-  cel.poly([H(-3.5, 4.2), H(-9, 6.2), H(-7.6, 3.6), H(-9.2, 2.2), H(-5, 1)], PAL.hair);
+  const hx = (P.hair && P.hair[0]) || 0, hy = (P.hair && P.hair[1]) || 0;     // the swept tuft swings (puppet.js)
+  cel.poly([H(-3.5, 4.2), H(-9 + hx, 6.2 + hy), H(-7.6 + hx * 0.6, 3.6 + hy * 0.6), H(-9.2 + hx, 2.2 + hy), H(-5, 1)], PAL.hair);
   cel.poly([H(-2.4, 4.6), H(-0.2, 7.6), H(1.4, 5)], PAL.hair);
   cel.poly([H(0.8, 5.2), H(3.6, 7), H(4.3, 3.8)], PAL.hairHi);
   cel.dot(...H(-0.8, 0.2), PAL.skinDk); cel.dot(...H(-0.8, -0.8), PAL.skinDk);                   // ear
@@ -191,7 +196,8 @@ function drawCoat(cel, K, P) {
     cel.poly(li, PAL.lining);
   }
   // belt, back seam, front edge highlight, strap of the pack
-  cel.recolor((x, y) => { const [u, v] = untorso(K, x, y); return v > 6.2 && v < 7.8 && u > -7.5; }, PAL.coatDk);
+  const lc = Math.cos(K.lean), ls = Math.sin(K.lean), hx0 = hip[0], hy0 = hip[1];
+  cel.recolor((x, y) => { const dx = x - hx0, dy = y - hy0, u = dx * lc - dy * ls, v = dx * ls + dy * lc; return v > 6.2 && v < 7.8 && u > -7.5; }, PAL.coatDk);   // belt
   const bs = T(-3.4, 5);
   cel.line(bs[0], bs[1], hemMid[0] - 0.5, hemMid[1] + 2, PAL.coatDk);
   cel.line(...T(6.1, 15), ...T(5.4, 1), PAL.coatHi);
@@ -199,7 +205,8 @@ function drawCoat(cel, K, P) {
   // raised collar and the scarf (its tail flies with the coat)
   cel.poly([T(4.2, 24), T(2.6, 27.6), T(-3.8, 27.2), T(-5.4, 23.6), T(0, 22.8)], PAL.collar);
   cel.capsule(...T(-3.4, 24.6), ...T(3.8, 24.2), 1.9, 1.9, PAL.scarf);
-  const tail = T(-9.5 - cf.flare * 6, 20 + cf.flare * 4 - (1 - cf.flare) * 6);
+  const sf = P.scarf === undefined ? cf.flare : P.scarf;
+  const tail = T(-9.5 - sf * 6, 20 + sf * 4 - (1 - sf) * 6);
   cel.poly([T(-3.6, 25.6), T(-4.6, 22.6), [tail[0] + 1, tail[1] - 1.5], [tail[0] - 0.8, tail[1] + 0.6]], PAL.scarfDk);
 }
 /** feet space -> torso frame */
@@ -209,14 +216,28 @@ function untorso(K, x, y) {
 }
 
 function drawPack(cel, K) {
+  // (K.antenna: how far the antenna bends back, -1 .. 1)
   const T = K.T;
   cel.poly([T(-6.6, 8), T(-12, 8.6), T(-13.2, 19.6), T(-11.4, 23), T(-6.6, 22.6)], PAL.pack);
   cel.poly([T(-13.2, 19.4), T(-11.4, 23), T(-6.6, 22.6), T(-6.6, 19.2)], PAL.packDk);
   cel.line(...T(-12.4, 12.5), ...T(-7, 12.5), PAL.packDk);
   cel.disc(...T(-10.6, 15.5), 1.0, PAL.led);
-  const a0 = T(-10.6, 23), a1 = T(-12.6, 31.5);
+  const ab = K.antenna || 0, a0 = T(-10.6, 23), a1 = T(-12.6 - ab * 4, 31.5 - Math.abs(ab) * 1.2);
   cel.line(a0[0], a0[1], a1[0], a1[1], PAL.wire);
   cel.dot(a1[0], a1[1], PAL.tip);
+}
+
+/** Draw one part (PARTS) of a solved skeleton into a cel; aimK = the aiming skeleton for the arms and the gun. */
+export function drawPart(cel, part, K, P, aimK) {
+  const A = aimK || K;
+  if (part === 'backArm') drawArm(cel, A.arms.back, true);
+  else if (part === 'backLeg') drawLeg(cel, K.legs.back, true);
+  else if (part === 'pack') drawPack(cel, K);
+  else if (part === 'body') drawBody(cel, K, P);
+  else if (part === 'frontLeg') drawLeg(cel, K.legs.front, false);
+  else if (part === 'coat') drawCoat(cel, K, P);
+  else if (part === 'gun') drawGun(cel, A.gun);
+  else if (part === 'frontArm') drawArm(cel, A.arms.front, false);
 }
 
 /**
@@ -234,7 +255,7 @@ export function drawPose(P, aim = true) {
   c('backArmAim', (cel) => drawArm(cel, KA.arms.back, true));
   c('backLeg', (cel) => drawLeg(cel, K.legs.back, true));
   c('pack', (cel) => drawPack(cel, K));
-  c('body', (cel) => drawBody(cel, K));
+  c('body', (cel) => drawBody(cel, K, P));
   c('frontLeg', (cel) => drawLeg(cel, K.legs.front, false));
   c('coat', (cel) => drawCoat(cel, K, P));
   c('gun', (cel) => drawGun(cel, K.gun));
