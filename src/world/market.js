@@ -15,9 +15,9 @@
 //   z 52 / 30 / 22 / 6  overhead cables and festoons; high cables between the towers (z 22, y 560 .. 960)
 //   z -20 .. -40      SKY LANE 1 above the pavement (y 330 .. 470), kept empty
 //   z 16 / 0          against the facades / the market plane (gameplay): props, a few stalls clear of the shops
-//   z -16 / -44       kerb and near kerb: lamp posts, trees, bins, news boxes, bikes, litter
+//   z -16 / -44       kerb and the far gutter: lamp posts, trees, bins, news boxes; the gutter is streetfloor.js
 //   z -72             the road lane: kept EMPTY for traffic (life & ambience session)
-//   z -144 / -240     foreground, blurred: a near-pavement lamp, bins, railing, cables, a slim pillar
+//   z -144 .. -272    the near pavement, blurred: lamp posts, machines, people, plants, cables (streetfloor.js)
 //
 // Every lit layer is placed through an atlas (atlas.js): all its slabs share one or two textures, so the street
 // costs a few draw calls per layer whatever the number of slabs; the budget goes to lights and planes.
@@ -28,6 +28,7 @@
 import { LAYER_Z, P } from './layout.js';
 import { bakePiece } from './bake.js';
 import { createPlacer } from './atlas.js';
+import { placeStreetFloor } from './streetfloor.js';
 import { stripGround, planGround, buildGroundStorey, slotRecord } from './storefront.js';
 import { makeRoom, placeRoom } from '../art/city/interiors.js';
 import { floorSlots, placeFloorRoom } from '../art/city/floors.js';
@@ -42,12 +43,10 @@ import { makeCableSpan, makeLaundryLine, makeGallery, makeMetalStair, makeBalcon
 import { makeDeckEdge, makeFountain, makeMotorwaySpan, makePier } from '../art/city/plaza.js';
 import { makeRoofSet, ROOF_DZ } from '../art/city/roofs.js';
 import {
-  makeLampPost, makeBollard, makeBin, makeHydrant, makeRubbishPile, makeDebris, makeCrates, makePallet, makeBench,
+  makeLampPost, makeBin, makeRubbishPile, makeCrates, makePallet, makeBench,
   makeVendingMachine, makePottedPlant, makeStreetTree, makeFoodStall, makeStoolSet, makeMarketTable,
   makeMenuBoard, makeGasBottles,
 } from '../art/city/props.js';
-import { makeScooter, makeBicycle } from '../art/city/vehicles.js';
-import { makeFgRailing, makeFgCables, makeFgPillar, makeFgFoliage } from '../art/city/foreground.js';
 import { makeStreetGround, makeGroundTile } from '../art/city/ground.js';
 
 // ---------------------------------------------------------------------------------------------------------
@@ -834,47 +833,15 @@ export function* marketSteps(engine) {
   for (let X = -600, k = 0; X < 2400; X += 520, k++) put(kerb, makeLitter(300 + k, { w: 380 }), X, -1, flat);
 
   yield [at('kerb'), 'kerb'];
-  // ---- near kerb (z -44): bollards, hydrant, rubbish, scooters, a bicycle - parked on the edge of the road
-  [470, 505, 950, 985, 1430, 1465].forEach((X, i) => put(near, makeBollard(1 + i, { kind: i < 4 ? 'steel' : 'concrete' }), X, 0, flat));
-  put(near, makeHydrant(1), 760, 0, flat);
-  put(near, makeRubbishPile(3, { w: 70 }), 840, 0, flat);
-  put(near, makeDebris(2, { w: 96 }), 1180, 0, flat);
-  put(near, makeScooter(2, { delivery: true, side: 'right', lights: 'parked' }), 190, 0, { caster: 0, lights: false });
-  put(near, makeBicycle(5, { load: 'basket', side: 'left' }), 1215, 0, flat);
-  put(near, makeScooter(4, { side: 'left', lights: 'off' }), 1650, 0, flat);
-  put(near, makeCrates(7, { w: 40 }), 1560, 0, flat);
-  put(near, makeCardboard(15, { w: 56 }), 350, 0, flat);
-  // bins put out on the road edge for the night collection, with bags piled around them
-  for (const [X, s] of [[-80, 71], [622, 72], [1080, 73], [1880, 74]]) {
-    put(near, makeBin(s, { kind: 'wheelie' }), X, 0, flat);
-    put(near, makeRubbishPile(s + 10, { w: 44 }), X + 34, 0, flat);
-  }
-  put(near, makePallet(19, { load: 'sacks' }), 2060, 0, flat);
-  for (let X = -500, k = 0; X < 2300; X += 610, k++) put(near, makeLitter(400 + k, { w: 300, wet: true }), X, -2, flat);
+  // ---- the far gutter (near layer, z -32 .. -56) and the near pavement up to the lens (fg layers): everything that
+  //      stands on the floor of the street, src/world/streetfloor.js (its own art at the new scale, one sheet a layer)
+  const streetFloor = placeStreetFloor(scene, A, { near, fg1, fg2 });
 
   // ---- the road (z -72) stays empty: it is the traffic lane. Light bounced off the wet asphalt so the bottom
   //      of the frame is not a black band: broad low fills under the stalls and shops
   for (const [X, col, k] of [[150, LIGHT.amber, 1.0], [700, LIGHT.magenta, 0.9], [1250, LIGHT.warm, 1.0], [1750, LIGHT.cyan, 0.85]]) {
     scene.addLight({ x: X, y: 30, z: -70, color: col, intensity: k, radius: 360, size: 40, castShadow: false });
   }
-
-  // ---- foreground (blurred): a near-pavement lamp over the road, bins and a news box, railing, cables,
-  //      foliage, a SLIM pillar
-  lamp(fg1, 61, 380, { side: 'left' }, 1.6);
-  lamp(fg1, 62, 1420, { side: 'right' }, 1.6);
-  const sF = P(LAYER_Z.fg1);
-  put(fg1, makeBin(57, { kind: 'wheelie' }), 520, 0, { lights: false, scale: sF });
-  put(fg1, makeNewsBox(16), 1100, 0, { lights: false, scale: sF });
-  put(fg1, makeRubbishPile(8, { w: 70 }), 600, 0, { lights: false, scale: sF });
-  put(fg1, makePottedPlant(45, { kind: 'palm' }), 1600, 0, { lights: false, scale: sF });
-  put(fg1, makeBikeRack(17, { n: 3 }), 860, 0, { lights: false, scale: sF });
-  put(fg1, makeVendingBox(18, { color: 'amber', text: 'クジ' }), 214, 0, { lights: false, scale: sF });
-  put(fg1, makeVendingBox(20, { color: 'green' }), 1250, 0, { lights: false, scale: sF });
-  [690, 740, 1810, 1860].forEach((X, i) => put(fg1, makeBollard(30 + i, { kind: 'concrete' }), X, 0, { lights: false, scale: sF }));
-  put(fg1, makeFgRailing(1, { style: 'bars', w: 368, layer: 'fg1' }), -330, 0, flat);
-  put(fg1, makeFgCables(2, { w: 520, bare: true, lamps: 3, layer: 'fg1' }), 600, 360 / P(LAYER_Z.fg1), flat);
-  put(fg2, makeFgPillar(2, { kind: 'steel', layer: 'fg2', w: 30 }), 1190, 0, flat);
-  put(fg1, makeFgFoliage(1, { from: 'top', layer: 'fg1' }), 1700, 356 / P(LAYER_Z.fg1), flat);
 
   // ---- ground: road, sidewalk, kerb face, the near pavement up to the lens
   const st = makeStreetGround(5, { w: 512, crossing: false });
@@ -950,7 +917,7 @@ export function* marketSteps(engine) {
       },
     },
     anchors: { alley: [alleyMid, 0, 60] },
-    shops, rooms, plaza,
+    shops, rooms, plaza, streetFloor,
     lanes: { ...LANES, motorway: [{ z: -56, y: MOTOR_Y, x0: -1600, x1: 3600, dir: 1 }, { z: -32, y: MOTOR_Y, x0: -1600, x1: 3600, dir: -1 }] },
     climb, platforms, entrances, cores, floors, foundations, placeFloorRoom: (eng, fl, o = {}) => placeFloorRoom(eng, fl, { layer: facade, ...o }),
     cutaways: cutaways.map((c) => ({ id: c.id, sprites: c.sprites })),
