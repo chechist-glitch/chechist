@@ -19,8 +19,8 @@
 //
 // CAMERA: every power hits the camera (game.cameraHit: trauma, zoom punch, a moment of slow motion in real time) and
 // flashes the exposure (director.apply is wrapped).
-// ARSENAL: when the game has one (game.arsenal.register, the gameplay session's common weapon slots), the powers are
-// registered there with keys 1..6 and the arsenal does the picking, the trigger and the HUD; else this module does.
+// ARSENAL: the gameplay session wraps the powers into its arsenal itself (attachPowers(..., { keys: false, hud: false })
+// and powers.select / powers.use: keep that API). With o.arsenal = true they register themselves in game.arsenal.
 // BUDGET: the destruction keeps its own (cell work, pieces, chunks, lights per frame); above ~1000 bodies or ~2200
 // particles the powers stop adding extras (thrown pieces, particles).
 
@@ -33,7 +33,8 @@ const smooth = (t) => t * t * (3 - 2 * t);
 
 /**
  * @param {Object} engine @param {Object} game  createGame(...) @param {Object} bridge  attachDestruction(...)
- * @param {{keys?: boolean, hud?: boolean}} [o]  keys: false = no keyboard / gamepad (scripts only); hud: false = no HUD
+ * @param {{keys?: boolean, hud?: boolean, arsenal?: boolean}} [o]  keys: false = no keyboard / gamepad (scripts only);
+ *        hud: false = no HUD; arsenal: true = register in game.arsenal (off: the game wraps the powers itself)
  */
 export function attachPowers(engine, game, bridge, o = {}) {
   const D = bridge.destruct, sys = D._sys, fx = sys.fx, phys = sys.phys, rnd = sys.rnd, scene = engine.scene;
@@ -424,8 +425,8 @@ export function attachPowers(engine, game, bridge, o = {}) {
   let active = 0;                   // 0 = the carbine, 1..6 a power
   const cool = new Array(list.length + 1).fill(0);
 
-  // the game's arsenal, when there is one, does the picking, the trigger and the HUD (see the header)
-  const arsenal = game.arsenal && typeof game.arsenal.register === 'function' ? game.arsenal : null;
+  // the game's arsenal, if asked (o.arsenal), does the picking, the trigger and the HUD (see the header)
+  const arsenal = o.arsenal && game.arsenal && typeof game.arsenal.register === 'function' ? game.arsenal : null;
   if (arsenal) for (const p of list) arsenal.register({ id: 'poder-' + p.key, key: p.key, name: p.glyph + ' ' + p.name, fire: () => use(p.key) });
 
   // ---------------------------------------------------------------------------------------------- HUD
