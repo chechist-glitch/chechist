@@ -1,22 +1,20 @@
 // AZAHAR life - every word that life writes on the street (stall tickers, wall screens, vehicle liveries), in one table.
 //
 // Decided on 17-12-2026: the signs of the game go from Spanish to Japanese (katakana and kanji) and to an invented
-// futuristic script. The Japanese text is ready below, written only with what src/art/font.js of the buildings
-// session draws (docs/kit_api.md section 7: all katakana; 90 kanji in BOLD / TALL / DISPLAY, a few in SMALL; no
-// hiragana; FONT_TINY has no Japanese). It is switched on with LANG = 'ja' once that font is in this branch; until
-// then the Spanish text is drawn (an unknown character would come out as '?').
+// futuristic script. The Japanese text below is written only with what src/art/font.js draws (docs/kit_api.md
+// section 7: all katakana; 90 kanji in BOLD / TALL / DISPLAY, a few in SMALL; no hiragana; FONT_TINY has no
+// Japanese). LANG = 'es' draws the Spanish text again.
 //
 //   lifeText(key)   -> the value of `key` in the current language
 //   lifeFont(size)  -> the font to draw it with: 'tiny' (dot screens, tickers), 'small', 'bold' and 'big' (liveries)
 //   textBand(strs, font) -> { top, bottom } rows of ink of some strings relative to the cap line (kanji borrowed from
 //                      a taller font stick out of the capitals: the tickers and screens are sized with this)
 
-import * as FONT from '../art/font.js';
-import { FONT_TINY, FONT_SMALL, FONT_BOLD, FONT_DISPLAY, layoutText } from '../art/font.js';
+import { FONT_TINY, FONT_SMALL, FONT_BOLD, FONT_DISPLAY, layoutText, toGlyphs } from '../art/font.js';
 
-export const LANG = 'es';
+export const LANG = 'ja';
 
-/** text in the invented script ({ glyphs: 'LATIN' }), drawn with toGlyphs() of font.js once it is there */
+/** text in the invented script ({ glyphs: 'LATIN' }), drawn with toGlyphs() of font.js */
 const glyphs = (s) => ({ glyphs: s });
 
 const TEXT = {
@@ -42,11 +40,9 @@ const TEXT = {
   boxWords: { es: ['YA VOY', 'RAYO', 'PIDE', 'VUELA', 'CALDO'], ja: ['YA VOY', 'RAYO', 'PIDE', 'VUELA', 'CALDO'].map(glyphs) },
 };
 
-// (looked up by name: toGlyphs only exists once the font of the buildings session is merged into this branch)
-const TO_GLYPHS = 'toGlyphs';
 const resolve = (v) => {
   if (Array.isArray(v)) return v.map(resolve);
-  if (v && v.glyphs !== undefined) return typeof FONT[TO_GLYPHS] === 'function' ? FONT[TO_GLYPHS](v.glyphs) : v.glyphs;
+  if (v && v.glyphs !== undefined) return toGlyphs(v.glyphs);
   return v;
 };
 
