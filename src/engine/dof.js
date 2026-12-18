@@ -103,10 +103,13 @@ export function installLens(engine) {
 
   const HM = { format: 'rgba16f', filter: 'linear', mips: true };
   const H = { format: 'rgba16f', filter: 'linear' };
-  // main picture: slabs 0..5, known fractions (slabs 0..3, 4..5); its bokeh excess apart
-  r.addTarget('lensA', [HM, HM, HM, HM, HM, HM, HM, HM], 0.5);
+  // at most 4 attachments per target (WebGL2 guarantees 4 draw buffers). Main picture: slabs 0..3 | slabs 4, 5 and
+  // the known fractions (slabs 0..3, 4..5) | its bokeh excess. Foreground layers: slabs 0..3 | known, bokeh excess
+  r.addTarget('lensA', [HM, HM, HM, HM], 0.5);
+  r.addTarget('lensB', [HM, HM, HM, HM], 0.5);
   r.addTarget('lensH', [HM], 0.5);
-  r.addTarget('lensG', [HM, HM, HM, HM, HM, HM], 0.5);
+  r.addTarget('lensG', [HM, HM, HM, HM], 0.5);
+  r.addTarget('lensGK', [HM, HM], 0.5);
   r.addTarget('lensFar', [H], 0.5);
   r.addTarget('lensNear', [H], 0.5);
   r.addTarget('lensFg', [H], 0.5);
@@ -128,8 +131,10 @@ export function installLens(engine) {
     const fs = (name, src, samplers, defs) => { const g = glx.program(name, FULLSCREEN_VS, src, defs); g.use().samplers(samplers); return g; };
     P = {
       split: fs('lensSplit', SPLIT_FS, { u_src: 0, u_mean: 1 }),
+      splitB: fs('lensSplitB', SPLIT_FS, { u_src: 0, u_mean: 1 }, ['SPLIT_B']),
       splitH: fs('lensSplitH', SPLIT_FS, { u_src: 0, u_mean: 1 }, ['SPLIT_H']),
       splitFg: fs('lensSplitFg', SPLIT_FG_FS, { u_color: 0, u_g0: 1, u_g3: 2 }),
+      splitFgK: fs('lensSplitFgK', SPLIT_FG_FS, { u_color: 0, u_g0: 1, u_g3: 2 }, ['SPLIT_K']),
       blur: fs('lensBlur', BLUR_FS, { u_slab: 0, u_known: 1, u_knownSkip: 2 }),
       comp: fs('lensComp', COMPOSITE_FS, { u_src: 0, u_far: 1, u_near: 2, u_slabF: 3, u_knownF: 4 }),
       over: fs('lensOver', OVER_FS, { u_src: 0 }),
@@ -307,7 +312,7 @@ export function installLens(engine) {
     p.f4('u_frame', 2 / t.w, 2 / t.h, F.halfW / len, F.halfH / len);
   }
 
-  const bufs = [];
+  const bufs4 = [0, 0, 0, 0], bufsA = [true, true, true, true], bufsB = [true, true, true, true];
   const ONEHOT = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
   function mips(tex) { gl.bindTexture(gl.TEXTURE_2D, tex); gl.generateMipmap(gl.TEXTURE_2D); }
   function clear(t) { glx.bindTarget(t); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
@@ -412,36 +417,37 @@ export function installLens(engine) {
       return;
     }
     ladders(Q);
-    const A = T.lensA;
+    const A = T.lensA, B = T.lensB;
+    const slab = (k) => (k < 4 ? A.tex[k] : B.tex[k - 4]);
+    const known = (k) => B.tex[2 + (k >> 2)];
+    let p;
 
-    // 1 split the main picture (one pass; attachments of unused slabs switched off), then its bokeh excess
+    // 1 split the main picture: slabs 0..3, then slabs 4..5 + known fractions, then the bokeh excess (attachments of
+    // unused slabs switched off)
     mark('split');
     const hiArgs = [Q.bokeh ? +post.bokehThreshold || 0.4 : 1e9, R0, R1, Math.min(4, Math.max(1, Math.round(Math.log2(R1 * 2))))];
-    let p = P.split.use();
-    glx.bindTarget(A);
-    for (let i = 0; i < 8; i++) bufs[i] = i < main.n || i === 6 || (i === 7 && main.n > 4) ? gl.COLOR_ATTACHMENT0 + i : gl.NONE;
-    gl.drawBuffers(bufs);
-    r.setFrameUniforms(p, A.w, A.h);
-    setCoc(p); setLadder(p, main);
-    p.f4('u_hi', hiArgs[0], hiArgs[1], hiArgs[2], hiArgs[3]);
-    glx.bindTex(0, T.hdrB.tex[0]);
-    glx.bindTex(1, T.hdrA.tex[0]);
-    glx.drawFullscreen();
-    if (Q.bokeh) {
-      p = P.splitH.use();
-      glx.bindTarget(T.lensH);
-      r.setFrameUniforms(p, A.w, A.h);
+    const splitPass = (prog, t, on) => {
+      const p = prog.use();
+      glx.bindTarget(t);
+      if (on) { for (let i = 0; i < on.length; i++) bufs4[i] = on[i] ? gl.COLOR_ATTACHMENT0 + i : gl.NONE; gl.drawBuffers(bufs4); }
+      r.setFrameUniforms(p, t.w, t.h);
       setCoc(p); setLadder(p, main);
       p.f4('u_hi', hiArgs[0], hiArgs[1], hiArgs[2], hiArgs[3]);
+      glx.bindTex(0, T.hdrB.tex[0]);
+      glx.bindTex(1, T.hdrA.tex[0]);
       glx.drawFullscreen();
-    }
+    };
+    bufsA[0] = main.n > 0; bufsA[1] = main.n > 1; bufsA[2] = main.n > 2; bufsA[3] = main.n > 3;
+    bufsB[0] = main.n > 4; bufsB[1] = main.n > 5; bufsB[2] = true; bufsB[3] = main.n > 4;
+    splitPass(P.split, A, bufsA);
+    splitPass(P.splitB, B, bufsB);
+    if (Q.bokeh) splitPass(P.splitH, T.lensH, null);
     mark('mips');
     glx.bindTarget(T.lensFar);
-    for (let k = 0; k < main.n; k++) mips(A.tex[k]);
-    mips(A.tex[6]);
-    if (main.n > 4) mips(A.tex[7]);
+    for (let k = 0; k < main.n; k++) mips(slab(k));
+    mips(B.tex[2]);
+    if (main.n > 4) mips(B.tex[3]);
     if (Q.bokeh) mips(T.lensH.tex[0]);
-    const known = (k) => A.tex[6 + (k >> 2)];
 
     // 2 + 3 far slabs (farthest first) and their bokeh, near slabs and theirs
     mark('far');
@@ -451,13 +457,13 @@ export function installLens(engine) {
       glx.bindTarget(T.lensFar);
       overBlend();
       const skip = { mode: 1, tex: known(main.F - 1), ch: (main.F - 1) & 3 };
-      for (let k = 0; k < main.F; k++) blurSlab(main, k, A.tex[k], known(k), k & 3, T.lensFar, Q, skip);
+      for (let k = 0; k < main.F; k++) blurSlab(main, k, slab(k), known(k), k & 3, T.lensFar, Q, skip);
     }
     mark('near');
     if (main.nn > 0) {
       glx.bindTarget(T.lensNear);
       overBlend();
-      for (let k = main.F + 1; k < main.n; k++) blurSlab(main, k, A.tex[k], known(k), k & 3, T.lensNear, Q, { mode: 2 });
+      for (let k = main.F + 1; k < main.n; k++) blurSlab(main, k, slab(k), known(k), k & 3, T.lensNear, Q, { mode: 2 });
     }
     mark('bokeh');
     if (Q.bokeh) sprites(T.lensH.tex[0], 0, fnTarget());
@@ -475,7 +481,7 @@ export function installLens(engine) {
     glx.bindTex(0, T.hdrB.tex[0]);
     glx.bindTex(1, T.lensFar.tex[0]);
     glx.bindTex(2, T.lensNear.tex[0]);
-    glx.bindTex(3, A.tex[main.F]);
+    glx.bindTex(3, slab(main.F));
     glx.bindTex(4, known(main.F));
     glx.drawFullscreen();
     mark('rain');
@@ -484,25 +490,27 @@ export function installLens(engine) {
 
     // the foreground layers: their own slabs, over everything
     if (hasFg && fg.n > 0) {
-      const G = T.lensG;
-      p = P.splitFg.use();
-      glx.bindTarget(G);
-      r.setFrameUniforms(p, G.w, G.h);
-      setCoc(p); setLadder(p, fg);
-      p.f4('u_hi', Q.bokeh ? +post.bokehThreshold || 0.4 : 1e9, R0, R1, 0);
-      glx.bindTex(0, T.fgHDR.tex[0]);
-      glx.bindTex(1, T.gbufferFg.tex[0]);
-      glx.bindTex(2, T.gbufferFg.tex[3]);
-      glx.drawFullscreen();
+      const G = T.lensG, GK = T.lensGK;
+      for (const [prog, t] of [[P.splitFg, G], [P.splitFgK, GK]]) {
+        p = prog.use();
+        glx.bindTarget(t);
+        r.setFrameUniforms(p, t.w, t.h);
+        setCoc(p); setLadder(p, fg);
+        p.f4('u_hi', Q.bokeh ? +post.bokehThreshold || 0.4 : 1e9, R0, R1, 0);
+        glx.bindTex(0, T.fgHDR.tex[0]);
+        glx.bindTex(1, T.gbufferFg.tex[0]);
+        glx.bindTex(2, T.gbufferFg.tex[3]);
+        glx.drawFullscreen();
+      }
       clear(T.lensFg);
       for (let k = 0; k < fg.n; k++) mips(G.tex[k]);
-      mips(G.tex[4]);
-      if (Q.bokeh) mips(G.tex[5]);
+      mips(GK.tex[0]);
+      if (Q.bokeh) mips(GK.tex[1]);
       glx.bindTarget(T.lensFg);
       overBlend();
-      for (let k = 0; k < fg.n; k++) blurSlab(fg, k, G.tex[k], G.tex[4], k, T.lensFg, Q, { mode: 2 });
+      for (let k = 0; k < fg.n; k++) blurSlab(fg, k, G.tex[k], GK.tex[0], k, T.lensFg, Q, { mode: 2 });
       mark('fgBokeh');
-      if (Q.bokeh) sprites(G.tex[5], 2, T.lensFg);
+      if (Q.bokeh) sprites(GK.tex[1], 2, T.lensFg);
       mark('fgOver');
       p = P.over.use();
       glx.bindTarget(T.hdrA);

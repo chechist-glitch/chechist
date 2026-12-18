@@ -95,10 +95,12 @@ float apertureArea(vec2 p) {
  * excess to the bokeh sprites (they open into exact discs, see BOKEH_VS) instead of to the slab.
  *   u_src = lit scene, optical depth in alpha      u_mean = the scene before reflections (mipmapped): local level
  *   u_hi = (threshold, blur radius where the bokeh starts, .. where it is full, mip level of the local level)
- * o0..o5 = the slabs (premultiplied colour, coverage); o6, o7 = the KNOWN fraction of slabs 0..3, 4..5 (what is
- * not hidden by nearer slabs). Variant #define SPLIT_H: o0 = only the bokeh excess (rgb) and its luminance x circle
- * of confusion (a; mipmapped, the mips sum it: circle of confusion = a / luminance) - the same excess the slabs
- * leave out.
+ * At most 4 outputs per pass (all WebGL2 has for sure), so three variants of the same pass:
+ *   default          o0..o3 = slabs 0..3 (premultiplied colour, coverage)
+ *   #define SPLIT_B  o0, o1 = slabs 4, 5; o2, o3 = the KNOWN fraction of slabs 0..3, 4..5 (what is not hidden by
+ *                    nearer slabs)
+ *   #define SPLIT_H  o0 = only the bokeh excess (rgb) and its luminance x circle of confusion (a; mipmapped, the
+ *                    mips sum it: circle of confusion = a / luminance) - the same excess the slabs leave out
  */
 export const SPLIT_FS = `
 uniform sampler2D u_src;
@@ -109,10 +111,6 @@ layout(location = 0) out vec4 o0;
 layout(location = 1) out vec4 o1;
 layout(location = 2) out vec4 o2;
 layout(location = 3) out vec4 o3;
-layout(location = 4) out vec4 o4;
-layout(location = 5) out vec4 o5;
-layout(location = 6) out vec4 o6;
-layout(location = 7) out vec4 o7;
 #endif
 in vec2 v_uv;
 ${FRAME_GLSL}
@@ -147,18 +145,21 @@ void main() {
     k45 += clamp(vec2(4.0, 5.0) - t + 1.0, 0.0, 1.0);
 #endif
   }
-#ifdef SPLIT_H
+#if defined(SPLIT_H)
   o0 = vec4(hi.rgb, hi.a) * 0.25;
+#elif defined(SPLIT_B)
+  o0 = s4 * 0.25; o1 = s5 * 0.25;
+  o2 = k03 * 0.25;
+  o3 = vec4(k45 * 0.25, 0.0, 0.0);
 #else
-  o0 = s0 * 0.25; o1 = s1 * 0.25; o2 = s2 * 0.25; o3 = s3 * 0.25; o4 = s4 * 0.25; o5 = s5 * 0.25;
-  o6 = k03 * 0.25;
-  o7 = vec4(k45 * 0.25, 0.0, 0.0);
+  o0 = s0 * 0.25; o1 = s1 * 0.25; o2 = s2 * 0.25; o3 = s3 * 0.25;
 #endif
 }`;
 
 /**
- * SPLIT of the foreground layers (already half resolution, premultiplied, lit apart): o0..o3 = the slabs,
- * o4 = the known fraction of the four slabs, o5 = bokeh excess and its luminance x circle of confusion.
+ * SPLIT of the foreground layers (already half resolution, premultiplied, lit apart): o0..o3 = the slabs;
+ * variant #define SPLIT_K: o0 = the known fraction of the four slabs, o1 = bokeh excess and its luminance x circle
+ * of confusion.
  *   u_color = lit foreground (premultiplied), u_g0 = its albedo (alpha = coverage), u_g3 = its depth
  */
 export const SPLIT_FG_FS = `
@@ -168,10 +169,10 @@ uniform sampler2D u_g3;
 uniform vec4 u_hi;
 layout(location = 0) out vec4 o0;
 layout(location = 1) out vec4 o1;
+#ifndef SPLIT_K
 layout(location = 2) out vec4 o2;
 layout(location = 3) out vec4 o3;
-layout(location = 4) out vec4 o4;
-layout(location = 5) out vec4 o5;
+#endif
 ${FRAME_GLSL}
 ${COC_GLSL}
 ${LADDER_GLSL}
@@ -186,11 +187,14 @@ void main() {
   float e = max(lum - u_hi.x, 0.0) / max(lum, 1e-4);
   vec3 h = rgb * e;
   rgb -= h;
+#ifdef SPLIT_K
+  o0 = 1.0 - cov * (1.0 - clamp(vec4(0.0, 1.0, 2.0, 3.0) - t + 1.0, 0.0, 1.0));
+  o1 = vec4(h, dot(h, LUM) * c);
+#else
   vec4 c1 = vec4(rgb, cov);
   o0 = c1 * max(0.0, 1.0 - abs(t)); o1 = c1 * max(0.0, 1.0 - abs(t - 1.0));
   o2 = c1 * max(0.0, 1.0 - abs(t - 2.0)); o3 = c1 * max(0.0, 1.0 - abs(t - 3.0));
-  o4 = 1.0 - cov * (1.0 - clamp(vec4(0.0, 1.0, 2.0, 3.0) - t + 1.0, 0.0, 1.0));
-  o5 = vec4(h, dot(h, LUM) * c);
+#endif
 }`;
 
 /**
