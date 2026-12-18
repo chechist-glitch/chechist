@@ -26,7 +26,7 @@ import { recordBond } from './bond.js';
 import { BUILDING_GAP, FLOOR_H } from './buildings.js';
 import { makeBladeSign, makeAdPanel, AD_BRANDS, SIGN_TEXTS } from './signs.js';
 import { makeFireEscape, makeBalcony, makeACUnit } from './attachments.js';
-import { drainpipe, conduit, cable, junctionBox, vent, grime, streaks } from './fixtures.js';
+import { drainpipe, conduit, cable, junctionBox, vent, grime, streaks, windowSpill as spillOn, washGlow } from './fixtures.js';
 
 const IR = PAL.iron;
 const GL = PAL.glass;
@@ -49,6 +49,8 @@ const SMALL_WORDS = ['クリニック', 'タロット', 'デンタル', 'ホケ�
 const ROOM_COLS = ['warm', 'warm', 'warm', 'amber', 'amber', 'cool', 'fluor', 'fluor', 'tv', 'magenta', 'magenta', 'cyan', 'violet', 'red', 'green'];
 const OFFICE_COLS = ['white', 'cool', 'fluor', 'fluor', 'white', 'cyan', 'magenta', 'violet'];
 const SIGN_COLS = ['magenta', 'cyan', 'amber', 'red', 'green', 'violet', 'white', 'blue'];
+// short neons hung inside a window (a clinic, a bar, a fortune teller on the seventh floor)
+const SMALL_NEON = ['バー', '占', '薬', '酒', '宿', '湯', 'ネイル', 'ゴールド', '24', 'OPEN', '麻雀', '茶', '鍵', '金'];
 
 const MATS = {
   panel: () => [M.conc, M.concWarm, M.concDark, M.plasterBlue, M.plasterRose, M.plasterOchre, M.plasterGreen],
@@ -225,6 +227,12 @@ function officeArt(s, x, y, w, h, gname, rnd) {
   }
 }
 
+/** The light of a lit window on the wall round it: a halo round the frame and the light falling under the sill,
+ *  emission on the wall's own texels (dithered, so the texture of the wall shows in it). */
+function windowSpill(s, x, y, ww, hh, gname) {
+  spillOn(s, x - 1, y - 1, ww + 2, hh + 2, (GLOWS[gname] || GLOWS.warm)[2], { r: 10, k: 0.28 });
+}
+
 /** Unlit window glass on the wall slab: dark pane with the sky's sheen, sometimes a blind or a curtain. */
 function darkGlass(s, x, y, w, h, rnd, level = LV.glass) {
   s.rect(x, y, w, h, { c: GL[0], h: level, g: GLOSS.glass, e: 0 });
@@ -284,6 +292,9 @@ function wallTex(s, w, h, style, R, rnd) {
     s.noise(0, 0, w, h, [{ sh: 0.3, atop: true }, null, null, { sh: -0.3, atop: true }], { scale: 14, seed: rnd.int(1, 9999) });
   }
   grime(s, 0, 0, w, h, rnd.int(1, 99999), 1);
+  // weathering at the scale of a storey: patches of a different tone, rain streaks down from every ledge
+  s.noise(0, 0, w, h, [{ sh: -0.3, atop: true }, null, null, null, { sh: 0.22, atop: true }], { scale: 9, seed: rnd.int(1, 9999), contrast: 1.3, dither: 0.4 });
+  streaks(s, 0, 0, w, Math.min(h, 160), rnd.int(1, 99999), { density: 0.08 });
 }
 
 /**
@@ -321,6 +332,23 @@ function paintFloors(ctx) {
       s.rect(x + 1, y + 1, cw, hh - 2, cm).rect(x + ww - 1 - cw, y + 1, cw, hh - 2, cm);
       for (let yy = y + 1; yy < y + hh - 1; yy += 3) s.px(x + cw, yy, { c: M.canvasCream[1], e: dim(G[1], 0.4), h: LV.leaf });
     }
+    if (!o.office) {
+      // over or in some windows: a roller shutter half down, a grille, a neon in the glass
+      const q = rnd.next(), fm2 = { c: sash[1], h: LV.sash + 1, g: GLOSS.metal, e: 0 };
+      if (q < 0.12) {
+        const sh = Math.round(hh * rnd.range(0.3, 0.7));
+        s.rect(x, y, ww, sh, { c: M.metal[2], h: LV.sash + 1, g: GLOSS.metal, e: 0 });
+        for (let yy = y + 1; yy < y + sh; yy += 2) s.hline(x, yy, ww, { c: M.metal[1], h: LV.sash + 1, e: 0 });
+        s.hline(x, y + sh - 1, ww, { c: M.metalPale[3], h: LV.sash + 1, e: 0 });
+      } else if (q < 0.24) {
+        for (let xx = x + 2; xx < x + ww - 1; xx += 3) s.vline(xx, y, hh, { c: IR[2], h: LV.sash + 1, g: GLOSS.iron, e: 0 });
+        s.hline(x, y + (hh >> 1), ww, fm2);
+      } else if (q < 0.33 && ww >= 14) {
+        const words = SMALL_NEON.filter((t) => textSize(t, FONT_SMALL).w <= ww - 4);
+        if (words.length) neonText(s, rnd.pick(words), x + (ww >> 1), y + 3, { font: FONT_SMALL, color: rnd.pick(SIGN_COLS), level: LV.leaf, align: 'center' });
+      }
+      windowSpill(s, x, y, ww, hh, gname);
+    }
     return gname;
   };
   const deadWin = (x, y, ww, hh, f, i) => {
@@ -328,6 +356,11 @@ function paintFloors(ctx) {
     const fm = { c: sash[1], h: LV.sash, g: GLOSS.metal, e: 0 };
     s.frame(x, y, ww, hh, fm, 1);
     if (ww > 14) s.vline(x + (ww >> 1), y, hh, fm);
+    if (hash2(i, f, ctx.seed + 31) < 0.06) {
+      // boarded up: planks across, a poster on them
+      for (let yy = y + 2; yy < y + hh - 3; yy += 5) s.rect(x - 1, yy, ww + 2, 4, { c: M.wood[(yy >> 2) % 3], h: LV.sash + 1, g: GLOSS.wood, e: 0 });
+      if (ww > 10) s.rect(x + 2, y + 4, Math.min(ww - 4, 10), 12, { c: PAL.paper[2], h: LV.sash + 2, e: 0 });
+    }
   };
   const frameAround = (x, y, ww, hh) => {
     s.frame(x - 2, y - 2, ww + 4, hh + 4, { c: R[3], h: LV.frame, g: GLOSS.concrete }, 2);
@@ -342,15 +375,20 @@ function paintFloors(ctx) {
     const hh = style === 'tile' ? 20 : 38;
     const balc = new Set();
     if (style === 'panel') for (let k = rnd.int(0, 2); k > 0; k--) balc.add(rnd.int(0, n - 1));
+    // the columns are not all alike: wide windows, narrow slots (a stair, a bathroom), the usual ones
+    const bayW = (w - 2 * edge) / n;
+    const colKind = Array.from({ length: n }, () => rnd.pick(['std', 'std', 'std', 'wide', 'slot']));
     for (let f = 0; f < floors; f++) {
-      const y = yF(f) + (style === 'tile' ? 20 : 14);
+      const y0w = yF(f) + (style === 'tile' ? 20 : 14);
       for (let i = 0; i < n; i++) {
-        const cx = Math.round((bx(i) + bx(i + 1)) / 2);
-        const x = cx - (ww >> 1);
-        frameAround(x, y, ww, hh);
-        if (isLit(i, f)) holeWin(x, y, ww, hh, f, i, { transom: style === 'panel' && rnd.chance(0.3) ? 9 : 0 });
-        else deadWin(x, y, ww, hh, f, i);
-        bays.push({ f, cx, x, y, w: ww, h: hh });
+        const cx = Math.round((bx(i) + bx(i + 1)) / 2), ck = colKind[i];
+        const wi = ck === 'wide' ? Math.min(Math.round(bayW) - 8, ww + 12) : ck === 'slot' ? Math.max(8, Math.round(ww * 0.4)) : ww;
+        const hi = ck === 'slot' ? hh + 6 : hh, y = ck === 'slot' ? y0w - 3 : y0w;
+        const x = cx - (wi >> 1);
+        frameAround(x, y, wi, hi);
+        if (isLit(i, f)) holeWin(x, y, wi, hi, f, i, { transom: style === 'panel' && rnd.chance(0.3) ? 9 : 0, col: ck === 'slot' && rnd.chance(0.6) ? rnd.pick(['fluor', 'green', 'cool']) : undefined });
+        else deadWin(x, y, wi, hi, f, i);
+        bays.push({ f, cx, x, y, w: wi, h: hi });
         if (style === 'panel' && balc.has(i) && (f + i) % 2 === 0) {
           // a cage / railing bolted round the window (services slab, in front)
           const rx = x - 5, rw = ww + 10, ry = y + hh - 10;
@@ -685,6 +723,16 @@ function segmentPieces(seed, seg, o, i, nSeg) {
   }
   services(ctx, bays);
   edges(s);
+  // the street's neon on the shaft: a coloured edge light down one side, and (lowest segment) the glow of the street
+  // washing up its first storeys
+  {
+    const lr = rnd.fork('neonwash');
+    if (lr.chance(0.7)) {
+      const G = GLOWS[lr.pick(SIGN_COLS)] || GLOWS.magenta, left = lr.chance(0.5), bw = Math.min(w >> 2, 26);
+      washGlow(s, left ? 0 : w - bw, cap, bw, H - cap, G[2], 0.32, left ? 'left' : 'right');
+    }
+    if (i === 0) washGlow(s, 0, H - 110, w, 110, (GLOWS[lr.pick(['magenta', 'amber', 'cyan', 'red', 'amber'])] || GLOWS.amber)[2], 0.22, 'down');
+  }
   // vertical signs, a screen or an advert, a fire escape (lowest segment)
   const r = rnd.fork('dress');
   const used = [];

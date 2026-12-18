@@ -9,7 +9,7 @@
 import { PAL, GLOSS } from '../palette.js';
 import { FONT_TINY, toGlyphs } from '../font.js';
 import { M, LV, LIGHT, GLOWS, Rng, Slab, glow, dim, led } from './core.js';
-import { poster } from './fixtures.js';
+import { poster, windowSpill } from './fixtures.js';
 
 const G = PAL.glass;
 
@@ -371,6 +371,8 @@ export function paintWindow(b, x, y, w, h, o = {}) {
       if (rnd.chance(0.55)) s.stain(sx, y + h + t, rnd.int(5, 18), { width: rnd.pick([1, 2, 2, 3]), seed: rnd.int(1, 9999), fade: 0.7, mat: { sh: -0.45, atop: true } });
     }
   }
+  // the light of the room on the wall round the window
+  if (lit && o.spill !== false) windowSpill(s, x - ft, y - ft, w + 2 * ft, h + 2 * ft, W[2], { k: state === 'litshutter' ? 0.14 : 0.26 });
   if (state === 'tv') b.light(x + w / 2, y + h / 2, { color: LIGHT.tv, intensity: 0.5, radius: 46, dz: -8, flicker: 'tv', tag: 'window' });
   else if (lit && o.lights) b.light(x + w / 2, y + h / 2, { color: LIGHT[ROOM_GLOW[state]], intensity: 0.4, radius: 42, dz: -8, tag: 'window' });
   return state;

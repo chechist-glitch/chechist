@@ -160,15 +160,18 @@ function strongest(piece, n, ok = () => true) {
  * bottom, kb) and the emission is scaled by e. In place. @param {Object} sd @param {number[]} rgb 0..255
  */
 function haze(sd, rgb, k, kb, e) {
-  const H = sd.h;
+  // aerial perspective without flattening the row into one blue: two thirds of the old haze, the emission (windows,
+  // neon) kept nearly whole, and low down the smog lit from below by the city (warm magenta) instead of the sky's blue
+  const H = sd.h, SMOG = [112, 54, 92];
   for (let y = 0; y < H; y++) {
-    const t = k + (kb - k) * (y / Math.max(1, H - 1));
+    const v = y / Math.max(1, H - 1), t = (k + (kb - k) * v) * 0.66, g = v * v * v * 0.28;
     let i = y * sd.w * 4;
     for (let x = 0; x < sd.w; x++, i += 4) {
       if (!sd.albedo[i + 3]) continue;
       for (let c = 0; c < 3; c++) {
-        sd.albedo[i + c] = Math.round(sd.albedo[i + c] * (1 - t) + rgb[c] * t);
-        sd.emissive[i + c] = Math.round(sd.emissive[i + c] * e * (1 - t * 0.5));
+        const a = sd.albedo[i + c] * (1 - t) + rgb[c] * t;
+        sd.albedo[i + c] = Math.round(a * (1 - g) + SMOG[c] * g);
+        sd.emissive[i + c] = Math.min(255, Math.round(sd.emissive[i + c] * e * (1 - t * 0.2)));
       }
     }
   }
