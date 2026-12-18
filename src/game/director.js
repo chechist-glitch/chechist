@@ -282,7 +282,9 @@ export function createDirector(engine, o = {}) {
       }
       if (dir.bounds) x = Math.max(dir.bounds.x0, Math.min(dir.bounds.x1, x));
       cam.x = x + shakeNow.x; cam.y = y + shakeNow.y; cam.zoom = zoom;
-      cam.shiftY = T.shiftY;
+      // the lens shift lifts the wide street shot (the street in the lower third); a framing (a shop) brings its own
+      // (default 0: centred) - at a room's zoom the street's shift would push the room out of the bottom of the frame
+      cam.shiftY = lerp(T.shiftY, f && f.shiftY !== undefined ? f.shiftY : 0, f ? m : 0);
       cam.pitch = (pitch + shakeNow.pitch / DEG) * DEG;
       cam.yaw = a * (1 - m * 0.7);
       cam.roll = (S.roll.value * (1 - m * 0.6) + hr) * DEG + shakeNow.roll;

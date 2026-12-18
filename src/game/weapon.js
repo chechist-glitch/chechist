@@ -46,7 +46,7 @@ export const WEAPON_TUNING = {
   flameTime: 0.075, flameScale: 1,
   // the shot light: peak intensity, radius, how long it lasts (s), source size (px: small = hard shadows), how far
   // ahead of the muzzle and how far in front of the shooter's plane it stands (px), specular gain
-  flashIntensity: 5, flashRadius: 380, flashTime: 0.06, flashSize: 1.2, flashOut: 10, flashFront: 34, flashSpec: 1.6,
+  flashIntensity: 5, flashRadius: 380, flashTime: 0.06, flashSize: 1.2, flashOut: 10, flashFront: 34, flashSpec: 2.2,
   // the rim light on the shooter: intensity, radius, depth behind the shooter's plane
   rimIntensity: 2.4, rimRadius: 70, rimBack: 10,
   // particles per shot: sparks, smoke ring puffs; barrel smoke: heat a shot adds, how fast it cools (per s)
@@ -172,7 +172,8 @@ function makeFxSheet() {
 
 /**
  * @param {Object} engine
- * @param {Object} o  { bus, getWorld: () => physics world, getZ: () => plane depth }
+ * @param {Object} o  { bus, getWorld: () => physics world, getZ: () => plane depth,
+ *                     room: () => null on the street | { ceiling: y, front: z } inside a shop }
  */
 export function createWeapon(engine, o) {
   const T = { ...WEAPON_TUNING, ...(o.tune || {}) };
@@ -233,9 +234,15 @@ export function createWeapon(engine, o) {
     const base = player.aimAng === null || player.aimAng === undefined ? (dir > 0 ? 0 : Math.PI) : player.aimAng;
     const ang = base + (rnd() - 0.5) * 2 * T.spread;
     const dx = Math.cos(ang), dy = Math.sin(ang);
-    let hit = raycast(o.getWorld(), mx, my, dx, dy, T.range);
+    // inside a shop the room's ceiling stops the shot (its physics world has none), and what lies in front of the
+    // room's glass front (the street's facade, its cables, seen above the cutaway) is out of reach
+    const room = o.room ? o.room() : null;
+    let range = T.range;
+    if (room && room.ceiling !== null && dy > 0.02) range = Math.min(range, Math.max(1, (room.ceiling - my) / dy));
+    let hit = raycast(o.getWorld(), mx, my, dx, dy, range);
+    if (!hit && range < T.range) hit = { t: range, x: mx + dx * range, y: my + dy * range, nx: 0, ny: -1, shape: null };
     if (w.hitTest) {
-      const h = w.hitTest(mx, my, z, dx, dy, hit ? hit.t : T.range);
+      const h = w.hitTest(mx, my, z, dx, dy, hit ? hit.t : range);
       if (h && h.t >= 0 && (!hit || h.t < hit.t)) {
         const n = h.normal || [-dx, -dy];
         hit = { t: h.t, x: h.x, y: h.y, z: h.z, nx: n[0], ny: n[1], shape: null, target: h.target, ext: true };
@@ -243,9 +250,9 @@ export function createWeapon(engine, o) {
     }
     // the sight: a shot that gets to the point under it without meeting anything strikes what is there, at its depth
     const S = player.aimHit, Q = player.aimPlane;
-    if (S && Q) {
+    if (S && Q && !(room && room.front !== null && S.z < room.front)) {
       const tq = Math.hypot(Q[0] - mx, Q[1] - my);
-      if (tq < T.range && (!hit || hit.t > tq)) hit = { t: tq, x: S.x, y: S.y, z: S.z, nx: -dx, ny: -dy, shape: null, target: S.hit && S.hit.target, ext: true };
+      if (tq < range && (!hit || hit.t > tq)) hit = { t: tq, x: S.x, y: S.y, z: S.z, nx: -dx, ny: -dy, shape: null, target: S.hit && S.hit.target, ext: true };
     }
     const len = hit ? hit.t : T.range;
     const tr = tracers.find((t) => !t.live) || tracers[shots % tracers.length];

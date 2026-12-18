@@ -249,10 +249,13 @@ export function createRooms(engine, o) {
     /** the opening of the shop the player is in or going into ({ x0, x1, y0, y1, z }), else null: occluders.js
      *  clears what stands in front of it */
     get opening() { return cur ? { x0: cur.slot.x0, x1: cur.slot.x1, y0: 0, y1: cur.slot.openH || 80, z: FACADE_Z } : null; },
+    /** inside a room (game/weapon.js): the height of its ceiling and the depth of its glass front, else null */
+    get ceiling() { return cur && phase !== 'street' ? ((cur.world && cur.world.floorY) || 0) + (cur.slot.roomH || 110) : null; },
+    get front() { return cur && phase !== 'street' ? FACADE_Z : null; },
     /** the slot whose door the player stands in (street side), or null */
     doorHere(player) {
       if (phase !== 'street' || !player.grounded) return null;
-      if (player.stairFoot || player.y > 2) return null;         // the foot of a fire escape, a walkway over a door
+      if (player.y > 2) return null;                             // a walkway or a fire escape over a door
       return built.find((b) => Math.abs(player.x - doorOf(b)) < b.slot.doorW / 2 + 4) || null;
     },
     /** One step. Returns true while a transition drives the player (the controller must not run). */
@@ -263,7 +266,8 @@ export function createRooms(engine, o) {
       rooms.exposure += (ex - rooms.exposure) * approach(dt, T.adapt);
       if (phase === 'street') {
         const b = rooms.doorHere(player);
-        if (b && (A.up.pressed || (A.use && A.use.pressed)) && player.control) {
+        // at the foot of a fire escape up boards the stairs: there only E (use) goes in
+        if (b && ((A.up.pressed && !player.stairFoot) || (A.use && A.use.pressed)) && player.control) {
           cur = b; phase = 'entering'; t = 0; fromX = player.x; streetWorld = player.world; dimmed.length = 0;
           player.control = false; player.vx = 0;
           setLights(b, true);

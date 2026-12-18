@@ -61,7 +61,8 @@ export function createGame(engine, o = {}) {
   for (const b of rooms.built) for (const p of b.room.pois || []) director.pois.push({ x: p.x, z: 38.4 + p.zRel, weight: p.weight, r: 200 });
   // the depth of the player's plane: the street / a room's walk plane, plus how far into a facade a climb takes it
   const planeZ = () => rooms.z + (player.depth || 0);
-  const weapon = createWeapon(engine, { bus, getWorld: () => player.world, getZ: planeZ, tune: tune.weapon });
+  const weapon = createWeapon(engine, { bus, getWorld: () => player.world, getZ: planeZ, tune: tune.weapon,
+    room: () => (rooms.phase === 'street' ? null : { ceiling: rooms.ceiling, front: rooms.front }) });
   if (avatar.fill) avatar.fill.lookFree = true;          // the eye light keeps its reach under the look's shorter lights
   director.reserve();
   const feel = createFeel(engine, { bus, input });
