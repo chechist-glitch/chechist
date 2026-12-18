@@ -34,14 +34,15 @@ import { floorSlots, placeFloorRoom } from '../art/city/floors.js';
 import { linkSupports, makeFoundation } from '../art/city/structure.js';
 import { makeNewsBox, makeVendingBox, makeBikeRack, makeCardboard, makeLitter } from './clutter.js';
 import { makeBuilding, GROUND_H, FLOOR_H } from '../art/city/buildings.js';
-import { flattenPiece, pieceFx, LIGHT, M } from '../art/city/core.js';
+import { flattenPiece, pieceFx, LIGHT, M, Rng } from '../art/city/core.js';
 import { makeShaft, makeSkybridge, makeGlowDot } from '../art/city/towers.js';
 import { makeSkyline, makeTower, makeMegablock, makeGiantAd } from '../art/city/skyline.js';
 import { makeAdPanel } from '../art/city/signs.js';
-import { makeCableSpan, makeLaundryLine, makeGallery, makeMetalStair } from '../art/city/attachments.js';
+import { makeCableSpan, makeLaundryLine, makeGallery, makeMetalStair, makeBalcony, makeACUnit, makeFireEscape, makeRailing } from '../art/city/attachments.js';
+import { makeDeckEdge, makeFountain, makeMotorwaySpan, makePier } from '../art/city/plaza.js';
 import { makeRoofSet, ROOF_DZ } from '../art/city/roofs.js';
 import {
-  makeLampPost, makeBollard, makeBin, makeHydrant, makeRubbishPile, makeDebris, makeCrates, makePallet,
+  makeLampPost, makeBollard, makeBin, makeHydrant, makeRubbishPile, makeDebris, makeCrates, makePallet, makeBench,
   makeVendingMachine, makePottedPlant, makeStreetTree, makeFoodStall, makeStoolSet, makeMarketTable,
   makeMenuBoard, makeGasBottles,
 } from '../art/city/props.js';
@@ -456,6 +457,57 @@ export function buildMarket(engine) {
     });
   }
 
+  // ---- the ELEVATED PLAZA (y 320) in front of b3 .. b5: a wet deck with puddles, its lit front edge and railing, a
+  //      fountain, trees, benches, vending machines, a stall, lamp posts and festoons, giant screens behind; the
+  //      stairs up from the street at its left end; the MOTORWAY crossing above everything (y 520) on its piers
+  const PLAZA_Y = 320, MOTOR_Y = 520;
+  const plaza = (() => {
+    const X0 = F('b3').x0 + 10, X1 = F('b5').x1 - 10, pPl = P(play.z), pPr = P(props.z), pN = P(near.z);
+    scene.addGround({ x0: X0, x1: X1, z0: -6, z1: LAYER_Z.facade - 1, y: PLAZA_Y, tex: makeGroundTile('slabs', 4, { w: 64, d: 64 }).sprite, tileW: 64, tileD: 32, gloss: 0.95, puddles: 0.75, seed: 11 });
+    const edge = makeDeckEdge(5, { w: Math.round(512 * pPl), h: 18 });
+    for (let x = X0, k = 0; x < X1; x += 512, k++) put(play, x + 512 <= X1 ? edge : makeDeckEdge(5, { w: Math.round((X1 - x) * pPl), h: 18 }), x, PLAZA_Y, { dz: -6, lights: k % 2 ? false : undefined });
+    put(play, makeRailing(Math.round((X1 - X0 - 80) * pPl), 30, 'glass', new Rng(5), { name: 'plaza-barandilla' }), X0 + 80, PLAZA_Y, { dz: -5, lights: false });
+    const on = (piece, X, o = {}) => put(props, piece, X, PLAZA_Y, { lights: strongest(piece, 1), ...o });
+    on(makeFountain(3, { w: 96 }), (X0 + X1) / 2);
+    for (const [X, s] of [[X0 + 170, 41], [X1 - 170, 43]]) on(makeStreetTree(s, { kind: 'plane', h: 140 }), X, { lights: false });
+    for (const X of [X0 + 240, (X0 + X1) / 2 - 110, (X0 + X1) / 2 + 110, X1 - 260]) on(makeBench(21 + (X | 0) % 3), X, { lights: false });
+    on(makeVendingMachine(31, { kind: 'drinks' }), X0 + 330);
+    on(makeVendingMachine(32, { kind: 'snacks' }), X1 - 340);
+    on(makeFoodStall(51, { kind: 'fruit', w: 96 }), X0 + 470);
+    for (const X of [X0 + 110, (X0 + X1) / 2 + 200, X1 - 90]) on(makePottedPlant(61 + (X | 0) % 4), X, { lights: false });
+    for (const X of [X0 + 60, X1 - 60]) on(makeLampPost(71, { style: 'twin', color: 'sodium' }), X);
+    for (let x = X0 + 60, k = 0; x < X1 - 100; x += 330, k++) put(props, makeCableSpan(81 + k, { w: Math.round(Math.min(330, X1 - 60 - x) * pPr), n: 2, drop: 18, festoon: k % 2 ? 'warm' : 'mixed' }), x, PLAZA_Y + 150, { lights: k % 2 ? false : undefined });
+    for (const [X, s, brand] of [[F('b3').x0 + 150, 91, 'vertigo'], [F('b5').x0 + 120, 92, 'orbita']]) A.place(facade, makeAdPanel(s, { brand, w: 150, h: 96 }), X * pF, (PLAZA_Y + 64) * pF, { dz: -14, lights: false });
+    // the stairs from the street: three flights zig-zagging up at the left end
+    const SX = X0 - 76, fh = PLAZA_Y / 3;
+    for (let k = 0; k < 3; k++) put(props, makeMetalStair(400 + k, { h: Math.round(fh * pPr), w: 70, side: k % 2 ? 'left' : 'right' }), SX, fh * k, { lights: false, dz: -8 });
+    platforms.push({ kind: 'plaza', x0: X0, x1: X1, y: PLAZA_Y, z: 0 });
+    climb.push({ kind: 'fireEscape', x0: SX, x1: SX + 74, y0: 0, y1: PLAZA_Y, z: props.z - 8 });
+    climb.push({ kind: 'ledge', x0: X0, x1: X1, y0: PLAZA_Y - 4, y1: PLAZA_Y, z: -6 });
+    // the motorway: the deck, its girder in spans, the piers
+    scene.addGround({ x0: -1600, x1: 3600, z0: -66, z1: -22, y: MOTOR_Y, tex: makeGroundTile('concrete', 9, { w: 64, d: 64 }).sprite, tileW: 128, tileD: 44, gloss: 0.9, puddles: 0.5, seed: 12 });
+    const span = makeMotorwaySpan(7, { w: Math.round(512 * pN) }), span2 = makeMotorwaySpan(8, { w: Math.round(512 * pN), sign: true });
+    for (let x = -1600, k = 0; x < 3600; x += 512, k++) put(near, k % 4 === 2 ? span2 : span, x, MOTOR_Y - 26, { dz: -22, lights: false });
+    for (const X of [-520, alleyMid, 2700]) put(near, makePier(13, { w: 34, h: Math.round((MOTOR_Y - 26) * pN) }), X, 0, { dz: -4, lights: false, caster: 1 });
+    return { x0: X0, x1: X1, y: PLAZA_Y, z0: -6, z1: LAYER_Z.facade - 1, stairs: { x0: SX, x1: SX + 74 },
+      spots: [0.2, 0.35, 0.5, 0.65, 0.8].map((t) => ({ x: Math.round(X0 + (X1 - X0) * t), y: PLAZA_Y, z: 6 })) };
+  })();
+
+  // ---- the climbing route up b5, from the gallery (y 104) to y ~1340: a balcony, an AC unit on its brackets or a
+  //      short fire escape every storey (74 px), alternating sides, every one a platform or a hold (climb)
+  {
+    const RX = F('b5').x0 + 60, dzR = -18, zR = facade.z + dzR;
+    const bal = makeBalcony(910, { w: 56, clutter: 0.5 }), ac = makeACUnit(911, { size: 'small' }), fe = makeFireEscape(912, { floors: 1, floorH: 74, w: 60 });
+    for (let k = 1, y = 104 + 74; y < 1360; k++, y += 74) {
+      if (Math.abs(y - PLAZA_Y) < 30) continue;                                 // the plaza is this step
+      const X = RX + (k % 2 ? 0 : 74), kind = k % 3;
+      if (kind === 0) { A.place(facade, bal, (X - 28) * pF, y * pF, { dz: dzR, lights: false }); platforms.push({ kind: 'balcon', x0: X - 28, x1: X + 28, y, z: zR }); }
+      else if (kind === 1) { A.place(facade, ac, X * pF, (y - 16) * pF, { dz: dzR, lights: false }); platforms.push({ kind: 'aire', x0: X - 12, x1: X + 12, y, z: zR }); }
+      else { A.place(facade, fe, (X - 30) * pF, (y - 74) * pF, { dz: dzR, lights: false }); climb.push({ kind: 'fireEscape', x0: X - 30, x1: X + 30, y0: y - 74, y1: y, z: zR }); platforms.push({ kind: 'escalera', x0: X - 30, x1: X + 30, y, z: zR }); }
+      if (k % 4 === 0) put(wiresHigh, makeLaundryLine(930 + k, { w: Math.round(74 * P(wiresHigh.z)), drop: 6, fill: 0.6 }), RX, y + 30, { lights: false });
+    }
+  }
+
   // ---- high up: a rooftop set on every front tower (antennas, water tanks, AC cages, beacons, now and then a
   //      billboard), laundry lines and cables strung between the shafts
   front.forEach((f, i) => {
@@ -649,7 +701,8 @@ export function buildMarket(engine) {
       },
     },
     anchors: { alley: [alleyMid, 0, 60] },
-    shops, rooms, lanes: LANES,
+    shops, rooms, plaza,
+    lanes: { ...LANES, motorway: [{ z: -56, y: MOTOR_Y, x0: -1600, x1: 3600, dir: 1 }, { z: -32, y: MOTOR_Y, x0: -1600, x1: 3600, dir: -1 }] },
     climb, platforms, floors, foundations, placeFloorRoom: (eng, fl, o = {}) => placeFloorRoom(eng, fl, { layer: facade, ...o }),
     cutaways: cutaways.map((c) => ({ id: c.id, sprites: c.sprites })),
     doors: doors.map((c) => ({ id: c.id, sprites: c.sprites })),

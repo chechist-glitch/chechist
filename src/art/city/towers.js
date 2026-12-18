@@ -84,13 +84,13 @@ function volumeDress(ctx, bays, b, H, r, grip) {
   const xs = cols.length >= 2 ? cols.slice(1).map((c, k) => Math.round((cols[k] + c) / 2) - 1) : [];
   if (style === 'curtain' || style === 'ribbon' || xs.length < 1) for (let x = 24 + r.int(0, 8); x < w - 10; x += 32) xs.push(x);
   const g = new Slab('torre-reticula', w, H);
-  for (const x of [1, ...xs, w - 4]) g.s.rect(x, top, 3, H - top, { c: R[3], h: 6, g: GLOSS.concrete }).vline(x, top, H - top, { c: R[4], h: 6 }).vline(x + 2, top, H - top, { c: R[1], h: 6 });
-  for (let f = 0; f < floors; f++) { const y = rowOf(f) - 5; g.s.rect(0, y, w, 3, { c: R[3], h: 6, g: GLOSS.concrete }).hline(0, y, w, { c: R[4], h: 6 }).hline(0, y + 2, w, { c: R[1], h: 6 }); }
+  for (const x of [1, ...xs, w - 4]) g.s.rect(x, top, 3, H - top, { c: R[3], h: 2, g: GLOSS.concrete }).vline(x, top, H - top, { c: R[4], h: 2 }).vline(x + 2, top, H - top, { c: R[1], h: 2 });
+  for (let f = 0; f < floors; f++) { const y = rowOf(f) - 5; g.s.rect(0, y, w, 3, { c: R[3], h: 2, g: GLOSS.concrete }).hline(0, y, w, { c: R[4], h: 2 }).hline(0, y + 2, w, { c: R[1], h: 2 }); }
   edges(g.s);
   b.attach(g.done(), 0, H, VOL_DZ.fins);
   // the cornice of the top of the segment, wider than the wall
   const cn = new Slab('torre-cornisa', w + 8, 7);
-  cn.s.rect(0, 0, w + 8, 7, { c: R[3], h: 8, g: GLOSS.concrete }).hline(0, 0, w + 8, R[4]).hline(0, 6, w + 8, R[0]);
+  cn.s.rect(0, 0, w + 8, 7, { c: R[3], h: 4, g: GLOSS.concrete }).hline(0, 0, w + 8, R[4]).hline(0, 6, w + 8, R[0]);
   edges(cn.s);
   b.attach(cn.done(), -4, top + 3, VOL_DZ.cornice);
   // a drainpipe standing off the wall
