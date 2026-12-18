@@ -28,27 +28,27 @@ import { moveBox, isFree, touchWall } from './physics.js';
 import { HANG, MANTLE, CLIMB, SCALE as K, GAIT_CYCLE } from '../art/player/poses.js';
 
 export const PLAYER_TUNING = {
-  walk: 104, run: 212, crouchWalk: 46,          // top speeds, px/s
-  accel: 1500, decel: 1900, turn: 2600,          // on the ground, px/s^2 (turn = braking to change direction)
-  runAccel: 560,                                 // past walking speed the sprint builds up slower (inertia)
-  skid: 780, skidMin: 150,                       // braking from a sprint skids (px/s^2) above this speed
-  airAccel: 950, airDecel: 500, airDrag: 90,     // airDrag: pushing along with more speed than a run (momentum)
-  gravity: 1750, fallGravity: 1.3, maxFall: 920, // fallGravity multiplies gravity once past the apex
-  jumpSpeed: 530, runJumpBonus: 40,              // px/s up (jump ~ 80 px, a bit more when running)
+  walk: 120, run: 255, crouchWalk: 54,          // top speeds, px/s
+  accel: 2600, decel: 3000, turn: 5200,          // on the ground, px/s^2 (turn = braking to change direction)
+  runAccel: 1400,                                // past walking speed the sprint still builds up (a little inertia)
+  skid: 1700, skidMin: 200,                      // braking from a sprint skids (px/s^2) above this speed: short
+  airAccel: 1500, airDecel: 800, airDrag: 90,    // airDrag: pushing along with more speed than a run (momentum)
+  gravity: 2300, fallGravity: 1.4, maxFall: 1050, // fallGravity multiplies gravity once past the apex
+  jumpSpeed: 608, runJumpBonus: 44,              // px/s up (jump ~ 80 px design, a bit more when running)
   jumpCut: 0.45,                                 // vy multiplier when jump is released while still rising
   apexV: 90, apexGravity: 0.6,                   // holding jump near the top (|vy| < apexV): gravity x apexGravity
   coyote: 0.1, buffer: 0.13,                     // seconds
-  airJumps: 1, doubleJump: 510, flipTime: 0.44,  // jumps in the air (the flip), its speed and how long it turns
-  longJumpAfter: 0.45, longJumpVy: 520, longJumpVx: 345,   // s at full sprint that make a jump long; its speeds
-  slideMin: 150, slideBoost: 45, slideFriction: 140, slideStop: 60, slideMinTime: 0.3, slideH: 30,
-  wallSlideMax: 140, wallJumpVx: 250, wallJumpVy: 545, wallLock: 0.2, wallJumpTime: 0.22, wallCoyote: 0.1,
-  landHard: 640, landSoft: 300,                  // fall speed (px/s) of a hard / soft landing
-  landTime: 0.22, landTimeSoft: 0.1,             // how long the landing pose holds (hard / soft)
-  rollSpeed: 680, rollTime: 0.46, rollH: 40, rollMin: 170,  // a fall faster than rollSpeed while moving rolls
+  airJumps: 1, doubleJump: 585, flipTime: 0.34,  // jumps in the air (the flip), its speed and how long it turns
+  longJumpAfter: 0.45, longJumpVy: 596, longJumpVx: 380,   // s at full sprint that make a jump long; its speeds
+  slideMin: 150, slideBoost: 40, slideFriction: 190, slideStop: 60, slideMinTime: 0.3, slideH: 30,
+  wallSlideMax: 150, wallJumpVx: 290, wallJumpVy: 625, wallLock: 0.15, wallJumpTime: 0.22, wallCoyote: 0.1,
+  landHard: 760, landSoft: 357,                  // fall speed (px/s) of a hard / soft landing
+  landTime: 0.12, landTimeSoft: 0.06,             // how long the landing pose holds (hard / soft)
+  rollSpeed: 760, rollTime: 0.34, rollH: 40, rollMin: 170,  // a fall faster than rollSpeed while moving rolls
   grabV: 150,                                    // grabs only rising slower than this (near the top, falling)
   grabDepth: 16,                                 // holds deeper than this (a facade) only with up
   regrab: 0.3,                                   // s before grabbing again after letting go
-  mantleFrame: 0.062, shimmy: 62, climbUp: 78, climbDown: 120, hopTime: 0.24, hopReach: 100,
+  mantleFrame: 0.046, shimmy: 80, climbUp: 105, climbDown: 150, hopTime: 0.18, hopReach: 100,
   w: 20, h: 68, crouchH: 44,                     // collision box
   aimHold: 0.4,                                  // seconds the arms stay up after a shot
 };
@@ -67,7 +67,9 @@ const COLUMN = { ladder: 1, pipe: 1, wall: 1, fireEscape: 1 };
  * @param {number} [o.x=0] @param {number} [o.y=0]  start position (feet)
  * @param {Object} o.world   physics world (physics.js createWorld)
  * @param {Object} [o.bus]   event bus: emits 'jump' {x, y, vx, kind: 'jump'|'long'|'double'|'wall'|'off'}, 'land'
- *                           {x, y, speed, k, roll}, 'slide', 'grab' {x, y, kind}, 'mantle'
+ *                           {x, y, z, speed, k, roll, high} (z: depth of what it stands on; high: above the floor),
+ *                           'slide', 'grab' {x, y, z, kind} (y, z: of the edge or column held), 'mantle' {x, y, z, high}
+ *                           (up and standing on top of it)
  */
 export function createPlayer(o) {
   const T = { ...PLAYER_TUNING, ...(o.tune || {}) };
@@ -118,6 +120,19 @@ export function createPlayer(o) {
     get hold() { return hold; },
     get box() { return { x: p.x, y: p.y, w: T.w, h: p.h }; },
     get h() { return p.mode === 'slide' ? T.slideH : p.mode === 'roll' ? T.rollH : p.crouching ? T.crouchH : T.h; },
+    /**
+     * Put the player somewhere by hand (out of a room onto its entrance, a respawn): standing there at rest, nothing
+     * held, no jump pending. world: the world to walk in from now on (default: the current one).
+     */
+    place(x, y, world) {
+      if (world) p.world = world;
+      hold = null; mant = null; hop = null;
+      p.x = x; p.y = y; p.vx = 0; p.vy = 0; p.grounded = true; p.mode = 'ground'; p.crouching = false; p.free = false;
+      p.depth = 0; p.anim = null; p.airJumps = T.airJumps; p._buffer = 0; p._coyote = T.coyote; p._jumpHeld = false;
+      p._flipT = 0; p._wjT = 0; p._long = false; p._lock = 0; p._regrab = 0.2; p._landT = 0;
+      p._lastX = x; p._lastY = y; p._world = p.world; p.groundKind = y > (p.world.floorY || 0) + 0.5 ? 'ledge' : 'floor';
+      setState('idle');
+    },
     /** One simulation step. @param {Object} input  input.js (actions) @param {number} dt */
     update(input, dt) {
       const A = input.a, ctl = p.control;
@@ -149,6 +164,9 @@ export function createPlayer(o) {
     },
   };
   function setState(s) { if (p.state !== s) { p.state = s; p.stateTime = 0; } }
+  /** depth (z) of the one-way platform under the feet, 0 for the floor and solids */
+  const zUnder = () => { const l = p.world.ledges.find((q) => Math.abs(q.y - p.y) < 1 && p.x >= q.x0 && p.x <= q.x1); return l && l.z ? l.z : 0; };
+  const high = () => p.y > (p.world.floorY || 0) + 0.5;
   /** room for a box of height h at the current place */
   const room = (h, x = p.x, y = p.y) => isFree(p.world, x - T.w / 2, x + T.w / 2, y + 0.01, y + h);
 
@@ -289,7 +307,7 @@ export function createPlayer(o) {
       p.mode = 'roll'; p._rollT = 0;
       const s = Math.sign(p.vx) || Math.sign(I.axis) || p.facing;
       p.vx = s * Math.max(Math.abs(p.vx), T.rollMin); p.facing = s;
-      emit('land', { x: p.x, y: p.y, speed: fallV, k: p.landK, roll: true });
+      emit('land', { x: p.x, y: p.y, z: zUnder(), speed: fallV, k: p.landK, roll: true, high: high() });
       return;
     }
     p.mode = 'ground';
@@ -297,7 +315,7 @@ export function createPlayer(o) {
     if (fallV > T.landSoft * 0.5) {
       p._landT = fallV > T.landSoft ? T.landTime * (0.5 + 0.5 * p.landK) : T.landTimeSoft;
       setState('land');
-      emit('land', { x: p.x, y: p.y, speed: fallV, k: p.landK });
+      emit('land', { x: p.x, y: p.y, z: zUnder(), speed: fallV, k: p.landK, high: high() });
     }
   }
 
@@ -414,7 +432,7 @@ export function createPlayer(o) {
     hold = e; p.mode = 'hang'; p.vx = 0; p.vy = 0; p.grounded = false; p.crouching = false; p.airJumps = T.airJumps;
     p._hangT = 0; p._flipT = 0; p._long = false;
     placeHang();
-    emit('grab', { x: p.x, y: e.y, kind: e.kind });
+    emit('grab', { x: p.x, y: e.y, z: e.z || 0, kind: e.kind });
   }
   function placeHang() {
     const e = hold;
@@ -491,7 +509,7 @@ export function createPlayer(o) {
     hold = null; mant = { e, k, k0: k, t: 0, x0: p.x, face: e.kind === 'corner' ? e.dir : p.facing };
     p.mode = 'mantle'; p.vx = 0; p.vy = 0; p.grounded = false; p.crouching = false; p._flipT = 0; p._long = false;
     placeMantle();
-    emit('grab', { x: p.x, y: e.y, kind: e.kind });
+    emit('grab', { x: p.x, y: e.y, z: e.z || 0, kind: e.kind });
   }
   function placeMantle() {
     const { e, k } = mant, u = Math.min(1, mant.t / T.mantleFrame), n = MANTLE.h.length;
@@ -517,7 +535,7 @@ export function createPlayer(o) {
         mant = null; p.mode = 'ground'; p.grounded = true; p.vy = 0; p.vx = 0; p.crouching = !room(T.h);
         p.groundKind = e.kind === 'corner' ? 'solid' : 'ledge';
         setState('idle'); animate(0);
-        emit('mantle', { x: p.x, y: p.y });
+        emit('mantle', { x: p.x, y: p.y, z: zUnder(), high: high() });
         return;
       }
     }
@@ -556,7 +574,7 @@ export function createPlayer(o) {
     p.mode = 'climb'; p.vx = 0; p.vy = 0; p.grounded = false; p.crouching = false; p._climbD = 0; p._flipT = 0; p._long = false;
     p.x = hold.x - p.facing * CLIMB.hx;
     p.y = Math.max(p.y, c.y0);
-    emit('grab', { x: p.x, y: p.y, kind: c.kind });
+    emit('grab', { x: p.x, y: c.y1, z: c.z || 0, kind: c.kind });
   }
   function stepClimb(I, dt) {
     const e = hold, c = e.src, W = p.world;

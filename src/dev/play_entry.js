@@ -35,6 +35,7 @@
 //   loader=0           no loading screen (src/ui/loader.js; never with manual=1); loader=page: drawn on the page, not
 //                      in a worker; loader=demo: only the loading screen, the load faked (demo:0.47 frozen at 47 %);
 //                      loaderDebug=1: window.__loader tells its state and frame rate (scripted captures)
+//   options=0          no options menu (src/ui/options.js; Esc opens it)
 //
 // window.__azahar = { engine, game, info, at(t) } ; at(t) advances the simulation to time t (never backwards),
 // draws that frame and returns engine.stats. window.__ready = true after the first frame (and once the loading screen
@@ -55,6 +56,7 @@ import { attachDress } from '../life/dress.js';
 import { installGameLife } from '../life/game.js';
 import { buildCourse } from '../game/course.js';
 import { createLoader, IN_LOADER_WORKER, runLoaderScene } from '../ui/loader.js';
+import { createOptions } from '../ui/options.js';
 
 /** Weapon picks of the recorded scripts: [time, arsenal id]. */
 export const PICKS = {
@@ -88,17 +90,17 @@ export const SCRIPTS = {
   // (x=470) the PARKOUR course (src/game/course.js, player.js): sprint, slide under the scaffold, wall-jump up the gap
   // between the scaffold and the vending machine, flip, catch the fire escape in the air and climb it to the elevated
   // plaza, drop through the plaza onto the pasarela (a roll), run down its stair, skid and turn, long jump over the
-  // crates, catch the edge of the pasarela, hand over hand along it, pull up onto it (12.3 s), a burst (the recoil)
+  // crates, catch the edge of the pasarela, hand over hand along it, pull up onto it (9.9 s), a burst (the recoil)
   parkour: (t) => {
     const B = (a, b) => t > a && t < b;
     return {
-      right: B(0.5, 3.4) || B(3.72, 3.9) || B(4.1, 8.3),
-      left: B(3.45, 3.72) || B(3.9, 4.1) || B(8.6, 9.95) || B(11.2, 11.6),
-      run: B(0.5, 2.5) || B(5.3, 8.3) || B(8.6, 9.95),
-      down: B(1.5, 2.85) || B(5.6, 5.8),
-      jump: B(3.3, 3.38) || B(3.39, 3.45) || B(3.636, 3.7) || B(3.9, 3.95) || B(5.6, 5.68) || B(9.4, 9.48) || B(10.6, 10.85),
-      up: B(4.0, 5.0) || B(11.85, 12.05),
-      shoot: B(12.7, 13.3),
+      right: B(0.5, 2.92) || B(3.14, 6.75),
+      left: B(2.95, 3.14) || B(6.95, 8.1) || B(9.0, 9.35),
+      run: B(0.5, 2.0) || B(4.15, 6.75) || B(6.95, 8.1),
+      down: B(1.32, 2.45) || B(4.5, 4.7),
+      jump: B(2.8, 2.88) || B(2.89, 2.94) || B(3.1, 3.14) || B(3.34, 3.38) || B(4.5, 4.58) || B(7.67, 7.74) || B(8.5, 8.75),
+      up: B(3.4, 4.0) || B(9.6, 9.8),
+      shoot: B(10.3, 10.9),
     };
   },
   // (x=door) walk to the bar's door, go in (the door opens, the wall fades, the focus racks to the back of the
@@ -116,11 +118,12 @@ async function main() {
   const num = (k, d) => (params.has(k) && isFinite(Number(params.get(k))) ? Number(params.get(k)) : d);
   document.body.style.cssText = 'margin:0;background:#000;overflow:hidden;';
   // ---- the loading screen (src/ui/loader.js): the load runs in steps, the screen draws and plays in between; the
-  //      shares of the bar follow the times measured on a desktop (the street ~80 %, warming the GPU ~15 %)
+  //      shares of the bar follow the times measured on a desktop (the street ~82 %, the game ~11 %, the GPU ~6 %)
   const lp = params.get('loader') || '';
   const loader = params.get('manual') !== '1' && lp !== '0' ? createLoader({ worker: lp !== 'page', debug: params.get('loaderDebug') === '1' }) : null;
   if (loader && lp.startsWith('demo')) return demoLoad(loader, lp);
-  const at = async (p, step) => { if (loader) { loader.progress(p, step); await loader.breathe(); } };
+  const stamps = params.get('loaderDebug') === '1' ? (window.__steps = []) : null;    // [ms, p, step] of every step
+  const at = async (p, step) => { if (stamps) stamps.push([performance.now(), p, step]); if (loader) { loader.progress(p, step); await loader.breathe(); } };
   if (loader) await loader.ready;
   try { await load(params, num, loader, at); } catch (e) { if (loader) loader.remove(); throw e; }
 }
@@ -142,7 +145,7 @@ async function load(params, num, loader, at) {
   for (const it = marketSteps(engine); ;) {
     const r = it.next();
     if (r.done) { info = r.value; break; }
-    await at(0.003 + 0.797 * r.value[0], r.value[1]);
+    await at(0.003 + 0.824 * r.value[0], r.value[1]);
   }
   const scene = engine.scene;
 
@@ -177,7 +180,7 @@ async function load(params, num, loader, at) {
     for (const kv of (params.get(k) || '').split(',')) { const [a, b] = kv.split(':'); if (a && b !== undefined && isFinite(+b)) T[a] = +b; }
     return T;
   };
-  await at(0.8, 'game');
+  await at(0.828, 'game');
   const game = createGame(engine, {
     tune: { camera: tuneOf('cam'), player: tuneOf('pl'), weapon: tuneOf('gun') },
     hud: params.get('ui') === '0' ? false : undefined,
@@ -187,15 +190,35 @@ async function load(params, num, loader, at) {
     roomTune: { streetLights: num('roomLights', 2), streetShadows: params.get('roomShadows') === '1' },
     bounds: { x0: x0 + 200, x1: x1 - 200 },
   });
-  await at(0.818, 'destruct');
+  await at(0.871, 'destruct');
   const destruct = attachDestruction(engine, game);     // the street breaks (bullets, grenades, explosions)
   // the powers register themselves in the arsenal (1..6; their own picker, keys and HUD stay off)
-  await at(0.835, 'powers');
+  await at(0.911, 'powers');
   if (!game.arsenal) throw new Error('play: the game has no arsenal');
   const powers = attachPowers(engine, game, destruct, { arsenal: true });
   const gear = attachPhysicalWeapons(engine, game, destruct);   // 7 harpoon, 8 magnet, 9 hammer; wave and saw on the wheel
   // the sight finds what is under it at its own depth (the nearest destructible texel along the view ray)
   game.aim.pick = (cx, cy) => destruct.destruct.pick(cx, cy);
+  if (destruct.muzzleSmoke) game.weapon.smoke = destruct.muzzleSmoke;   // the carbine's barrel smoke (Destruction's)
+  // holes: the front of a room (its cutaway wall, its door and the ground-floor wall they sit in, as destruction
+  // pieces) broken through where the player stands - nothing solid across a body's width from over a low sill (14 px)
+  // to over the head - lets them in and out there
+  const frontOf = new Map();
+  game.rooms.openAt = (b, x) => {
+    let ts = frontOf.get(b);
+    const all = destruct.destruct.targets, n = all.length;
+    if (!ts || ts.n !== n) {
+      const sp = new Set([...(b.cutaways || []), ...(b.doors || [])]);
+      const own = all.filter((t) => sp.has(t.sprite)), z = own.length ? own[0].zBase : null;
+      ts = own.concat(z === null ? [] : all.filter((t) => !sp.has(t.sprite) && t.kind === 'building' && Math.abs(t.zBase - z) < 4 &&
+        t.X0 < b.slot.x1 && t.X1 > b.slot.x0 && t.Y0 < 20));
+      ts.n = n; frontOf.set(b, ts);
+    }
+    const here = ts.filter((t) => x >= t.X0 && x <= t.X1);
+    if (!here.length) return false;
+    for (const t of here) for (let y = 14; y <= 50; y += 6) for (const ox of [-6, 0, 6]) if (t.solidAt(x + ox, y)) return false;
+    return true;
+  };
   // the storm's sight brackets the neon nearest the point under it (what the storm strikes first)
   if (game.aim.sights) game.aim.sights.find = (x, y, z) => {
     let best = null, bd = 260;
@@ -214,10 +237,13 @@ async function load(params, num, loader, at) {
       fuse: tf + 0.6, contact: true, energy: destruct.grenade.energy, radius: destruct.grenade.radius });
     game.cameraHit({ shake: 0.06, zoom: 0.01 });
   };
-  await at(0.836, 'dress');
+  await at(0.912, 'dress');
   const dress = attachDress(engine, game);      // the rooms dressed: things, life, light (src/life/dress.js)
   // the street's life (src/life/game.js): asphalt, traffic, the near pavement, animals; ?vida=0 leaves it out
   const life = params.get('vida') === '0' ? null : installGameLife(engine, info, game, { people: dress.people });
+  // the options menu (src/ui/options.js): the saved settings apply now, before the GPU warm-up; Esc once the game runs
+  // (options=0: none; manual=1: the saved settings are not read, the captures stay the same)
+  const options = params.get('options') === '0' ? null : createOptions(engine, game, { storage: params.get('manual') !== '1' });
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
   if (script && PICKS[script]) {
@@ -241,7 +267,7 @@ async function load(params, num, loader, at) {
   window.addEventListener('resize', layout);
 
   window.__azahar = {
-    engine, game, info, destruct, powers, gear, dress, life,
+    engine, game, info, destruct, powers, gear, dress, life, options,
     /** draw calls / lonchas / CPU ms the player (puppet + shots + fill light) adds to the current frame */
     cost() {
       game.draw();
@@ -264,7 +290,7 @@ async function load(params, num, loader, at) {
     // moves on between them
     const d = game.director, B = d.bounds, x0 = B ? B.x0 : game.player.x - 600, x1 = B ? B.x1 : game.player.x + 600;
     for (let x = x0; x <= x1 + 319; x += 320) {
-      await at(0.848 + 0.15 * (x - x0) / (x1 - x0 + 320), 'warm');
+      await at(0.938 + 0.06 * (x - x0) / (x1 - x0 + 320), 'warm');
       d.bounds = { x0: Math.min(x, x1), x1: Math.min(x, x1) };
       game.warm();
     }
@@ -287,6 +313,7 @@ async function load(params, num, loader, at) {
   if (loader) { loader.progress(1, 'done'); await loader.finish({ dark: go, lights: canvas }); }
   window.__ready = true;
   if (!loader && params.get('manual') !== '1') go();
+  if (options && params.get('manual') !== '1') options.listen();
 }
 
 /** loader=demo[:p]: only the loading screen, the load faked (p: frozen there); window.__ready after a second. */

@@ -34,15 +34,17 @@ float fogTransmittance(vec3 P) {
 
 /**
  * Circle of confusion of the lens: a thin lens on the engine camera (../dof.js). Needs FRAME_GLSL.
- *   u_dof    = (aperture radius x CAM_D in world px^2, 1 / focus distance, 0, 0)
+ *   u_dof    = (aperture radius x CAM_D in world px^2, 1 / focus distance, near scale, near cap in reference px)
  *   u_dofMax = (largest near blur, largest far blur) in reference px
- * cocRef(z): signed blur RADIUS in reference px, negative = nearer than the focus plane, 0 only on it.
+ * cocRef(z): signed blur RADIUS in reference px, negative = nearer than the focus plane, 0 only on it. In front of
+ * the focus the blur grows PROGRESSIVELY (scaled, then easing towards the cap) instead of shooting up near the lens.
  */
 export const COC_GLSL = `
 uniform vec4 u_dof;
 uniform vec2 u_dofMax;
 float cocRef(float z) {
   float c = u_dof.x * (u_dof.y - 1.0 / max(u_cam.w + z, 1.0));
+  if (c < 0.0 && u_dof.w > 0.0) c = -u_dof.w * tanh(-c * u_dof.z / u_dof.w);
   return clamp(c, -u_dofMax.x, u_dofMax.y);
 }
 `;
@@ -824,6 +826,7 @@ void main() {
  *   u_lens = (-, saturation, contrast, -)
  *   u_shadowTint / u_highTint = split toning (added in display space)
  *   u_lift = colour of the lifted blacks
+ *   u_halo = HALATION (looks.js): (strength, scene radiance where it starts, mip level of the halo, 0), u_haloTint
  */
 export const FINAL_FS = `
 uniform sampler2D u_scene;
@@ -837,6 +840,8 @@ uniform vec4 u_lens;
 uniform vec3 u_shadowTint;
 uniform vec3 u_highTint;
 uniform vec3 u_lift;
+uniform vec4 u_halo;
+uniform vec3 u_haloTint;
 in vec2 v_uv;
 out vec4 o_color;
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
@@ -887,6 +892,11 @@ void main() {
   vec3 bl = textureLod(u_bloom, v_uv, 0.0).rgb * u_tone.y;
   col += bl;
   if (u_varnish.x + u_varnish.y + u_varnish.z > 0.0) col += varnish(bl);
+  if (u_halo.x > 0.0) {
+    // halation: a tight warm halo around the strong lights only (film: light bounced back through the emulsion)
+    vec3 h = textureLod(u_scene, v_uv, u_halo.z).rgb;
+    col += u_haloTint * (max(max(h.r, h.g), h.b) - u_halo.y > 0.0 ? (max(max(h.r, h.g), h.b) - u_halo.y) * u_halo.x : 0.0);
+  }
   col *= u_tone.x;
   col = tonemap(col);
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));

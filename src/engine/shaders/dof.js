@@ -20,7 +20,16 @@ uniform vec4 u_lad;
 uniform vec4 u_radF;
 uniform vec4 u_radN;
 uniform vec2 u_ladN;
+uniform vec4 u_tilt;   // (largest extra blur px at the top, where it starts .. is full in output half heights, output half height ref px)
+uniform vec4 u_bkn;    // near bokeh discs: (scale of the thin-lens radius, cap px, 0, 0)
 float cocPx(float z) { return cocRef(z) * u_lad.w; }
+// FIELD CURVATURE / light tilt-shift: the camera focuses on the player, low in the frame; towards the top of the frame
+// the focus falls off a little more, on top of the depth
+float tiltAt(vec2 fragCoord) { return u_tilt.x * smoothstep(u_tilt.y, u_tilt.z, fragToFrame(fragCoord).y / u_tilt.w); }
+float withTilt(float c, float t) { return c < 0.0 ? c - t : c + t; }
+// the disc of a LIGHT in front of the focus: the thin lens scaled, up to a cap of its own (the blur of the rest stays
+// progressive, cocRef): what is right in front of the lens opens into big bokeh
+float nearBokehPx(float z) { return -min(max(-u_dof.x * (u_dof.y - 1.0 / max(u_cam.w + z, 1.0)), 0.0) * u_lad.w * u_bkn.x, u_bkn.y); }
 float ladderT(float c) {
   float ac = abs(c);
   if (ac <= u_lad.z) return u_lad.x;
@@ -49,7 +58,13 @@ float ladderT(float c) {
  */
 export const APERTURE_GLSL = `
 uniform vec4 u_ap;
+uniform vec4 u_ap2;   // (irregular edge 0..1, onion rings 0..1, dust 0..1, size of the scattered discs)
 const float CAT_R = 1.12;
+// the edge of a real iris is not a perfect line: a fixed wobble around it (same for every disc, as one lens)
+float irisEdge(vec2 o) {
+  float a = atan(o.y, o.x);
+  return 1.0 + u_ap2.x * (0.035 * sin(3.0 * a + 1.3) + 0.025 * sin(7.0 * a + 0.4) + 0.018 * sin(13.0 * a + 2.1) + 0.012 * sin(23.0 * a + 4.0));
+}
 vec2 catShift(vec2 p) { return p * (u_ap.w * 0.75); }
 // polygon of circumradius 1 against the unit disc: area ratio
 float polyArea() { return u_ap.x / 6.2831853 * sin(6.2831853 / u_ap.x); }
@@ -63,7 +78,7 @@ float apertureDist(vec2 o) {
     float pa = mod(a, seg) - 0.5 * seg;
     d = mix(d * cos(pa) / cos(0.5 * seg) * sqrt(polyArea()), d, u_ap.z);
   }
-  return d;
+  return d * irisEdge(o);
 }
 // soft = half width of the anti-aliased edge, in units of the radius
 float aperture(vec2 o, vec2 p, float soft) {
@@ -105,7 +120,10 @@ float apertureArea(vec2 p) {
 export const SPLIT_FS = `
 uniform sampler2D u_src;
 uniform sampler2D u_mean;
+uniform sampler2D u_g3;
+uniform float u_refDof;
 uniform vec4 u_hi;
+uniform vec4 u_hiF;    // (threshold behind the focus, local contrast behind, local contrast in front, 0)
 layout(location = 0) out vec4 o0;
 #ifndef SPLIT_H
 layout(location = 1) out vec4 o1;
@@ -125,10 +143,14 @@ void main() {
   vec2 k45 = vec2(0.0);
   vec4 hi = vec4(0.0);
   float hiL = 0.0;
-  float thr = max(u_hi.x, 1.6 * dot(textureLod(u_mean, v_uv, u_hi.w).rgb, LUM));
+  float meanL = dot(textureLod(u_mean, v_uv, u_hi.w).rgb, LUM);
+  float tilt = tiltAt(gl_FragCoord.xy);
   for (int i = 0; i < 4; i++) {
     vec4 s = texelFetch(u_src, min(ip + ivec2(i & 1, i >> 1), mx), 0);
-    float c = cocPx(s.a);
+    float zs = texelFetch(u_g3, min(ip + ivec2(i & 1, i >> 1), mx), 0).r;
+    float c = withTilt(mix(cocPx(zs), cocPx(s.a), u_refDof), tilt);
+    // lights in front of the focus open into discs easily; behind it only the ones that really stand out (calm)
+    float thr = c < 0.0 ? max(u_hi.x, u_hiF.z * meanL) : max(u_hiF.x, u_hiF.y * meanL);
     float t = ladderT(c);
     vec3 rgb = max(s.rgb, vec3(0.0));
     float lum = dot(rgb, LUM);
@@ -136,7 +158,7 @@ void main() {
     vec3 h = rgb * e;
     rgb -= h;
     float hl = dot(h, LUM);
-    hi.rgb += h; hi.a += hl * c; hiL += hl;
+    hi.rgb += h; hi.a += hl * (c < 0.0 ? min(c, withTilt(nearBokehPx(zs), tilt)) : c); hiL += hl;
 #ifndef SPLIT_H
     vec4 c1 = vec4(rgb, 1.0);
     s0 += c1 * max(0.0, 1.0 - abs(t)); s1 += c1 * max(0.0, 1.0 - abs(t - 1.0)); s2 += c1 * max(0.0, 1.0 - abs(t - 2.0));
@@ -166,6 +188,8 @@ export const SPLIT_FG_FS = `
 uniform sampler2D u_color;
 uniform sampler2D u_g0;
 uniform sampler2D u_g3;
+uniform sampler2D u_back;   // the picture behind (mipmapped)
+uniform vec4 u_rim;         // (strength, width in half-res px, mip level of the light behind, 0)
 uniform vec4 u_hi;
 layout(location = 0) out vec4 o0;
 layout(location = 1) out vec4 o1;
@@ -181,7 +205,22 @@ void main() {
   ivec2 ip = ivec2(gl_FragCoord.xy);
   float cov = texelFetch(u_g0, ip, 0).a;
   vec3 rgb = max(texelFetch(u_color, ip, 0).rgb, vec3(0.0));
-  float c = cov > 0.0 ? cocPx(texelFetch(u_g3, ip, 0).r) : 0.0;
+  if (u_rim.x > 0.0 && cov > 0.0) {
+    // RIM LIGHT: the light of the street behind wraps the edges of what is right in front of the lens, so its
+    // blurred shape still reads (a backlit silhouette)
+    vec2 tx = 1.0 / vec2(textureSize(u_g0, 0));
+    vec2 uv = (vec2(ip) + 0.5) * tx;
+    float nb = 0.0;
+    for (int i = 0; i < 8; i++) {
+      float a = float(i) * 0.7853982;
+      nb += textureLod(u_g0, uv + vec2(cos(a), sin(a)) * u_rim.y * tx, 0.0).a;
+    }
+    float edge = cov * clamp((cov - nb * 0.125) * 2.5, 0.0, 1.0);
+    rgb += textureLod(u_back, uv, u_rim.z).rgb * (edge * u_rim.x);
+  }
+  float zf = texelFetch(u_g3, ip, 0).r;
+  float tilt = tiltAt(gl_FragCoord.xy);
+  float c = cov > 0.0 ? withTilt(cocPx(zf), tilt) : 0.0;
   float t = clamp(ladderT(c), 0.0, 3.0);
   float lum = dot(rgb, LUM) / max(cov, 1e-3);
   float e = max(lum - u_hi.x, 0.0) / max(lum, 1e-4);
@@ -189,7 +228,7 @@ void main() {
   rgb -= h;
 #ifdef SPLIT_K
   o0 = 1.0 - cov * (1.0 - clamp(vec4(0.0, 1.0, 2.0, 3.0) - t + 1.0, 0.0, 1.0));
-  o1 = vec4(h, dot(h, LUM) * c);
+  o1 = vec4(h, dot(h, LUM) * (c < 0.0 ? min(c, withTilt(nearBokehPx(zf), tilt)) : c));
 #else
   vec4 c1 = vec4(rgb, cov);
   o0 = c1 * max(0.0, 1.0 - abs(t)); o1 = c1 * max(0.0, 1.0 - abs(t - 1.0));
@@ -311,7 +350,7 @@ void main() {
   float c = cs / ls;
   cen /= ls;
   E *= 4.0;                                          // a level-1 texel is the mean of 2 x 2 half-res texels
-  float r = max(abs(c) * 0.5, 0.75);                 // half-res px
+  float r = max(abs(c) * 0.5 * (c < 0.0 ? u_ap2.w : 1.0), 0.75);   // half-res px (u_ap2.w: front discs a little larger)
   float ch = u_bk.z * 0.05;                          // channel radius spread
   float sg = c < 0.0 ? -1.0 : 1.0;
   vec3 sc = vec3(1.0 - sg * ch, 1.0 + sg * ch, 1.0 - sg * ch);   // green bigger behind the focus, smaller in front
@@ -340,10 +379,25 @@ float disc(vec2 o, float r, vec2 p, float sg) {
   float soft = 0.75 / r;
   float m = aperture(o / r, p, soft);
   if (m <= 0.0) return 0.0;
-  float q = min(apertureDist(o / r), 1.0), q3 = q * q * q;
+  vec2 u = o / r;
+  float q = min(apertureDist(u), 1.0), q3 = q * q * q;
   // energy-neutral profile (the mean of 4 q^6 over the shape is 1): behind the focus a bright thin rim, in front a
   // brighter core (spherical aberration)
-  return m * max(0.0, 1.0 + u_bk.y * sg * (4.0 * q3 * q3 - 1.0));
+  float k = max(0.0, 1.0 + u_bk.y * sg * (4.0 * q3 * q3 - 1.0));
+  // ONION RINGS of a moulded aspheric element: faint concentric ripples (they average out)
+  k *= 1.0 + u_ap2.y * 0.22 * sin(q * 43.0 + 0.6);
+  // DUST on the iris: a few soft specks fixed on the aperture, the same in every disc
+  if (u_ap2.z > 0.0) {
+    vec2 g = (u + 1.2) * 4.5;
+    vec2 cell = floor(g);
+    float hs = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+    if (hs < 0.22) {
+      vec2 c0 = cell + 0.25 + 0.5 * vec2(fract(hs * 91.7), fract(hs * 57.3));
+      float dd = length(g - c0) / (0.12 + 0.1 * fract(hs * 13.1));
+      k *= 1.0 - u_ap2.z * 0.55 * (1.0 - smoothstep(0.6, 1.0, dd));
+    }
+  }
+  return m * k;
 }
 void main() {
   float r = v_s.x;
@@ -372,6 +426,8 @@ uniform sampler2D u_far;
 uniform sampler2D u_near;
 uniform sampler2D u_slabF;
 uniform sampler2D u_knownF;
+uniform sampler2D u_g3;
+uniform float u_refDof;
 uniform vec4 u_kc;
 uniform vec4 u_cmp;
 in vec2 v_uv;
@@ -382,7 +438,7 @@ ${LADDER_GLSL}
 void main() {
   ivec2 ip = ivec2(gl_FragCoord.xy);
   vec4 s = texelFetch(u_src, ip, 0);
-  float c = cocPx(s.a);
+  float c = withTilt(mix(cocPx(texelFetch(u_g3, ip, 0).r), cocPx(s.a), u_refDof), tiltAt(gl_FragCoord.xy));
   float t = ladderT(c);
   float F = u_lad.x;
   vec4 fa = textureLod(u_far, v_uv, 0.0);

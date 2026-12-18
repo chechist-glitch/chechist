@@ -2,9 +2,11 @@
 // the tail flies, red scarf, a cyan visor that glows in the dark (the face reads at 74 px even in a black alley),
 // compact backpack with an antenna and a magenta status LED, a short carbine. Seen from the side, facing right.
 //
-// VOLUME = LONCHAS ONLY. The character is EIGHT flat layers stacked in depth, each one a few texels of integer
-// height (the outline one level lower, the collar and the pack lid one higher) - no inflated relief, no painted
-// volume shading. Far to near:
+// VOLUME = LONCHAS ONLY, LAMINATED LIKE THE CITY KIT. The character is EIGHT parts stacked in depth with air between
+// them, and every part is itself a stack of flat cards: one integer level per element, round things as stacks of
+// shrinking flat shapes a tone lighter towards the front (raster.js stackCapsule / stackDisc / stackPoly), the
+// hand-drawn lit / shaded edge of every level in colour only (raster.js edges), the silhouette darker but at its own
+// level (no embossed rim). No inflated relief, no painted volume shading. Far to near:
 //     backArm  backLeg  pack  body (hips, shirt, neck, head)  frontLeg  coat (+ collar, scarf, strap)  gun  frontArm
 // The engine lights every layer (src/engine: lit G-buffer), so the street's neons and lamps fall on the coat.
 //
@@ -18,27 +20,27 @@ import { levelNormals } from '../city/core.js';
 
 /** Draw order and depth (world px; - = nearer the camera) of the layers. */
 export const PARTS = ['backArm', 'backLeg', 'pack', 'body', 'frontLeg', 'coat', 'gun', 'frontArm'];
-export const PART_DZ = Object.fromEntries(Object.entries({ backArm: 5, backLeg: 3, pack: 2.2, body: 0, frontLeg: -2.2, coat: -3.4, gun: -4.6, frontArm: -5.6 }).map(([k, v]) => [k, v * SCALE]));
+export const PART_DZ = Object.fromEntries(Object.entries({ backArm: 8, backLeg: 5, pack: 3.5, body: 0, frontLeg: -4, coat: -5.5, gun: -7, frontArm: -8.5 }).map(([k, v]) => [k, v * SCALE]));
 /** parts that have a second version for the aiming pose */
 export const AIM_PARTS = ['backArm', 'gun', 'frontArm'];
 /** world px from the aiming shoulder to the muzzle of the aiming pose (facing right; the same in every frame) */
 export const SH_TO_MUZZLE = [30.1 * SCALE, -0.9 * SCALE];
 
 const PAL = {
-  coat: mat('#4a6270', { g: 48, lv: 3 }), coatDk: mat('#33444f', { g: 40 }), coatHi: mat('#6d8a97', { g: 60 }),
-  lining: mat('#c25a2c', { g: 20 }), collar: mat('#3e525e', { g: 40, lv: 5 }),
-  shirt: mat('#5e2b3d', { g: 20, lv: 2 }), pants: mat('#3a3c5a', { g: 22, lv: 2 }), pad: mat('#565a7a', { g: 50, lv: 3 }),
-  boot: mat('#2a2a34', { g: 110, lv: 3 }), sole: mat('#4c4c56', { g: 40, lv: 2 }),
-  skin: mat('#c68d69', { g: 30, lv: 2 }), skinDk: mat('#9c6a50', { g: 20, lv: 2 }),
-  hair: mat('#231b27', { g: 70, lv: 3 }), hairHi: mat('#3e3146', { g: 90, lv: 3 }),
-  visor: mat('#a8f6ff', { g: 230, lv: 3, e: '#3fe6ff', ol: false }),
-  scarf: mat('#c23a2d', { g: 18, lv: 4 }), scarfDk: mat('#8d2a22', { g: 16, lv: 4 }),
-  glove: mat('#2c2c35', { g: 60, lv: 2 }),
-  gun: mat('#3c4049', { g: 150, lv: 2 }), gunDk: mat('#25272e', { g: 120, lv: 2 }), gunHi: mat('#5a606c', { g: 170, lv: 2 }),
-  sight: mat('#ff8090', { g: 200, lv: 3, e: '#ff3352', ol: false }),
-  pack: mat('#566048', { g: 30, lv: 3 }), packDk: mat('#3e4634', { g: 26, lv: 4 }),
-  led: mat('#ff9ff0', { g: 200, lv: 4, e: '#ff4fd8', ol: false }), wire: mat('#1a1a1e', { g: 40, lv: 1 }),
-  tip: mat('#ffe08a', { g: 100, lv: 2, e: '#ffb43c', ol: false }),
+  coat: mat('#4a6270', { g: 92, lv: 2 }), coatDk: mat('#33444f', { g: 70 }), coatHi: mat('#7a98a6', { g: 110 }),
+  lining: mat('#c25a2c', { g: 30, lv: 1 }), collar: mat('#3e525e', { g: 80, lv: 5 }),
+  shirt: mat('#5e2b3d', { g: 30, lv: 1 }), pants: mat('#3a3c5a', { g: 48, lv: 1 }), pad: mat('#565a7a', { g: 120, lv: 4 }),
+  boot: mat('#2a2a34', { g: 170, lv: 1 }), sole: mat('#4c4c56', { g: 50, lv: 1 }),
+  skin: mat('#c68d69', { g: 40, lv: 2 }), skinDk: mat('#9c6a50', { g: 30, lv: 2 }),
+  hair: mat('#231b27', { g: 120, lv: 4 }), hairHi: mat('#3e3146', { g: 140, lv: 5 }),
+  visor: mat('#a8f6ff', { g: 240, lv: 6, e: '#3fe6ff', ol: false }),
+  scarf: mat('#c23a2d', { g: 30, lv: 6 }), scarfDk: mat('#8d2a22', { g: 26, lv: 5 }),
+  glove: mat('#2c2c35', { g: 100, lv: 2 }),
+  gun: mat('#3c4049', { g: 180, lv: 1 }), gunDk: mat('#25272e', { g: 150, lv: 1 }), gunHi: mat('#5a606c', { g: 200, lv: 3 }),
+  sight: mat('#ff8090', { g: 220, lv: 4, e: '#ff3352', ol: false }),
+  pack: mat('#566048', { g: 50, lv: 1 }), packDk: mat('#3e4634', { g: 40, lv: 3 }),
+  led: mat('#ff9ff0', { g: 220, lv: 4, e: '#ff4fd8', ol: false }), wire: mat('#1a1a1e', { g: 60, lv: 2 }),
+  tip: mat('#ffe08a', { g: 120, lv: 3, e: '#ffb43c', ol: false }),
 };
 const BACK = 0.74;   // the far arm and leg are a little darker, so the two sides of the body read apart
 
@@ -115,30 +117,30 @@ export function skeleton(P, aim, aimAng = 0) {
 function drawLeg(cel, leg, back) {
   const k = back ? BACK : 1;
   const pants = shade(PAL.pants, k), pad = shade(PAL.pad, k), boot = shade(PAL.boot, k), sole = shade(PAL.sole, k);
-  cel.capsule(leg.hip[0], leg.hip[1], leg.knee[0], leg.knee[1], 4.2, 3.3, pants);
-  cel.capsule(leg.knee[0], leg.knee[1], leg.ankle[0], leg.ankle[1], 3.2, 2.5, pants);
+  cel.stackCapsule(leg.hip[0], leg.hip[1], leg.knee[0], leg.knee[1], 4.2, 3.3, pants, 3);
+  cel.stackCapsule(leg.knee[0], leg.knee[1], leg.ankle[0], leg.ankle[1], 3.2, 2.5, pants, 2);
   // knee pad: a small plate on the front of the knee
   const kd = [leg.knee[0] - leg.hip[0], leg.knee[1] - leg.hip[1]], kl = Math.hypot(kd[0], kd[1]) || 1;
   const nx = kd[1] / kl, ny = -kd[0] / kl;                   // perpendicular, towards the front when the leg points down
   const pc = [leg.knee[0] + nx * 1.6, leg.knee[1] + ny * 1.6];
-  cel.disc(pc[0], pc[1], 2.1, pad);
+  cel.stackDisc(pc[0], pc[1], 2.2, pad, 2);
   // boot: heel, sole and toe around the ankle, tilted with the foot
   const t = leg.tilt, c = Math.cos(-t), s = Math.sin(-t);
   const R = (u, v) => [leg.ankle[0] + u * c - v * s, leg.ankle[1] + u * s + v * c];
-  cel.poly([R(-3.2, -2.6), R(6.6, -2.6), R(6.8, -0.6), R(4.5, 0.9), R(2.6, 2.8), R(-2.6, 3), R(-3.4, 0)], boot);
+  cel.stackPoly([R(-3.2, -2.6), R(6.6, -2.6), R(6.8, -0.6), R(4.5, 0.9), R(2.6, 2.8), R(-2.6, 3), R(-3.4, 0)], boot, 3, 1.3);
   cel.poly([R(-3.4, -2.6), R(6.8, -2.6), R(6.8, -1.6), R(-3.4, -1.6)], sole);
 }
 
 function drawArm(cel, arm, back) {
   const k = back ? BACK : 1;
-  const sleeve = shade(PAL.coat, k, { lv: 2 }), cuff = shade(PAL.coatDk, k, { lv: 2 }), glove = shade(PAL.glove, k);
-  cel.capsule(arm.sh[0], arm.sh[1], arm.el[0], arm.el[1], 3.1, 2.7, sleeve);
-  cel.capsule(arm.el[0], arm.el[1], arm.wr[0], arm.wr[1], 2.7, 2.3, sleeve);
+  const sleeve = shade(PAL.coat, k, { lv: 1 }), cuff = shade(PAL.coatDk, k, { lv: 3 }), glove = shade(PAL.glove, k);
+  cel.stackCapsule(arm.sh[0], arm.sh[1], arm.el[0], arm.el[1], 3.1, 2.7, sleeve, 2);
+  cel.stackCapsule(arm.el[0], arm.el[1], arm.wr[0], arm.wr[1], 2.7, 2.3, sleeve, 2);
   const d = [arm.wr[0] - arm.el[0], arm.wr[1] - arm.el[1]], l = Math.hypot(d[0], d[1]) || 1;
   const cf = add(arm.wr, d, -1.6 / l);
   cel.capsule(cf[0], cf[1], arm.wr[0], arm.wr[1], 2.5, 2.5, cuff);
   const hand = add(arm.wr, d, 1.6 / l);
-  cel.disc(hand[0], hand[1], 2.2, glove);
+  cel.stackDisc(hand[0], hand[1], 2.3, glove, 2);
 }
 
 function drawGun(cel, g) {
@@ -147,6 +149,7 @@ function drawGun(cel, g) {
   const box = (u0, v0, u1, v1, m) => cel.poly([R(u0, v0), R(u1, v0), R(u1, v1), R(u0, v1)], m);
   box(-8.5, 1.2, -3.5, 3.4, PAL.gunDk);              // stock
   box(-4, 0.4, 9.5, 4.2, PAL.gun);                   // receiver
+  box(-2.5, 1.2, 8, 3.6, shade(PAL.gun, 1.15, { lv: 2 }));
   box(9.5, 1.5, 14, 3.1, PAL.gunDk);                 // barrel
   box(12.5, 1.2, 14.2, 3.4, PAL.gun);                // muzzle brake
   cel.poly([R(-1.2, 0.6), R(1.6, 0.6), R(0.8, -4.2), R(-1.6, -4)], PAL.gunDk);   // grip
@@ -160,21 +163,21 @@ export const muzzleOf = (g) => [g.at[0] + 14.6 * Math.cos(g.ang) - 2.3 * Math.si
 function drawBody(cel, K, P = {}) {
   const { T, hip } = K;
   // hips / seat
-  cel.capsule(hip[0] - 1.2, hip[1] - 1, hip[0] + 1.4, hip[1] + 1.5, 5.6, 5.6, PAL.pants);
+  cel.stackCapsule(hip[0] - 1.2, hip[1] - 1, hip[0] + 1.4, hip[1] + 1.5, 5.6, 5.6, PAL.pants, 2);
   // torso (the shirt shows in the opening of the coat)
-  cel.poly([T(-5.6, -1), T(5.2, -1), T(5.8, 8), T(6.4, 16), T(5, 22.8), T(-4.6, 23.2), T(-6.4, 16), T(-6, 6)], PAL.shirt);
+  cel.stackPoly([T(-5.6, -1), T(5.2, -1), T(5.8, 8), T(6.4, 16), T(5, 22.8), T(-4.6, 23.2), T(-6.4, 16), T(-6, 6)], PAL.shirt, 2, 2);
   // neck and head
   const n = K.neck, h = K.head, a = K.headAng, c = Math.cos(a), s = Math.sin(a);
   cel.capsule(n[0] - 0.4, n[1] - 1.5, n[0] + 0.3, n[1] + 1.8, 2.3, 2.3, PAL.skinDk);
   const H = (u, v) => [h[0] + u * c + v * s, h[1] - u * s + v * c];
-  cel.disc(h[0], h[1], 5.3, PAL.skin);
-  cel.poly([H(-1.5, -4.6), H(3.2, -4.6), H(4.9, -2.6), H(5.3, 0.4), H(3, 0.4)], PAL.skin);        // jaw and chin
+  cel.stackDisc(h[0], h[1], 5.3, PAL.skin, 3, 0.1, 0.5 * c, -0.5 * s);
+  cel.poly([H(-1.5, -4.6), H(3.2, -4.6), H(4.9, -2.6), H(5.3, 0.4), H(3, 0.4)], shade(PAL.skin, 1.12, { lv: 3 }));   // jaw and chin
   cel.dot(...H(5.6, 0.8), PAL.skin);                                                             // nose
   // hair: over the top and the back of the skull, a swept tuft behind and two spikes on top
   cel.recolor((x, y) => { const u = (x - h[0]) * c - (y - h[1]) * s, v = (x - h[0]) * s + (y - h[1]) * c; return (u * u + v * v <= 30) && (v > 1.4 + 0.25 * u || u < -1.8); }, PAL.hair);
   const hx = (P.hair && P.hair[0]) || 0, hy = (P.hair && P.hair[1]) || 0;     // the swept tuft swings (puppet.js)
   cel.poly([H(-3.5, 4.2), H(-9 + hx, 6.2 + hy), H(-7.6 + hx * 0.6, 3.6 + hy * 0.6), H(-9.2 + hx, 2.2 + hy), H(-5, 1)], PAL.hair);
-  cel.poly([H(-2.4, 4.6), H(-0.2, 7.6), H(1.4, 5)], PAL.hair);
+  cel.poly([H(-2.4, 4.6), H(-0.2, 7.6), H(1.4, 5)], PAL.hairHi);
   cel.poly([H(0.8, 5.2), H(3.6, 7), H(4.3, 3.8)], PAL.hairHi);
   cel.dot(...H(-0.8, 0.2), PAL.skinDk); cel.dot(...H(-0.8, -0.8), PAL.skinDk);                   // ear
   // visor: a glowing band across the eyes, from the ear to just past the face
@@ -189,7 +192,7 @@ function drawCoat(cel, K, P) {
   const hemBack = [hip[0] - 8.2 - cf.flare * 11, hemY(cf.lift + cf.flare * 2.5)];
   const outline = [T(3.8, 24.6), T(6.9, 17), T(6.3, 6), T(5.6, 0), hemFront, hemMid, hemBack, T(-6.8, 5), T(-7.2, 12),
     T(-7.1, 20.5), T(-4.6, 25.4), T(1.8, 26.4)];
-  cel.poly(outline, PAL.coat);
+  cel.stackPoly(outline, PAL.coat, 2, 1.8);
   // lining: shows inside the tail when it flies
   if (cf.flare > 0.28) {
     const li = [hemBack, hemMid, [hip[0] - 5 - cf.flare * 6, hemY(cf.lift + 3 + cf.flare * 3)]];
@@ -203,7 +206,7 @@ function drawCoat(cel, K, P) {
   cel.line(...T(6.1, 15), ...T(5.4, 1), PAL.coatHi);
   cel.line(...T(5.2, 20.5), ...T(-1.5, 8.5), PAL.wire);
   // raised collar and the scarf (its tail flies with the coat)
-  cel.poly([T(4.2, 24), T(2.6, 27.6), T(-3.8, 27.2), T(-5.4, 23.6), T(0, 22.8)], PAL.collar);
+  cel.stackPoly([T(4.2, 24), T(2.6, 27.6), T(-3.8, 27.2), T(-5.4, 23.6), T(0, 22.8)], PAL.collar, 2, 1.2);
   cel.capsule(...T(-3.4, 24.6), ...T(3.8, 24.2), 1.9, 1.9, PAL.scarf);
   const sf = P.scarf === undefined ? cf.flare : P.scarf;
   const tail = T(-9.5 - sf * 6, 20 + sf * 4 - (1 - sf) * 6);
@@ -218,7 +221,7 @@ function untorso(K, x, y) {
 function drawPack(cel, K) {
   // (K.antenna: how far the antenna bends back, -1 .. 1)
   const T = K.T;
-  cel.poly([T(-6.6, 8), T(-12, 8.6), T(-13.2, 19.6), T(-11.4, 23), T(-6.6, 22.6)], PAL.pack);
+  cel.stackPoly([T(-6.6, 8), T(-12, 8.6), T(-13.2, 19.6), T(-11.4, 23), T(-6.6, 22.6)], PAL.pack, 2, 1.5);
   cel.poly([T(-13.2, 19.4), T(-11.4, 23), T(-6.6, 22.6), T(-6.6, 19.2)], PAL.packDk);
   cel.line(...T(-12.4, 12.5), ...T(-7, 12.5), PAL.packDk);
   cel.disc(...T(-10.6, 15.5), 1.0, PAL.led);
@@ -248,7 +251,7 @@ export function drawPose(P, aim = true) {
   const K = skeleton(P, false), KA = skeleton(P, true);
   const mk = () => new Cel(80, 82, 40, 74, SCALE).spin(P.spin || 0, ...(P.pivot || [0, 0]));
   const cels = {};
-  const c = (name, fn) => { if (!aim && name.endsWith('Aim')) return; const cel = mk(); fn(cel); cel.rot = null; cel.outline(0.52); cels[name] = cel; };
+  const c = (name, fn) => { if (!aim && name.endsWith('Aim')) return; const cel = mk(); fn(cel); cel.rot = null; cel.edges(); cel.outline(0.55); cels[name] = cel; };
   // feet space of the drawing (design px, spun) -> world px
   const turn = (p) => { let [x, y] = p; if (P.spin) { const [px, py] = P.pivot || [0, 0], a = P.spin, dx = x - px, dy = y - py; x = px + dx * Math.cos(a) - dy * Math.sin(a); y = py + dx * Math.sin(a) + dy * Math.cos(a); } return [x * SCALE, y * SCALE]; };
   c('backArm', (cel) => drawArm(cel, K.arms.back, true));

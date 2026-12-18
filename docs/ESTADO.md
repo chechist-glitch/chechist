@@ -113,21 +113,30 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 
 ## Tanda 2 (encargada el 18-12-2026, tras la primera partida del propietario)
 
-**Pantalla de carga (Carga):**
-- Quitar los textos grandes: integrarlos en el propio escenario y en pequeño (rótulos de la calle).
-- Que las piezas del escenario lleguen y caigan poco a poco, con animación de luces.
+**Pantalla de carga y menú de opciones (Carga): CERRADO (cdbe5bb, ea741f8 y d6821da):**
+- los textos son pequeños y van integrados en los rótulos de la calle; las piezas llegan poco a poco, con luces;
+- menú de opciones en `src/ui/options.js`: se abre con Esc, se guarda en `localStorage` (`azahar.options.v1`) y se
+  quita con `options=0`. Con `manual=1` no se leen los ajustes guardados, para que las capturas salgan siempre igual.
 
-**Menú de opciones (Carga, `src/ui/`):** niebla (hasta el máximo), lluvia, clima, hora, calidad, desenfoque, bloom,
-intensidad de la cámara al hombro y volumen. Se abre con Esc y se aplica en vivo.
-
-**Óptica:**
-- Menos desenfoque: ahora aplana la escena y no deja leer el primer plano.
-- Más bokeh, y bokeh analógico: ojo de gato, anillos, bordes irregulares y algo de aberración.
-- Bloom bonito y controlado en las luces.
-- Filtros y estilos de imagen por encima: un *look* con grano, halación y gradación.
+**Óptica: CERRADO tras la segunda pasada (087a8c1):**
+- bokeh fuerte delante: las luces por delante del foco abren en discos cuadrados grandes (`post.nearBokeh` y
+  `post.nearBokehMax`, con un tope del 7,5 % de la altura);
+- caída de foco hacia arriba tipo tilt-shift (`post.tilt`, `tiltStart`);
+- fondo más tranquilo (`farBokehThreshold`).
+- Primera pasada (41fcb25):
+- menos desenfoque: objetivo de 200 mm y tope del 5 %, y el primer plano crece de forma progresiva
+  (`post.nearDof`, `post.nearMax`);
+- luz de borde en el primer plano (`post.rimLight`);
+- bokeh analógico, cuadrado por defecto: ojo de gato, borde irregular, anillos, polvo y discos más grandes;
+- looks en `src/engine/looks.js`: `engine.setLook('limpio' | 'cine' | 'pelicula' | 'neon')`, con la lista en
+  `engine.looks`. Por defecto `'cine'`: grano, halación, LUT y viñeta;
+- el bloom es el de Vida, sin tocar;
+- la lente cuesta +1,5 ms de GPU a 1920×804.
 
 **Vida:**
 - Más claroscuro en la luz, sobre todo en los personajes.
+- Luces en la acera de delante, como si salieran de comercios fuera de cuadro, para que el primer plano no se vea
+  apagado ni plano y tenga brillos que hagan bokeh.
 - Una capa de material por encima de todo (reflejo o barniz sutil, tipo transparencia) para darle un toque.
 - Asfalto mucho más trabajado.
 - La carretera y la acera de primer plano llenas de elementos, en muchas capas, para que funcione el paralaje
@@ -142,6 +151,8 @@ intensidad de la cámara al hombro y volumen. Se abre con Esc y se aplica en viv
 - Densidad detrás: al reventar un edificio nunca debe verse el fondo. Que se vea masivo: estructura, plantas y relleno
   hasta atrás.
 - Rótulos y banderolas que cruzan hacia la cámara, en profundidad, y no solo en horizontal.
+- Interiores en altura trabajados como niveles: pisos, áticos, azoteas, terrazas, balcones corridos, galerías, plazas en
+  altura y escaleras interiores, con entradas claras marcadas en `buildMarket().entrances`.
 
 **Destrucción:**
 - LO MÁS URGENTE: enganchar las salas y la estructura de las plantas altas (`buildMarket().floors` y
@@ -155,17 +166,54 @@ intensidad de la cámara al hombro y volumen. Se abre con Esc y se aplica en viv
 - Poderes meteorológicos potentes.
 - Vehículos que se despiezan, con piezas por dentro (los de Vida).
 
-**Jugabilidad:**
-- Cámara un poco más cerca, y ajustar el foco con Óptica para que no se desenfoque tanto.
-- FALLO: el fogonazo a veces sale hacia un lado y no sale de la boca del arma hacia la mira.
-- Mira y menú radial mucho más espectaculares, dinámicos y sorprendentes.
-- Entrar y salir de los locales también por los agujeros.
+**Jugabilidad: bloque 1 hecho y unido (898da06 y c534a68):**
+- el fogonazo sale de la boca del arma hacia la mira;
+- la cámara está más cerca;
+- mira y menú nuevos;
+- se entra por los agujeros;
+- el humo del cañón usa el de Destrucción (`muzzleSmoke`, si está) y el mazo explota en ámbar.
 
-**Movimiento:**
-- El muñeco no era lo pedido. El personaje tiene que estar hecho por capas laminadas (lonchas o vóxeles, como el resto
-  del mundo) para poder aplicarle física.
-- Movimiento mucho más hábil y rápido.
-- Que las luces de la escena lo iluminen con mucho claroscuro, con lucecitas propias.
+Pendiente:
+- Bloque 2: entrar en los edificios a cualquier altura, fácil e intuitivo (indicación clara junto a cada entrada, la E o
+  entrar directo saltando o trepando, cámara bien colocada en cada interior y moverse dentro como en un nivel). Espera a
+  las `entrances` de Edificios.
+- Encargo nuevo: cámara de seguimiento a mano, como un operador corriendo detrás (pasos, inercia humana, reencuadres
+  torpes y caza del foco). Modos `fija`, `operador` y `a mano corriendo`, y todos los parámetros de cámara expuestos en
+  `DIRECTOR_TUNING` para el menú de opciones.
+
+**Encargos añadidos el 18-12-2026 (segunda ronda de notas del propietario):**
+- **Óptica:** investigar las mejores técnicas de DOF cinematográfico (y optimizarlo); arreglar que los objetos no se
+  desenfoquen igual que el suelo a la misma distancia; y bokeh ORGÁNICO y redondo, con texturas de diafragma (deja de
+  ser cuadrado).
+- **Jugabilidad:** cámara más desde abajo, en contrapicado más marcado.
+- **Vida:** textura del suelo mucho mejor, luz de borde en todo lo que tiene volumen, y luz frontal sutil, por zonas y con
+  tonos distintos. Los elementos del suelo pasan a la sesión nueva.
+- **Suelo y primer plano (sesión nueva, `claude/azahar-suelo-*`):** muchos elementos en el suelo y en la acera de
+  delante, en muchas capas, horneados para no bajar los fps.
+
+**Carga, encargo nuevo: opciones de cámara en el menú.** Distancia o zoom, FOV y ojo de pez, inclinación, órbita,
+seguimiento de la mira, retraso, intensidad y modo de la cámara a mano, fuerza del DOF, bokeh delante, caída hacia
+arriba y forma del bokeh, y fuerza de los golpes de cámara y de la cámara lenta. Con valores por defecto y en vivo.
+
+**Óptica, trazado de rayos: HECHO (72d3dc5):**
+- reflejos trazados en cristal, metal, chapa, azulejo, plástico y pantallas (`src/engine/ssr.js` y `shaders/ssr.js`):
+  a media resolución, con rayos contra la pila de lonchas, cono por rugosidad, fundido en los bordes y acumulación
+  temporal. Se controla con `post.reflectionsTraced`; el suelo mojado mantiene su reflejo exacto;
+- sombras trazadas: la sombra corta de las lonchas para todas las luces (`post.tracedShadows`, solo en high);
+- reflectancia y rugosidad salen del `gloss` de cada pieza (vidrio ~0,95, metal 0,8–0,9, azulejo y plástico 0,6–0,7,
+  mate ≤ 0,3), pactado con Vida sin canal nuevo;
+- presets: low apagado; medium con reflejos de 8 pasos; high con 14 pasos más las sombras (~0,8 + 0,4–1 ms).
+
+**Movimiento: CERRADO (5acd1a2 y a079dd1, avisos de agarre y llegada en el bus y `player.place`):**
+- personaje laminado como la ciudad: cada parte es una pila de cartas planas con un nivel entero por elemento y aire
+  entre cartas;
+- movimiento más ágil y rápido (el recorrido de parkour pasa de 12,3 a 9,9 s);
+- relleno tenue y dos contraluces con el color de las dos luces que más pesan donde está el jugador, recortes de neón
+  y luz propia en el visor y la mochila;
+- la boca del arma apunta exactamente a `aimLocal`, lo que puede arreglar el fogonazo torcido.
+- Pendiente: ragdoll con las explosiones.
+- AVISO DE RENDIMIENTO: en vivo, el guion de parkour va a 49,5 fps a 1920×804 (antes 90). No es por el personaje, sino
+  por la escena: 719 draws y 94 luces. La pasada de optimización de la principal ya es necesaria.
 
 **Principal:**
 - Estudiar cómo optimizar para que vaya más rápido sin perder el aspecto.

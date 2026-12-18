@@ -28,28 +28,28 @@ export const IN_LOADER_WORKER = typeof document === 'undefined' && typeof self !
 // the bundle's own source (the inline script running now), for the worker
 const BUNDLE = typeof document !== 'undefined' && document.currentScript ? document.currentScript.textContent : '';
 
-/** The steps of the load: [japanese, short translation]. */
+/** The steps of the load: [japanese, short translation, katakana for the street's signs (their pixel font has few kanji and no voiced marks: ガ ジ パ...)]. */
 export const STEPS = {
-  boot: ['起動', 'arrancando'],
-  engine: ['描画エンジン', 'el motor de dibujo'],
-  far: ['遠景の街', 'la ciudad lejana'],
-  back: ['二列目の塔', 'la segunda fila de torres'],
-  front: ['表通りの建物', 'los edificios de la calle'],
-  rooms: ['店の奥', 'el fondo de las tiendas'],
-  tower: ['摩天楼', 'los rascacielos'],
-  bridges: ['路地と電線', 'el callejón y los cables'],
-  plaza: ['空中広場', 'la plaza elevada'],
-  roofs: ['屋上', 'las azoteas'],
-  stalls: ['屋台', 'los puestos del mercado'],
-  kerb: ['歩道', 'la acera'],
-  atlas: ['テクスチャ焼成', 'horneando las texturas'],
-  steam: ['湯気', 'el vapor'],
-  game: ['主人公', 'el personaje'],
-  destruct: ['破壊の準備', 'todo se podrá romper'],
-  powers: ['異能と武器', 'poderes y armas'],
-  dress: ['店の暮らし', 'la vida de los locales'],
-  warm: ['GPU 予熱', 'calentando la GPU'],
-  done: ['完了', '¡listo!'],
+  boot: ['起動', 'arrancando', 'キドウ'],
+  engine: ['描画エンジン', 'el motor de dibujo', 'モーター'],
+  far: ['遠景の街', 'la ciudad lejana', 'シティ'],
+  back: ['二列目の塔', 'la segunda fila de torres', 'タワー'],
+  front: ['表通りの建物', 'los edificios de la calle', 'マチナミ'],
+  rooms: ['店の奥', 'el fondo de las tiendas', 'ミセ'],
+  tower: ['摩天楼', 'los rascacielos', 'タワー'],
+  bridges: ['路地と電線', 'el callejón y los cables', 'ワイヤー'],
+  plaza: ['空中広場', 'la plaza elevada', 'スクエア'],
+  roofs: ['屋上', 'las azoteas', 'ルーフ'],
+  stalls: ['屋台', 'los puestos del mercado', 'ヤタイ'],
+  kerb: ['歩道', 'la acera', 'ストリート'],
+  atlas: ['テクスチャ焼成', 'horneando las texturas', 'テクスチャ'],
+  steam: ['湯気', 'el vapor', 'スチーム'],
+  game: ['主人公', 'el personaje', 'ヒーロー'],
+  destruct: ['破壊の準備', 'todo se podrá romper', 'ハカイ'],
+  powers: ['異能と武器', 'poderes y armas', 'チカラ'],
+  dress: ['店の暮らし', 'la vida de los locales', 'ライフ'],
+  warm: ['GPU 予熱', 'calentando la GPU', 'GPU ヨネツ'],
+  done: ['完了', '¡listo!', 'カンリョウ'],
 };
 
 const REVEAL_S = 1.1;          // the shutters open in this time (the street's lights come on with them)

@@ -1,0 +1,349 @@
+// AZAHAR ui - the OPTIONS MENU: Esc opens and closes it over the running game; every change applies at once (the
+// street keeps moving behind it, so the change shows live). The game hears no key, click or wheel while it is open.
+// Saved in the browser (localStorage) and applied again at the next load.
+//
+//   const options = createOptions(engine, game);   // applies the saved settings now (before the GPU warm-up)
+//   options.listen();                               // Esc opens / closes it (call once the loading screen is gone)
+//   options.values                                   // { key: value } live; options.set(key, v); options.open()
+//
+// Sections and what each control drives (the defaults are the street's own values when the menu is created):
+//   IMAGE   quality      engine.setQuality('low' | 'medium' | 'high')
+//           look         a finish preset: saturation, contrast, shadow / highlight tints, lift, grain (engine.post)
+//           bloom        post.bloom              glints   post.glints (tiny highlights of the lights)
+//           grain        post.grain              chroma   post.chroma (aberration at the corners)
+//           saturation   post.saturation          contrast post.contrast       vignette post.vignette
+//   LENS    blur         post.dof (0 = all sharp, it multiplies the aperture of the lens, src/engine/dof.js)
+//           bokeh        post.bokehThreshold (lower: more lights open into discs)   shape post.bokehShape
+//   WEATHER weather      a preset of rain, wind, fog (and lightning for the storm)
+//           rain         scene.rain.intensity      wind  scene.rain.wind      fog  scene.fog.density (0 .. max)
+//   TIME    hour         21:00 .. 06:00: sky, ambient light and haze colour between dusk, night, small hours, dawn
+//   CAMERA  handheld     director.tune.handheld (the operator's wander)   shake  director.tune.shakePx / shakeRoll
+//   SOUND   volume, music, mute: the synthesised sound of the street (src/audio, started at the first click or key)
+
+import { createAudio } from '../audio/audio.js';
+
+const KEY = 'azahar.options.v1';
+const FOG_MAX = 0.009;
+
+/** finish presets over engine.post (Natural = the street's own) */
+const LOOKS = {
+  natural: null,
+  neon: { saturation: 1.3, contrast: 1.1, shadowTint: [-0.006, -0.004, 0.024], highTint: [0.024, 0.0, 0.012], lift: [0.002, 0.001, 0.008], grain: 0.03 },
+  cine: { saturation: 0.95, contrast: 1.12, shadowTint: [-0.018, 0.006, 0.02], highTint: [0.03, 0.012, -0.024], lift: [0.0, 0.004, 0.008], grain: 0.05 },
+  noir: { saturation: 0.12, contrast: 1.3, shadowTint: [0, 0, 0], highTint: [0, 0, 0], lift: [0.002, 0.002, 0.002], grain: 0.07 },
+  vapor: { saturation: 1.15, contrast: 0.94, shadowTint: [0.012, -0.008, 0.026], highTint: [0.02, 0.008, 0.02], lift: [0.01, 0.004, 0.016], grain: 0.02 },
+};
+/** weather presets: rain, wind, fog (0..1 of the slider), lightning */
+const WEATHER = {
+  clear: { rain: 0, wind: 0.05, fog: 0.15, storm: false },
+  drizzle: { rain: 0.14, wind: 0.06, fog: 0.3, storm: false },
+  rain: { rain: 0.32, wind: 0.1, fog: 0.33, storm: false },
+  storm: { rain: 0.9, wind: 0.4, fog: 0.42, storm: true },
+  fog: { rain: 0.04, wind: 0.02, fog: 0.85, storm: false },
+};
+/** the hour: colours of the sky, the ambient light and the haze as multipliers / tints of the street's night */
+const HOURS = [
+  { h: 21, sky: [2.2, 1.6, 1.4], hor: [3.2, 1.6, 1.0], glow: [1.6, 1.2, 0.9], amb: [2.0, 1.6, 1.3], fog: [1.6, 1.1, 1.0] },
+  { h: 24, sky: [1, 1, 1], hor: [1, 1, 1], glow: [1, 1, 1], amb: [1, 1, 1], fog: [1, 1, 1] },
+  { h: 27, sky: [0.5, 0.5, 0.6], hor: [0.45, 0.45, 0.55], glow: [0.5, 0.5, 0.6], amb: [0.55, 0.55, 0.65], fog: [0.6, 0.6, 0.7] },
+  { h: 30, sky: [2.4, 2.8, 3.2], hor: [2.6, 2.4, 2.8], glow: [1.2, 1.3, 1.6], amb: [2.4, 2.6, 3.0], fog: [2.0, 2.2, 2.6] },
+];
+
+/**
+ * @param {Object} engine  createEngine(...)
+ * @param {Object} game    createGame(...) (director, player, rooms)
+ * @param {{storage?: boolean}} [o]  storage: false neither reads nor saves the settings
+ */
+export function createOptions(engine, game, o = {}) {
+  const post = engine.post, scene = engine.scene, tune = game.director && game.director.tune;
+  const base = {
+    post: { ...post, shadowTint: (post.shadowTint || [0, 0, 0]).slice(), highTint: (post.highTint || [0, 0, 0]).slice(), lift: (post.lift || [0, 0, 0]).slice() },
+    sky: { top: scene.sky.top.slice(), horizon: scene.sky.horizon.slice(), glow: scene.sky.glow.slice() },
+    amb: { sky: scene.ambient.sky.slice(), ground: scene.ambient.ground.slice() }, fog: scene.fog.color.slice(),
+    handheld: tune ? tune.handheld : 1, shakePx: tune ? tune.shakePx : 4.5, shakeRoll: tune ? tune.shakeRoll : 1.2,
+  };
+  const fogV = Math.sqrt(Math.max(0, scene.fog.density || 0) / FOG_MAX);
+  const DEFAULTS = {
+    quality: (engine.quality && engine.quality.name) || 'high', look: 'natural',
+    bloom: post.bloom ?? 0.5, glints: post.glints ?? 1, grain: post.grain ?? 0.03, chroma: post.chroma ?? 0.45,
+    saturation: post.saturation ?? 1, contrast: post.contrast ?? 1, vignette: post.vignette ?? 0.4,
+    blur: post.dof ?? 1, bokeh: 1 - ((post.bokehThreshold ?? 0.6) - 0.15) / 0.8, shape: post.bokehShape || 'square',
+    weather: 'rain', rain: scene.rain.intensity ?? 0.32, wind: scene.rain.wind ?? 0.1, fog: fogV,
+    hour: 24, handheld: 1, shake: 1, volume: 0.7, music: 0.6, mute: false,
+  };
+  const values = { ...DEFAULTS };
+  if (o.storage !== false) {
+    try { Object.assign(values, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { /* no storage here */ }
+  }
+  let storm = values.weather === 'storm', bolt = 0, boltT = 6, thunderT = -1, audio = null, root = null, isOpen = false, raf = 0, last = 0;
+
+  // ---- applying a value
+  const lerp3 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+  const mul3 = (a, m) => [a[0] * m[0], a[1] * m[1], a[2] * m[2]];
+  function hourColors(hh) {
+    let i = 0;
+    while (i < HOURS.length - 2 && hh > HOURS[i + 1].h) i++;
+    const A = HOURS[i], B = HOURS[i + 1], k = Math.max(0, Math.min(1, (hh - A.h) / (B.h - A.h)));
+    const m = (f) => lerp3(A[f], B[f], k);
+    return { top: mul3(base.sky.top, m('sky')), horizon: mul3(base.sky.horizon, m('hor')), glow: mul3(base.sky.glow, m('glow')),
+      sky: mul3(base.amb.sky, m('amb')), ground: mul3(base.amb.ground, m('amb')), fog: mul3(base.fog, m('fog')) };
+  }
+  function applyHour(hh) {
+    const c = hourColors(hh);
+    scene.sky.top = c.top; scene.sky.horizon = c.horizon; scene.sky.glow = c.glow;
+    scene.ambient.sky = c.sky; scene.ambient.ground = c.ground; scene.fog.color = c.fog;
+  }
+  function applyLook(name) {
+    const L = LOOKS[name] || null;
+    for (const k of ['shadowTint', 'highTint', 'lift']) post[k] = (L && L[k] ? L[k] : base.post[k]).slice();
+    if (L) { values.saturation = L.saturation; values.contrast = L.contrast; values.grain = L.grain; }
+    else { values.saturation = base.post.saturation ?? 1; values.contrast = base.post.contrast ?? 1; values.grain = base.post.grain ?? 0.03; }
+    for (const k of ['saturation', 'contrast', 'grain']) apply(k, values[k], true);
+  }
+  function apply(key, v, quiet) {
+    values[key] = v;
+    switch (key) {
+      case 'quality': if (engine.setQuality && (!engine.quality || engine.quality.name !== v)) engine.setQuality(v); break;
+      case 'look': applyLook(v); break;
+      case 'bloom': post.bloom = v; break;
+      case 'glints': post.glints = v; break;
+      case 'grain': post.grain = v; break;
+      case 'chroma': post.chroma = v; break;
+      case 'saturation': post.saturation = v; break;
+      case 'contrast': post.contrast = v; break;
+      case 'vignette': post.vignette = v; break;
+      case 'blur': post.dof = v; break;
+      case 'bokeh': post.bokehThreshold = 0.95 - 0.8 * v; break;
+      case 'shape': post.bokehShape = v; break;
+      case 'weather': {
+        const W = WEATHER[v];
+        if (W) { storm = W.storm; for (const k of ['rain', 'wind', 'fog']) apply(k, W[k], true); }
+        break;
+      }
+      case 'rain': scene.rain.intensity = v; break;
+      case 'wind': scene.rain.wind = v; break;
+      case 'fog': scene.fog.density = FOG_MAX * v * v; break;
+      case 'hour': applyHour(v); break;
+      case 'handheld': if (tune) tune.handheld = base.handheld * v; break;
+      case 'shake': if (tune) { tune.shakePx = base.shakePx * v; tune.shakeRoll = base.shakeRoll * v; } break;
+      case 'volume': if (audio) audio.setVolume(v); break;
+      case 'music': if (audio) audio.setMusic(v); break;
+      case 'mute': if (audio) audio.setMuted(v); break;
+      default: break;
+    }
+    if (!quiet) { save(); refresh(); }
+  }
+  function save() {
+    if (o.storage === false) return;
+    try { localStorage.setItem(KEY, JSON.stringify(values)); } catch (e) { /* no storage here */ }
+  }
+  // the saved settings, now (the look first: it sets saturation / contrast / grain, the saved ones then win)
+  const saved = { ...values };
+  apply('look', saved.look, true);
+  for (const k of Object.keys(saved)) if (k !== 'look' && k !== 'weather') apply(k, saved[k], true);
+  storm = saved.weather === 'storm';
+
+  // ---- every frame: the storm's lightning, the sound of the street
+  function tick(ms) {
+    raf = requestAnimationFrame(tick);
+    const t = ms / 1000, dt = Math.min(0.1, last ? t - last : 0.016);
+    last = t;
+    if (storm && (boltT -= dt) <= 0) { bolt = 1; boltT = 4 + Math.random() * 9; thunderT = 0.4 + Math.random() * 1.2; }
+    if (bolt > 0) {
+      // two quick flashes over the sky, then the dark again (the thunder follows)
+      const k = bolt > 0.75 || (bolt > 0.35 && bolt < 0.5) ? 7 : 1, c = hourColors(values.hour);
+      scene.ambient.sky = mul3(c.sky, [k, k, k * 1.1]); scene.sky.glow = mul3(c.glow, [k * 0.6, k * 0.6, k * 0.7]);
+      bolt = Math.max(0, bolt - dt * 2.2);
+      if (bolt === 0) applyHour(values.hour);
+    }
+    if (thunderT > 0 && (thunderT -= dt) <= 0 && audio && audio.started) audio.trigger('thunder', { distance: 0.3 + Math.random() * 0.5 });
+    if (audio && audio.started) {
+      const p = game.player;
+      audio.setListener(p ? p.x : 0);
+      audio.setRain(Math.min(1, (scene.rain.intensity || 0) / 0.6));
+      audio.setShelter(game.rooms && game.rooms.phase && game.rooms.phase !== 'street' ? 1 : 0);
+      audio.update();
+    }
+  }
+
+  // ---- the panel
+  const SECTIONS = [
+    ['画面', 'Imagen', [
+      ['quality', 'Calidad', 'seg', [['low', 'Baja'], ['medium', 'Media'], ['high', 'Alta']]],
+      ['look', 'Estilo', 'seg', [['natural', 'Natural'], ['neon', 'Neón'], ['cine', 'Cine'], ['noir', 'Noir'], ['vapor', 'Vapor']]],
+      ['bloom', 'Resplandor', 'range', 0, 1.6, 0.01],
+      ['glints', 'Destellos', 'range', 0, 2, 0.01],
+      ['grain', 'Grano', 'range', 0, 0.15, 0.001],
+      ['chroma', 'Aberración', 'range', 0, 1.5, 0.01],
+      ['saturation', 'Saturación', 'range', 0, 1.8, 0.01],
+      ['contrast', 'Contraste', 'range', 0.7, 1.5, 0.01],
+      ['vignette', 'Viñeta', 'range', 0, 1, 0.01],
+    ]],
+    ['レンズ', 'Lente', [
+      ['blur', 'Desenfoque', 'range', 0, 2, 0.01],
+      ['bokeh', 'Bokeh', 'range', 0, 1, 0.01],
+      ['shape', 'Forma del bokeh', 'seg', [['square', 'Cuadrado'], ['round', 'Redondo'], ['blades', 'Hojas']]],
+    ]],
+    ['天気', 'Clima', [
+      ['weather', 'Tiempo', 'seg', [['clear', 'Despejado'], ['drizzle', 'Llovizna'], ['rain', 'Lluvia'], ['storm', 'Tormenta'], ['fog', 'Niebla']]],
+      ['rain', 'Lluvia', 'range', 0, 1, 0.01],
+      ['wind', 'Viento', 'range', 0, 0.6, 0.01],
+      ['fog', 'Niebla', 'range', 0, 1, 0.01],
+    ]],
+    ['時刻', 'Hora', [
+      ['hour', 'Hora', 'range', 21, 30, 0.05, (v) => { const h = Math.floor(v) % 24, m = Math.round((v % 1) * 60) % 60; return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0'); }],
+    ]],
+    ['カメラ', 'Cámara', [
+      ['handheld', 'Cámara al hombro', 'range', 0, 2.5, 0.01],
+      ['shake', 'Sacudidas', 'range', 0, 2, 0.01],
+    ]],
+    ['音', 'Sonido', [
+      ['volume', 'Volumen', 'range', 0, 1, 0.01],
+      ['music', 'Música', 'range', 0, 1, 0.01],
+      ['mute', 'Silencio', 'seg', [[false, 'No'], [true, 'Sí']]],
+    ]],
+  ];
+  const controls = {};
+  function build() {
+    root = document.createElement('div');
+    root.className = 'azahar-options';
+    root.innerHTML = `<style>
+.azahar-options{position:fixed;inset:0;z-index:900;display:none;align-items:center;justify-content:flex-end;background:linear-gradient(90deg,rgba(2,1,6,0.05) 30%,rgba(2,1,6,0.72));font:13px/1.3 "MS Gothic","Consolas",monospace;color:#d8e6ff;cursor:default;user-select:none}
+.azahar-options.on{display:flex}
+.azahar-options .p{width:min(430px,94vw);max-height:92vh;overflow:auto;margin-right:2vw;background:rgba(6,3,14,0.86);border:1px solid #ff2bd6;box-shadow:0 0 14px rgba(255,43,214,0.45),inset 0 0 22px rgba(34,232,255,0.08);padding:14px 16px 12px;scrollbar-width:thin;scrollbar-color:#ff2bd6 transparent}
+.azahar-options h1{margin:0 0 2px;font:bold 22px "MS Gothic",monospace;letter-spacing:3px;color:#ffe6fb;text-shadow:0 0 6px #ff2bd6,0 0 14px #ff2bd6}
+.azahar-options .sub{color:#7ff4ff;letter-spacing:2px;font-size:11px;margin-bottom:10px;text-shadow:0 0 6px #22e8ff}
+.azahar-options h2{margin:12px 0 6px;font:bold 13px "MS Gothic",monospace;color:#22e8ff;letter-spacing:2px;border-bottom:1px solid rgba(34,232,255,0.35);padding-bottom:3px;text-shadow:0 0 6px rgba(34,232,255,0.7)}
+.azahar-options h2 b{color:#ff9ae6;font-weight:normal;margin-left:8px;letter-spacing:1px}
+.azahar-options .r{display:grid;grid-template-columns:118px 1fr 48px;align-items:center;gap:8px;margin:5px 0}
+.azahar-options .r.s{grid-template-columns:118px 1fr}
+.azahar-options .l{color:#cfd8ef}
+.azahar-options .v{color:#ffb020;text-align:right;font-size:12px;text-shadow:0 0 4px rgba(255,176,32,0.6)}
+.azahar-options input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:16px;background:transparent;margin:0}
+.azahar-options input[type=range]::-webkit-slider-runnable-track{height:4px;background:linear-gradient(90deg,#ff2bd6,#a05bff,#22e8ff);box-shadow:0 0 6px rgba(255,43,214,0.6)}
+.azahar-options input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:10px;height:16px;margin-top:-6px;background:#fff;box-shadow:0 0 8px #fff,0 0 12px #ff2bd6;border:none}
+.azahar-options input[type=range]::-moz-range-track{height:4px;background:linear-gradient(90deg,#ff2bd6,#a05bff,#22e8ff)}
+.azahar-options input[type=range]::-moz-range-thumb{width:10px;height:16px;background:#fff;border:none;border-radius:0;box-shadow:0 0 8px #ff2bd6}
+.azahar-options .g{display:flex;flex-wrap:wrap;gap:4px}
+.azahar-options button{font:12px "MS Gothic",monospace;color:#cfd8ef;background:rgba(20,10,36,0.9);border:1px solid rgba(160,91,255,0.6);padding:3px 7px;cursor:pointer}
+.azahar-options button:hover{border-color:#22e8ff;color:#fff}
+.azahar-options button.on{color:#07040c;background:#22e8ff;border-color:#22e8ff;box-shadow:0 0 8px #22e8ff}
+.azahar-options .f{display:flex;justify-content:space-between;align-items:center;margin-top:14px;color:#8a7cff;font-size:11px}
+.azahar-options .f button{border-color:#ff2bd6}
+</style><div class="p" tabindex="-1"><h1>設定 OPCIONES</h1><div class="sub">セッテイ · se aplica al momento</div></div>`;
+    const panel = root.querySelector('.p');
+    for (const [jp, es, rows] of SECTIONS) {
+      const h = document.createElement('h2');
+      h.innerHTML = `${jp}<b>${es}</b>`;
+      panel.appendChild(h);
+      for (const [key, label, kind, a, b, step, fmt] of rows) {
+        const r = document.createElement('div');
+        r.className = 'r' + (kind === 'seg' ? ' s' : '');
+        r.innerHTML = `<span class="l">${label}</span>`;
+        if (kind === 'range') {
+          const inp = document.createElement('input');
+          Object.assign(inp, { type: 'range', min: a, max: b, step });
+          const out = document.createElement('span');
+          out.className = 'v';
+          inp.addEventListener('input', () => { apply(key, +inp.value); if (key === 'rain' || key === 'fog' || key === 'wind') markWeather(); });
+          r.appendChild(inp); r.appendChild(out);
+          controls[key] = { set(v) { inp.value = v; out.textContent = fmt ? fmt(v) : (+v).toFixed(2); } };
+        } else {
+          const g = document.createElement('div');
+          g.className = 'g';
+          const btns = a.map(([val, txt]) => {
+            const bt = document.createElement('button');
+            bt.textContent = txt;
+            bt.addEventListener('click', () => apply(key, val));
+            g.appendChild(bt);
+            return [val, bt];
+          });
+          r.appendChild(g);
+          controls[key] = { set(v) { for (const [val, bt] of btns) bt.classList.toggle('on', val === v); } };
+        }
+        panel.appendChild(r);
+      }
+    }
+    const f = document.createElement('div');
+    f.className = 'f';
+    f.innerHTML = '<span>Esc · volver al juego</span>';
+    const reset = document.createElement('button');
+    reset.textContent = 'Restablecer';
+    reset.addEventListener('click', () => {
+      apply('look', DEFAULTS.look, true);
+      for (const k of Object.keys(DEFAULTS)) if (k !== 'look' && k !== 'weather') apply(k, DEFAULTS[k], true);
+      values.weather = DEFAULTS.weather; storm = false;
+      save(); refresh();
+    });
+    f.appendChild(reset);
+    panel.appendChild(f);
+    // nothing of what happens on the menu reaches the game under it
+    for (const t of ['mousedown', 'mouseup', 'click', 'wheel', 'contextmenu', 'pointerdown', 'pointerup', 'mousemove', 'keydown', 'keyup']) {
+      root.addEventListener(t, (e) => { e.stopPropagation(); if (t === 'contextmenu') e.preventDefault(); });
+    }
+    root.addEventListener('mousedown', (e) => { if (e.target === root) close(); });
+    document.body.appendChild(root);
+    refresh();
+  }
+  // a slider of the weather moved by hand: the preset no longer holds
+  function markWeather() {
+    const W = WEATHER[values.weather];
+    if (W && (Math.abs(W.rain - values.rain) > 0.005 || Math.abs(W.fog - values.fog) > 0.005 || Math.abs(W.wind - values.wind) > 0.005)) { values.weather = null; storm = false; save(); refresh(); }
+  }
+  function refresh() { if (root) for (const k of Object.keys(controls)) controls[k].set(values[k]); }
+
+  // ---- open, close; the keys and the mouse of the game while it is open
+  function open() {
+    if (!root) build();
+    if (isOpen) return;
+    isOpen = true;
+    refresh();
+    root.classList.add('on');
+    window.dispatchEvent(new Event('blur'));        // the game lets go of what was held (fire, run...)
+    root.querySelector('.p').focus();
+  }
+  function close() {
+    if (!isOpen) return;
+    isOpen = false;
+    root.classList.remove('on');
+  }
+  function guard(e) {
+    if (e.type === 'keydown' && e.code === 'Escape' && !e.repeat) { e.preventDefault(); e.stopPropagation(); if (isOpen) close(); else open(); return; }
+    if (isOpen && !(root && root.contains(e.target))) e.stopPropagation();
+  }
+  // the sound starts with the first click or key (browsers allow it only then)
+  function wake() {
+    if (!audio) {
+      audio = createAudio({ seed: 7 });
+      audio.setVolume(values.volume); audio.setMusic(values.music); audio.setMuted(values.mute);
+    }
+    audio.start();
+    window.removeEventListener('pointerdown', wake, true);
+    window.removeEventListener('keydown', wake, true);
+  }
+  let listening = false;
+  function listen() {
+    if (listening) return;
+    listening = true;
+    for (const t of ['keydown', 'keyup', 'mousedown', 'mouseup', 'wheel', 'contextmenu', 'mousemove', 'pointerdown', 'pointerup']) window.addEventListener(t, guard, true);
+    window.addEventListener('pointerdown', wake, true);
+    window.addEventListener('keydown', wake, true);
+    if (!raf) raf = requestAnimationFrame(tick);
+    // a quiet hint, a few seconds
+    const hint = document.createElement('div');
+    hint.textContent = 'Esc · opciones';
+    hint.style.cssText = 'position:fixed;right:10px;bottom:10px;z-index:8;font:12px "MS Gothic",monospace;letter-spacing:1px;color:#ffe6fb;'
+      + 'text-shadow:0 0 6px #ff2bd6;background:rgba(6,3,14,0.6);border:1px solid rgba(255,43,214,0.6);padding:3px 8px;pointer-events:none;transition:opacity 1.2s;';
+    document.body.appendChild(hint);
+    setTimeout(() => { hint.style.opacity = '0'; }, 6000);
+    setTimeout(() => hint.remove(), 7500);
+  }
+
+  return {
+    values, open, close, listen,
+    get isOpen() { return isOpen; },
+    get audio() { return audio; },
+    set(key, v) { apply(key, v); },
+    toggle() { if (isOpen) close(); else open(); },
+  };
+}

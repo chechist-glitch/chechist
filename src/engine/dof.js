@@ -48,7 +48,7 @@ export const LENS_DEFAULTS = {
   /** f-number: 1.4 very shallow .. 16 nearly all sharp */
   fStop: 1.4,
   /** focal length in mm of a prime lens; 0 = a zoom lens: from the format and the camera zoom */
-  focalLength: 350,
+  focalLength: 200,
   /** format of the zoom lens (focalLength 0): sensor / plate height in mm (203 = 8x10; 24 = full frame) */
   sensor: 203,
   /** world scale, metres per world px (a 74 px person is 1.75 m) */
@@ -61,7 +61,24 @@ export const LENS_DEFAULTS = {
    *  of them, 5..9, rounded by bladeRound 0..1); extra rotation in degrees */
   bokehShape: 'square', blades: 6, bladeRound: 0.35, bladeAngle: 0,
   /** cat's eye towards the frame edges (optical vignetting) 0..1 */
-  catEye: 0.35,
+  catEye: 0.6,
+  /** the analogue lens: irregular edge of the iris, onion rings of the discs, dust on the iris (0..1 each) and the
+   *  size of the light discs against the blur around them (1 = the thin lens; a little more reads as lens character) */
+  irisEdge: 0.6, onion: 0.5, dust: 0.45, bokehSize: 1.3,
+  /** how much the wet reflections take the depth of what they mirror (1, the physics) or of the ground (0): the
+   *  ground stays readable */
+  reflectionDof: 0.3,
+  /** in front of the focus: blur scale and the cap it eases towards (fraction of the frame height): the blur grows
+   *  progressively towards the lens instead of shooting up (1 and 0 = the thin lens) */
+  nearDof: 0.55, nearMax: 0.022,
+  /** rim light of the foreground layers: the light of the street behind wraps their edges (0 = off) */
+  rimLight: 0.9,
+  /** lights in front of the focus open into BIG discs: scale of their thin-lens radius and their own cap (fraction of
+   *  the frame height); the lights behind need this radiance (and to stand out more) to open (a calm background) */
+  nearBokeh: 4, nearBokehMax: 0.075, farBokehThreshold: 1.6,
+  /** field curvature / light tilt-shift: extra blur towards the top of the frame (largest radius, fraction of the
+   *  frame height), from tiltStart to tiltEnd (output half heights above the centre) */
+  tilt: 0.01, tiltStart: 0.15, tiltEnd: 1.0,
   /** spherical aberration of the discs 0..1 (bright rim behind the focus, bright core in front) */
   sphere: 0.35,
   /** axial chromatic aberration of the discs 0..1 (purple fringe in front of the focus, green behind) */
@@ -69,7 +86,7 @@ export const LENS_DEFAULTS = {
   /** linear radiance above which a blurred texel opens into a scattered disc */
   bokehThreshold: 0.4,
   /** largest blur radius, as a fraction of the frame height */
-  dofMax: 0.09,
+  dofMax: 0.05,
 };
 
 /** Quality of the lens per engine.quality.name (engine.quality.lens overrides): slabs per side, rings of taps. */
@@ -130,13 +147,13 @@ export function installLens(engine) {
     if (P) return P;
     const fs = (name, src, samplers, defs) => { const g = glx.program(name, FULLSCREEN_VS, src, defs); g.use().samplers(samplers); return g; };
     P = {
-      split: fs('lensSplit', SPLIT_FS, { u_src: 0, u_mean: 1 }),
-      splitB: fs('lensSplitB', SPLIT_FS, { u_src: 0, u_mean: 1 }, ['SPLIT_B']),
-      splitH: fs('lensSplitH', SPLIT_FS, { u_src: 0, u_mean: 1 }, ['SPLIT_H']),
-      splitFg: fs('lensSplitFg', SPLIT_FG_FS, { u_color: 0, u_g0: 1, u_g3: 2 }),
-      splitFgK: fs('lensSplitFgK', SPLIT_FG_FS, { u_color: 0, u_g0: 1, u_g3: 2 }, ['SPLIT_K']),
+      split: fs('lensSplit', SPLIT_FS, { u_src: 0, u_mean: 1, u_g3: 2 }),
+      splitB: fs('lensSplitB', SPLIT_FS, { u_src: 0, u_mean: 1, u_g3: 2 }, ['SPLIT_B']),
+      splitH: fs('lensSplitH', SPLIT_FS, { u_src: 0, u_mean: 1, u_g3: 2 }, ['SPLIT_H']),
+      splitFg: fs('lensSplitFg', SPLIT_FG_FS, { u_color: 0, u_g0: 1, u_g3: 2, u_back: 3 }),
+      splitFgK: fs('lensSplitFgK', SPLIT_FG_FS, { u_color: 0, u_g0: 1, u_g3: 2, u_back: 3 }, ['SPLIT_K']),
       blur: fs('lensBlur', BLUR_FS, { u_slab: 0, u_known: 1, u_knownSkip: 2 }),
-      comp: fs('lensComp', COMPOSITE_FS, { u_src: 0, u_far: 1, u_near: 2, u_slabF: 3, u_knownF: 4 }),
+      comp: fs('lensComp', COMPOSITE_FS, { u_src: 0, u_far: 1, u_near: 2, u_slabF: 3, u_knownF: 4, u_g3: 5 }),
       over: fs('lensOver', OVER_FS, { u_src: 0 }),
       fgSharp: fs('lensFgSharp', FG_SHARP_FS, { u_color: 0, u_g0: 1 }),
       copy: fs('lensCopy', COPY_FS, { u_src: 0 }),
@@ -172,7 +189,12 @@ export function installLens(engine) {
 
   let K = 0, invS = 1 / CAM_D, maxRef = 0, cMax = 0, pxr = 1;
   let inv = null, vel = 0, lastT = 0;
-  lens.cocRef = (z) => Math.max(-maxRef, Math.min(maxRef, K * (invS - 1 / Math.max(CAM_D + z, 1))));
+  let nearK = 1, nearCap = 0, tiltPx = 0;
+  lens.cocRef = (z) => {
+    let c = K * (invS - 1 / Math.max(CAM_D + z, 1));
+    if (c < 0 && nearCap > 0) c = -nearCap * Math.tanh(-c * nearK / nearCap);
+    return Math.max(-maxRef, Math.min(maxRef, c));
+  };
   lens.cocPx = (z) => lens.cocRef(z) * pxr;
 
   /** Focus target of engine.post (world z). */
@@ -220,6 +242,9 @@ export function installLens(engine) {
     K = a * CAM_D; invS = inv;
     cMax = Math.max(1, (+post.dofMax || 0.09) * 2 * h0 * pxr);
     maxRef = cMax / pxr;
+    nearK = Math.max(0, post.nearDof === undefined ? 1 : +post.nearDof);
+    tiltPx = lens.on ? Math.max(0, +post.tilt || 0) * 2 * h0 * pxr : 0;
+    nearCap = Math.max(0, +post.nearMax || 0) * 2 * h0;
     const fpx = fmm / unitMm;
     // breathing: image distance of the thin lens against focus at the back of the street (z = BREATH_Z); the
     // picture only ever grows (focusing closer), so it never needs more than the margins the camera reserved
@@ -236,7 +261,7 @@ export function installLens(engine) {
 
   /** Uniforms of COC_GLSL (cocRef) for any program. */
   function setCoc(p) {
-    p.f4('u_dof', K, invS, 0, 0);
+    p.f4('u_dof', K, invS, nearK, nearCap);
     p.f2('u_dofMax', maxRef, maxRef);
   }
 
@@ -262,9 +287,9 @@ export function installLens(engine) {
 
   function ladders(Q) {
     const dr = engine.scene._drawables;
-    const cFar = Math.min(cMax, K * invS * pxr);
+    const cFar = Math.min(cMax, K * invS * pxr + tiltPx);
     const zn = nearestMainZ(dr);
-    const cNear = zn < lens.focusZ ? Math.min(cMax, -lens.cocPx(zn)) : 0;
+    const cNear = zn < lens.focusZ ? Math.min(cMax, -lens.cocPx(zn) + tiltPx) : 0;
     const rf = ladder(R1, cFar, Math.min(Q.far, 3)), rn = ladder(R1, cNear, Math.min(Q.near, 5 - Math.min(Q.far, 3)));
     main.nf = rf.length; main.nn = rn.length; main.F = rf.length; main.n = rf.length + 1 + rn.length; main.r0 = R0;
     fill4(main.radF, rf); fill4(main.radN, rn);
@@ -291,6 +316,9 @@ export function installLens(engine) {
 
   function setLadder(p, L) {
     p.f4('u_lad', L.F, L.n, L.r0, pxr);
+    p.f4('u_tilt', tiltPx, +post.tiltStart || 0.15, Math.max((+post.tiltStart || 0.15) + 0.05, +post.tiltEnd || 1), VIEW_H / Math.max(F.zoom, 1e-4) / 2);
+    p.f4('u_bkn', Math.max(0, +post.nearBokeh || 0), Math.max(1, (+post.nearBokehMax || 0.07) * cMax / Math.max(+post.dofMax || 0.05, 1e-3)), 0, 0);
+    p.f4('u_hiF', +post.farBokehThreshold || 1.6, 2.4, 1.3, 0);
     p.f4('u_radF', L.radF[0], L.radF[1], L.radF[2], L.radF[3]);
     p.f4('u_radN', L.radN[0], L.radN[1], L.radN[2], L.radN[3]);
     p.f2('u_ladN', L.nf, L.nn);
@@ -298,12 +326,15 @@ export function installLens(engine) {
   /** blur radius (px) of slab k of a ladder */
   const radiusOf = (L, k) => (k < L.F ? L.radF[L.F - 1 - k] : k === L.F ? L.r0 : L.radN[k - L.F - 1]);
 
+  const refDof = () => Math.min(1, Math.max(0, post.reflectionDof === undefined ? 0.3 : +post.reflectionDof));
   function setAperture(p) {
     const shape = post.bokehShape || 'square';
     const n = shape === 'round' ? 0 : shape === 'square' ? 4 : Math.max(5, Math.min(12, post.blades | 0 || 6));
     const rot = (shape === 'square' ? 45 : 0) + (+post.bladeAngle || 0);
     const round = shape === 'square' ? 0.03 : Math.min(1, Math.max(0, +post.bladeRound || 0));
     p.f4('u_ap', n, rot * Math.PI / 180, round, Math.min(1, Math.max(0, +post.catEye || 0)));
+    const c01 = (v) => Math.min(1, Math.max(0, +v || 0));
+    p.f4('u_ap2', c01(post.irisEdge), c01(post.onion), c01(post.dust), Math.max(0.5, +post.bokehSize || 1));
   }
   /** u_frame of a half-res target: the frame position p (cat's eye) is measured in the OUTPUT frame */
   function setFrame(p, t) {
@@ -435,6 +466,8 @@ export function installLens(engine) {
       p.f4('u_hi', hiArgs[0], hiArgs[1], hiArgs[2], hiArgs[3]);
       glx.bindTex(0, T.hdrB.tex[0]);
       glx.bindTex(1, T.hdrA.tex[0]);
+      glx.bindTex(2, T.gbuffer.tex[3]);
+      p.f1('u_refDof', refDof());
       glx.drawFullscreen();
     };
     bufsA[0] = main.n > 0; bufsA[1] = main.n > 1; bufsA[2] = main.n > 2; bufsA[3] = main.n > 3;
@@ -483,6 +516,8 @@ export function installLens(engine) {
     glx.bindTex(2, T.lensNear.tex[0]);
     glx.bindTex(3, slab(main.F));
     glx.bindTex(4, known(main.F));
+    glx.bindTex(5, T.gbuffer.tex[3]);
+    p.f1('u_refDof', refDof());
     glx.drawFullscreen();
     mark('rain');
     drawRain(T.hdrA);
@@ -500,6 +535,8 @@ export function installLens(engine) {
         glx.bindTex(0, T.fgHDR.tex[0]);
         glx.bindTex(1, T.gbufferFg.tex[0]);
         glx.bindTex(2, T.gbufferFg.tex[3]);
+        glx.bindTex(3, T.hdrA.tex[0]);           // its mips still hold the street before the lens (stageFog)
+        p.f4('u_rim', Math.max(0, +post.rimLight || 0), 2.5, 3.5, 0);
         glx.drawFullscreen();
       }
       clear(T.lensFg);

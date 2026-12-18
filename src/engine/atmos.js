@@ -27,6 +27,8 @@ import {
   FINAL_FS, LENS_FS, SHOW_FS,
 } from './shaders/atmos.js';
 import { installLens } from './dof.js';
+import { installLooks } from './looks.js';
+import { installReflections } from './ssr.js';
 
 /** Lottes' filmic curve x^a / (x^(a d) b + c) through (0.18, mid) and (white, 1): [a, d, b, c] for FINAL_FS. */
 function filmicCurve(a, d, white, mid) {
@@ -321,6 +323,7 @@ export function installAtmosphere(engine) {
   ], 0.5);
   r.addTarget('fgHDR', HDR, 0.5);
   const lensStage = installLens(engine);
+  const tracedReflections = installReflections(engine);   // ssr.js: glass, metal, car paint ... (the ground: below)
   const pyramid = (name, n) => {
     const a = [];
     for (let i = 0; i < n; i++) a.push(r.addTarget(name + i, HDR, 0.5 / (1 << i)));
@@ -350,6 +353,7 @@ export function installAtmosphere(engine) {
   }
   /** Replace the grading function of the LUT: fn(r, g, b) -> [r, g, b], display space 0..1 (rebuilt once). */
   engine.setLut = (fn) => { lutFn = fn || defaultGrade; if (lutTex) buildLut(); };
+  installLooks(engine);                         // looks.js: the image filters as presets (default 'cine')
 
   // ------------------------------------------------------------------------------------------------- programs
   let P = null;
@@ -812,6 +816,7 @@ export function installAtmosphere(engine) {
     stageFog(glowNorm);
     if (view === 'haze') return show(T.hdrA.tex[0], ex, false);
     stageReflect();
+    tracedReflections.run();
     if (view === 'reflect') return show(T.hdrB.tex[0], ex, false);
     stageForward(F.time);
     if (view === 'coc') return show(T.hdrB.tex[0], ex, true);
@@ -827,6 +832,8 @@ export function installAtmosphere(engine) {
 
     gl.disable(gl.BLEND);
     gl.disable(gl.SCISSOR_TEST);
+    const halo = +post.halation || 0;
+    if (halo > 0) T.hdrA.generateMips();          // the halo of the halation reads a coarser level of the picture
     let p = P.final.use();
     glx.bindTarget(T.graded);
     r.setFrameUniforms(p);
@@ -843,6 +850,8 @@ export function installAtmosphere(engine) {
     if (post.lut > 0 && !lutTex) buildLut();
     if (lutTex) glx.bindTex(2, lutTex);
     p.f1('u_lutMix', lutTex ? Math.min(1, post.lut || 0) : 0);
+    p.f4('u_halo', halo, +post.halationThreshold || 1.8, +post.halationLevel || 2.5, 0);
+    p.v3('u_haloTint', post.halationTint || [1, 0.3, 0.12]);
     glx.drawFullscreen();
 
     // the cine lens (lens.js): screen pixel -> graded internal picture, then aberration, vignette, grain
