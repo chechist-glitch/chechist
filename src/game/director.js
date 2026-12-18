@@ -6,7 +6,7 @@
 //            ahead when they set off and catches up (a hint past) when they stop - never losing them: the player is
 //            kept within keepIn of the half width from the centre. A small lead towards the facing; y follows the
 //            ground lazily (and only partly during a jump, so jumps read as jumps).
-//   WIDE     the base shot is far back (zoom 0.62, the frame raised: the street in its lower third) and ORBITED: swung round to the player's right (orbitBase), it
+//   WIDE     the base shot is far back (zoom 0.72), low (hip height, y 20) and tilted up hard (pitch 12) and ORBITED: swung round to the player's right (orbitBase), it
 //            looks back along the street at an angle, the planes sliding past each other. The lens budget is shared
 //            out (a wide field makes every turn of the lens cost more margin): a gentler tilt up and fisheye, a
 //            smaller orbit when running, and the lens margins raised to 0.52 (reserve()).
@@ -38,6 +38,16 @@
 //            keep the player in focus too; the rest moves (crane, rack) wait while the sight moves.
 //   CRANE    standing still for a while the camera sinks a little, tilts further up and widens, slowly, to show the
 //            towers over the street; it comes back as soon as the player moves.
+//   MODES    tune.mode: 'fija' a smooth dolly (no hand, level horizon, no lean or orbit in motion), 'operador' all of
+//            the above (the default), 'mano' RUN AND GUN - a person running after the player with the camera:
+//   HAND     he sees the player a moment late (handReact), runs with a top speed and limited acceleration and
+//            braking, so the player gets away from him, he catches up in bursts (his push-off on each step) and
+//            overshoots when they stop; every heel strike bobs the camera down, sways its roll to the side of the foot
+//            and nods it (walking softly, running hard, a couple of dying steps when he stops); the horizon drifts
+//            until he notices and puts it back; standing by an off-centre player he reframes with a clumsy jerk; a
+//            big change of focus distance hunts (overshoots and searches back); jumps and climbs make him lift the
+//            camera late and overshoot. handheld scales all of it (0 = locked off).
+//   OPTIONS  DIRECTOR_OPTIONS lists every camera setting for the options menu; dir.get(key) / dir.set(key, v).
 //
 //   const dir = createDirector(engine, { pois: [{ x, z, r, weight }] });
 //   every simulation step:  dir.update(dt, t, subject)   subject = player-like { x, y, vx, vy, facing, grounded,
@@ -54,8 +64,20 @@ import { CAM_D } from '../constants.js';
 const DEG = Math.PI / 180;
 
 export const DIRECTOR_TUNING = {
-  // framing (the base camera: far back, low, looking up at the city, soft fisheye)
-  y: 40, shiftY: 80, zoom: 0.72, pitch: 7, fisheye: 0.11,
+  // the mode ('fija' | 'operador' | 'mano', see MODES) and the strength of the camera hits / shakes and of the
+  // moments of slow motion (game.cameraHit; 0 = none, 1 = as designed)
+  mode: 'operador', hitScale: 1, slowMo: 1,
+  // HAND (mode 'mano'): how late he reacts (s); his top speed, push-off and braking (px/s, px/s^2); the drift he lets
+  // the player take before moving (fraction of the half width) and how far the player may get away (ditto); steps
+  // per second walking / running; at a full run: bob (px), roll sway and pitch nod (degrees) per step, jolt
+  // (trauma); the horizon drift he tolerates (degrees); seconds off-centre at rest before a clumsy reframe; focus
+  // hunt (overshoot, fraction of the change); the damping of his vertical follow (low: he lifts late and overshoots)
+  handReact: 0.22, handMaxV: 270, handAcc: 560, handBrake: 340, handDead: 0.1, handKeep: 0.44,
+  handStepWalk: 1.7, handStepRun: 2.7, handBob: 4.2, handBobWalk: 1.4, handSway: 0.55, handNod: 0.4, handJolt: 0.09,
+  handHorizon: 1.5, handReframe: 1.2, handHunt: 0.55, handLift: 0.55,
+  // framing (the base camera: far back, LOW - at the hip or under it - looking up hard at the city, so the depth
+  // of the layers, the balconies and what juts out over the street read; the lens shift keeps the player in frame)
+  y: 20, shiftY: 30, zoom: 0.72, pitch: 12, fisheye: 0.11,
   followFreq: 0.95, followZeta: 0.85,          // x follow spring (Hz, damping): the operator a step behind
   keepIn: 0.34,                                // the player never further from the centre than this x half width
   lead: 18, leadIdle: 10, leadFreq: 0.45,      // look-ahead px when moving / standing (towards facing)
@@ -127,13 +149,22 @@ export function createDirector(engine, o = {}) {
     frameMix: spring(0, { freq: 0.9, zeta: 1 }),
     op: spring(0, { freq: T.opFreq, zeta: 1 }),
     reveal: spring(0, { freq: T.revealFreq, zeta: 1 }),
+    // the hand: steps (bob px, sway and nod degrees) and the horizon (degrees)
+    bob: spring(0, { freq: 3.4, zeta: 0.42 }),
+    sway: spring(0, { freq: 2.1, zeta: 0.38 }),
+    nod: spring(0, { freq: 4.2, zeta: 0.45 }),
+    hz: spring(0, { freq: 0.35, zeta: 0.6 }),
   };
+  // the operator of mode 'mano': where he is, how fast he goes, his steps, his late view of the player (t, x, vx)
+  const op = { x: 0, v: 0, phase: 0, foot: 1, hzT: 0, hzFix: -9, reframeT: -9, huntT: -9, huntA: 0, lastF: null, hist: [] };
+  const halfW = (zoom, z) => (160 / zoom) * (engine.camera.aspect || 2.39) * (CAM_D + (z || 0)) / CAM_D;
   let revealUntil = -1, revealK = 0;
   let interest = 0, poiNear = 0;
   // the handheld wander: three slow incommensurate sines per channel, phases from the seed
   const ph = (i) => (((Math.sin((o.seed || 7) * 12.9898 + i * 78.233) * 43758.5453) % 1) + 1) % 1 * 6.2832;
   const wander = (t, ch) => Math.sin(t * 0.31 + ph(ch * 3)) * 0.55 + Math.sin(t * 0.67 + ph(ch * 3 + 1)) * 0.3 + Math.sin(t * 1.13 + ph(ch * 3 + 2)) * 0.15;
   const shaker = createShake({ seed: o.seed || 7, px: T.shakePx, roll: T.shakeRoll });
+  const shake0 = { px: T.shakePx || 1, roll: T.shakeRoll || 1 };     // (the shaker was built at these: live scaling)
   let override = null, last = null, time = 0, shakeNow = { x: 0, y: 0, roll: 0, pitch: 0 };
   let poiNow = null, lastShot = -99;
   const now = {};
@@ -150,6 +181,8 @@ export function createDirector(engine, o = {}) {
     snap(sub) {
       const lead = sub.facing * T.leadIdle;
       S.lead.snap(lead); S.x.snap(sub.x + lead); S.y.snap(T.y + sub.y * T.yFollow);
+      Object.assign(op, { x: sub.x + lead, v: 0, hzT: 0, lastF: null }); op.hist.length = 0;
+      for (const k of ['bob', 'sway', 'nod', 'hz']) S[k].snap(0);
       for (const k of ['orbit', 'zoom', 'punch', 'pitch', 'run', 'air', 'aim', 'crane', 'op', 'reveal']) S[k].snap(0);
       interest = 0;
       S.roll.snap(T.dutch * (sub.facing || 1));
@@ -162,16 +195,26 @@ export function createDirector(engine, o = {}) {
       if (kind === 'shoot') { if (time - lastShot < T.burstGap) v = 0; else interest += T.opShoot; lastShot = time; }
       if (kind === 'jump') interest += T.opJump * k;
       S.punch.kick(v * k);
-      if (kind === 'shoot') shaker.add(T.shakeShoot * k);
-      if (kind === 'land') shaker.add(T.shakeLand * k);
+      if (kind === 'shoot') shaker.add(T.shakeShoot * k * T.hitScale);
+      if (kind === 'land') shaker.add(T.shakeLand * k * T.hitScale);
     },
     /** Add camera trauma (0..1). */
-    shake(k) { shaker.add(k); interest += Math.min(1, k) * 0.5; },
+    shake(k) { shaker.add(k * T.hitScale); interest += Math.min(1, k) * 0.5; },
     /**
      * A camera hit for big moments (powers, blasts): trauma 0..1 and a zoom punch, as a fraction of the zoom
      * (0.05 = 5 % in for a moment; it overshoots and settles; negative = a kick out).
      */
-    hit(shake = 0, zoom = 0) { if (shake > 0) { shaker.add(shake); interest += T.opHit * Math.min(1, shake); } if (zoom) S.punch.kick(zoom * 32); if (shake >= 0.85) dir.reveal(Math.min(1, shake)); },
+    hit(shake = 0, zoom = 0) { if (shake > 0) { shaker.add(shake * T.hitScale); interest += T.opHit * Math.min(1, shake); } if (zoom) S.punch.kick(zoom * 32 * T.hitScale); if (shake >= 0.85) dir.reveal(Math.min(1, shake)); },
+    /** a camera setting by key (DIRECTOR_OPTIONS): 'fov' is the vertical field of view in degrees, the rest are tune */
+    get(key) { return key === 'fov' ? 2 * Math.atan(160 / (T.zoom * CAM_D)) / DEG : T[key]; },
+    /** set a camera setting by key (DIRECTOR_OPTIONS); lens settings re-reserve the lens margins */
+    set(key, v) {
+      if (key === 'fov') T.zoom = 160 / (CAM_D * Math.tan(clamp(+v, 10, 150) * DEG / 2));
+      else if (key === 'mode') T.mode = v === 'fija' || v === 'mano' ? v : 'operador';
+      else T[key] = +v;
+      if (key === 'fov' || key === 'zoom' || key === 'fisheye' || key === 'pitch' || key === 'orbitBase' || key === 'orbit') dir.reserve();
+      if (key === 'mode' && last) Object.assign(op, { x: S.x.value, v: 0 });
+    },
     /** REVEAL: pull far back and up for a moment (a big blast: look what you did). k 0..1 (how far). */
     reveal(k = 1) { revealUntil = Math.max(revealUntil, time + T.revealHold); revealK = Math.max(revealK * (time < revealUntil ? 1 : 0), k); },
     /** Framing override (a shop interior): { x, y, zoom, focusZ, pitch, follow (0..1 of the player's x kept) }. */
@@ -236,8 +279,15 @@ export function createDirector(engine, o = {}) {
       S.focus.freq = S.zone.freq = zone < 1 ? T.rackFreq : T.rackBack;       // pulling back to the player is quicker
       // framing override blends in (shops)
       S.frameMix.target = override ? 1 : 0;
+      // the modes: 'fija' a smooth dolly; 'mano' a person running after the player
+      const fixed = T.mode === 'fija', hand = T.mode === 'mano';
+      S.x.freq = fixed ? T.followFreq * 1.6 : T.followFreq; S.x.zeta = fixed ? 1 : T.followZeta;
+      S.y.freq = hand ? T.yFreq * 1.3 : T.yFreq; S.y.zeta = hand ? T.handLift : 1;
+      if (fixed) { S.roll.target = 0; S.orbit.target = 0; S.pitch.target = 0; }
+      if (hand) handStep(dt, sub); else { op.x = S.x.value; op.v = 0; S.hz.target = 0; }
       for (const k in S) S[k].update(dt);
-      shakeNow = shaker.sample(t, dt);
+      const sh = shaker.sample(t, dt), kp = (T.shakePx || 0) / shake0.px, kr = (T.shakeRoll || 0) / shake0.roll;
+      shakeNow = { x: sh.x * kp, y: sh.y * kp, roll: sh.roll * kr, pitch: sh.pitch * kr };
     },
     /** Write the camera (engine.camera) and the focus (engine.post) of this moment. */
     apply() { if (last) dir.write(dir.pose(now)); },
@@ -255,18 +305,19 @@ export function createDirector(engine, o = {}) {
       // orbit about a pivot on the player's plane: slide back by D sin(a), turn by a
       const a = (S.orbit.value + T.orbitBase) * DEG;
       const pivotD = CAM_D + T.orbitPivotZ + (sub.z || 0);
-      let x = S.x.value - Math.sin(a) * pivotD;
+      const fixed = T.mode === 'fija', hand = T.mode === 'mano', hk = hand ? T.handheld * (1 - 0.6 * m) : 0;
+      let x = (hand ? op.x : S.x.value) - Math.sin(a) * pivotD;
       const cr = S.crane.value;
       const rv = S.reveal.value;
-      let y = S.y.value - T.craneY * cr + T.revealUp * rv, zoom = T.zoom * (1 + S.zoom.value) * (1 + S.punch.value) * (1 - T.craneZoom * cr) * (1 + S.op.value) * (1 - T.revealZoom * rv);
-      let pitch = T.pitch + S.pitch.value + T.cranePitch * cr + T.revealPitch * rv;
+      let y = S.y.value - T.craneY * cr + T.revealUp * rv + S.bob.value * hk, zoom = T.zoom * (1 + S.zoom.value) * (1 + S.punch.value) * (1 - T.craneZoom * cr) * (1 + S.op.value) * (1 - T.revealZoom * rv);
+      let pitch = T.pitch + S.pitch.value + T.cranePitch * cr + T.revealPitch * rv + S.nod.value * hk;
       // the operator never loses the player: within keepIn of the half width from the centre (street only)
       if (m < 0.5) {
-        const halfW = (160 / zoom) * (engine.camera.aspect || 2.39) * (CAM_D + (sub.z || 0)) / CAM_D, keep = T.keepIn * halfW;
+        const keep = (hand ? T.handKeep : T.keepIn) * halfW(zoom, sub.z);
         x = Math.max(sub.x - keep, Math.min(sub.x + keep, x));
       }
       // handheld: a light shoulder camera (less of it on a shop's framing)
-      const hh = T.handheld * (1 - 0.5 * m);
+      const hh = fixed ? 0 : T.handheld * (hand ? 1.5 : 1) * (1 - 0.5 * m);
       let hr = 0, hp = 0;
       if (hh > 0) {
         x += T.hhX * hh * wander(time, 0); y += T.hhY * hh * wander(time, 1);
@@ -287,10 +338,12 @@ export function createDirector(engine, o = {}) {
       cam.shiftY = lerp(T.shiftY, f && f.shiftY !== undefined ? f.shiftY : 0, f ? m : 0);
       cam.pitch = (pitch + shakeNow.pitch / DEG) * DEG;
       cam.yaw = a * (1 - m * 0.7);
-      cam.roll = (S.roll.value * (1 - m * 0.6) + hr) * DEG + shakeNow.roll;
+      cam.roll = (S.roll.value * (1 - m * 0.6) + hr + (S.sway.value + S.hz.value) * hk) * DEG + shakeNow.roll;
       cam.fisheye = T.fisheye + T.fisheyeRun * S.run.value;
       // the lens: focused where the spring is (dioptres); running opens the aperture; a zone wider than 1 stops down
-      out.focusZ = 1 / S.focus.value - CAM_D;
+      // (the hand's focus hunts after a big change of distance: past the new focus, then back, dying out)
+      const ht = time - op.huntT, hunt = hand && ht < 0.9 ? op.huntA * Math.exp(-ht / 0.22) * Math.sin(ht * 2 * Math.PI * 3.2) * Math.min(1, T.handheld) : 0;
+      out.focusZ = 1 / Math.max(1e-5, S.focus.value + hunt) - CAM_D;
       out.fStop = T.fStop * Math.max(1, S.zone.value) / (1 + T.runDof * S.run.value);
       return out;
     },
@@ -314,7 +367,70 @@ export function createDirector(engine, o = {}) {
       return need;
     },
   };
+
+  /** One step of the operator of mode 'mano' (see HAND). */
+  function handStep(dt, sub) {
+    // he sees the player a moment late
+    const H = op.hist;
+    H.push(time, sub.x, sub.vx || 0);
+    while (H.length > 6 && H[3] <= time - T.handReact) H.splice(0, 3);
+    const seenX = H[1], seenV = H[2];
+    const hw = halfW(T.zoom, sub.z), e = seenX + S.lead.value - op.x;
+    // he moves once the player drifts off his centre, matching their speed and closing the gap; he speeds up and
+    // brakes like a person: limited, and speeding up in bursts with his push-off on each step
+    let want = 0;
+    if (Math.abs(e) > T.handDead * hw || Math.abs(op.v) > 25) want = clamp(e * 2.4 + seenV, -T.handMaxV, T.handMaxV);
+    const speeding = Math.abs(want) > Math.abs(op.v) && (op.v === 0 || Math.sign(want) === Math.sign(op.v));
+    const push = 0.45 + 0.55 * Math.abs(Math.sin(op.phase * Math.PI));
+    const acc = (speeding ? T.handAcc * push : T.handBrake) * dt;
+    op.v += clamp(want - op.v, -acc, acc);
+    op.x += op.v * dt;
+    const keep = T.handKeep * hw;                                       // never lose the player
+    op.x = clamp(op.x, sub.x - keep, sub.x + keep);
+    // standing by an off-centre player: a clumsy reframe, a jerk towards them that overshoots
+    if (sub.still > T.handReframe && Math.abs(e) > 0.15 * hw && time - op.reframeT > 1.6) { op.v += Math.sign(e) * Math.min(240, Math.abs(e) * 4); op.reframeT = time; }
+    // steps: each heel strike bobs the camera down, sways its roll to the side of the foot and nods it
+    const sp = Math.abs(op.v), runK = clamp((sp - 60) / 170, 0, 1);
+    const p0 = op.phase;
+    op.phase += (sp > 16 ? lerp(T.handStepWalk, T.handStepRun, runK) : 0) * dt;
+    if (Math.floor(op.phase) !== Math.floor(p0)) {
+      op.foot = -op.foot;
+      const amp = Math.min(1, sp / 70);
+      S.bob.kick(-lerp(T.handBobWalk, T.handBob, runK) * amp * 2 * Math.PI * S.bob.freq);
+      S.sway.kick(op.foot * T.handSway * lerp(0.4, 1, runK) * amp * 2 * Math.PI * S.sway.freq);
+      S.nod.kick(T.handNod * lerp(0.35, 1, runK) * amp * 2 * Math.PI * S.nod.freq);
+      if (runK > 0.3) shaker.add(T.handJolt * runK * T.handheld);
+    }
+    // the horizon drifts as he moves; past handHorizon degrees he notices and puts it back, overshooting a little
+    op.hzT += wander(time * 2.3, 7) * dt * (0.6 + 2.2 * runK);
+    if (Math.abs(S.hz.value) > T.handHorizon && time - op.hzFix > 0.8) { op.hzT = -Math.sign(S.hz.value) * 0.3 * T.handHorizon; op.hzFix = time; }
+    S.hz.target = op.hzT;
+    S.hz.freq = time - op.hzFix < 0.5 ? 2.2 : 0.35;
+    // focus hunting after a big change of distance (pose() plays it)
+    const fd = S.focus.target;
+    if (op.lastF !== null && Math.abs(fd - op.lastF) / fd > 0.1) { op.huntT = time; op.huntA = (fd - op.lastF) * T.handHunt; }
+    op.lastF = fd;
+  }
   return dir;
 }
+
+/** Every camera setting for the options menu (src/ui/options.js): dir.get(key) / dir.set(key, v). */
+export const DIRECTOR_OPTIONS = [
+  { key: 'mode', name: 'Cámara', type: 'select', values: [['fija', 'Fija'], ['operador', 'Operador'], ['mano', 'A mano corriendo']] },
+  { key: 'zoom', name: 'Distancia (zoom)', type: 'range', min: 0.45, max: 1.3, step: 0.01 },
+  { key: 'fov', name: 'Campo de visión (grados)', type: 'range', min: 35, max: 90, step: 1 },
+  { key: 'fisheye', name: 'Ojo de pez', type: 'range', min: 0, max: 0.25, step: 0.005 },
+  { key: 'y', name: 'Altura de la cámara (px sobre el suelo)', type: 'range', min: 5, max: 90, step: 1 },
+  { key: 'pitch', name: 'Inclinación (grados, + = desde abajo)', type: 'range', min: -4, max: 18, step: 0.5 },
+  { key: 'shiftY', name: 'Encuadre vertical', type: 'range', min: -20, max: 100, step: 1 },
+  { key: 'orbitBase', name: 'Órbita (grados)', type: 'range', min: -12, max: 12, step: 0.5 },
+  { key: 'orbit', name: 'Órbita al correr (grados)', type: 'range', min: 0, max: 6, step: 0.1 },
+  { key: 'followFreq', name: 'Rapidez del seguimiento', type: 'range', min: 0.3, max: 2.5, step: 0.05 },
+  { key: 'sightLead', name: 'Cuánto sigue a la mira', type: 'range', min: 0, max: 0.6, step: 0.01 },
+  { key: 'handheld', name: 'Cámara al hombro / a mano', type: 'range', min: 0, max: 2.5, step: 0.05 },
+  { key: 'hitScale', name: 'Golpes de cámara', type: 'range', min: 0, max: 2, step: 0.05 },
+  { key: 'shakePx', name: 'Temblor (px)', type: 'range', min: 0, max: 10, step: 0.1 },
+  { key: 'slowMo', name: 'Cámara lenta', type: 'range', min: 0, max: 1.5, step: 0.05 },
+];
 
 export { smoothstep };
