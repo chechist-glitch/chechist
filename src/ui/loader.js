@@ -58,7 +58,7 @@ const REVEAL_S = 1.1;          // the shutters open in this time (the street's l
 export function createLoader(o = {}) {
   const doc = document, parent = o.parent || doc.body;
   const el = doc.createElement('div');
-  el.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:1000;cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none;';
+  el.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:1000;background:#000;cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none;';
   parent.appendChild(el);
   let canvases = [], worker = null, fake = null, url = null, end = null, dark = false, gone = false, ptrX = -1, ptrY = -1;
   let lastYield = performance.now(), best = 0, readyFn, doneFn, drawn = false;
@@ -83,7 +83,7 @@ export function createLoader(o = {}) {
     else if (fake && fake.onmessage) fake.onmessage({ data: m });
   };
   const hear = (m) => {
-    if (m.type === 'ready') { drawn = true; readyFn(); }
+    if (m.type === 'ready') { drawn = true; readyFn(); if (o.debug) window.__loaderFirst = performance.now(); }
     else if (m.type === 'dbg') window.__loader = { ...m, onWorker: !!worker };
     else if (m.type === 'error') { console.error('[loader] ' + m.msg); if (m.early && worker) onPage(); else remove(); }
     else if (m.type === 'dark') {
@@ -152,6 +152,7 @@ export function createLoader(o = {}) {
     if (url) URL.revokeObjectURL(url);
     if (fake) { post({ type: 'stop' }); fake.onmessage = null; }
     worker = null;
+    el.style.background = 'none';
     el.remove();
     // the page under it learns where the mouse is (the game's sight starts under the cursor)
     if (ptrX >= 0) window.dispatchEvent(new MouseEvent('mousemove', { clientX: ptrX, clientY: ptrY }));
@@ -238,7 +239,7 @@ function loaderProgram(self) {
   let P = null, buf = null, fbo = null, nInst = 0;
   let target = 0, shown = 0, step = 'boot', stepT = -9, nextStep = null;
   let mode = 'load', modeT = 0, sentDark = false, sentReveal = false, started = false, last = 0, debug = false, dbgT = 0, reveal = 1.1;
-  let camZ = 0, speed = 4, pulse = 0, glitch = 0, glitchT = 2.5, expo = 1;
+  let camZ = 0, speed = 4, pulse = 0, glitch = 0, glitchT = 2.5, expo = 1, glState = 0, glT0 = 0, parallel = null;
   const ptr = { x: 0, y: 0, sx: 0, sy: 0, in: false };
   const dts = [], sparks = [];
   const cache = new Map();
@@ -510,21 +511,24 @@ void main() {
   function initGL() {
     gl = glc.getContext('webgl2', { antialias: false, alpha: true, premultipliedAlpha: true, depth: true, powerPreference: 'default' });
     if (!gl) throw new Error('no WebGL2 for the loading screen');
-    const sh = (type, src) => {
-      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-      return s;
-    };
+    // the shaders compile in parallel where the browser can (KHR_parallel_shader_compile): the letters keep moving
+    parallel = gl.getExtension('KHR_parallel_shader_compile');
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
     const prog = (vs, fs) => {
-      const p = gl.createProgram();
-      gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
-      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-      const u = {};
-      for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const a = gl.getActiveUniform(p, i); u[a.name] = gl.getUniformLocation(p, a.name); }
-      return { p, u };
+      const p = gl.createProgram(), a = sh(gl.VERTEX_SHADER, vs), b = sh(gl.FRAGMENT_SHADER, fs);
+      gl.attachShader(p, a); gl.attachShader(p, b); gl.linkProgram(p);
+      return { p, u: {}, sh: [a, b] };
     };
     P = { box: prog(VS_BOX, FS_BOX), sky: prog(VS_FULL, FS_SKY), ground: prog(VS_GROUND, FS_GROUND), lines: prog(VS_LINES, FS_LINES),
       bright: prog(VS_FULL, FS_BRIGHT), blur: prog(VS_FULL, FS_BLUR), comp: prog(VS_FULL, FS_COMP) };
+  }
+  /** true once every program has compiled (then their uniforms are looked up, the buffers made) */
+  function finishGL() {
+    if (parallel && !Object.values(P).every((q) => gl.getProgramParameter(q.p, parallel.COMPLETION_STATUS_KHR))) return false;
+    for (const q of Object.values(P)) {
+      if (!gl.getProgramParameter(q.p, gl.LINK_STATUS)) throw new Error(q.sh.map((s) => gl.getShaderInfoLog(s)).join(' | ') + gl.getProgramInfoLog(q.p));
+      for (let i = 0, n = gl.getProgramParameter(q.p, gl.ACTIVE_UNIFORMS); i < n; i++) { const a = gl.getActiveUniform(q.p, i); q.u[a.name] = gl.getUniformLocation(q.p, a.name); }
+    }
     // the unit box (0..1), its normals; the city's instances
     const F = [[[1, 0, 0], [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]]], [[-1, 0, 0], [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]]],
       [[0, 1, 0], [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]]], [[0, -1, 0], [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]]],
@@ -548,6 +552,8 @@ void main() {
     const lb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, lb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 1, gl.FLOAT, false, 4, 0);
     gl.bindVertexArray(null);
+    resizeGL();
+    return true;
   }
   function target2(w, h, depth) {
     const tex = gl.createTexture();
@@ -728,6 +734,10 @@ void main() {
     // the percentage, huge, bottom left; the step beside it in Japanese and its translation
     const pct = mode === 'load' ? Math.min(99, Math.floor(q * 100 + 1e-6)) : Math.round(q * 100);
     const ps = Math.round(clamp(cssH * 0.25, 64, 260));
+    // a soft shade behind the letters at the bottom left, so they read over the brightest street
+    const shd = hx.createRadialGradient(m + ps, cssH, 0, m + ps, cssH, Math.max(cssW * 0.42, ps * 3));
+    shd.addColorStop(0, 'rgba(0,0,0,0.62)'); shd.addColorStop(1, 'rgba(0,0,0,0)');
+    hx.globalAlpha = 1; hx.fillStyle = shd; hx.fillRect(0, cssH * 0.3, cssW * 0.75, cssH * 0.7);
     const pc = neonText('p', String(pct), `900 ${ps}px ${HEAVY}`, '#ffffff', mode === 'load' ? '#ff2bd6' : '#3dff9a', ps * 0.12);
     const py = cssH - m - ps * 1.16 - 10;
     put(pc, m - jx * 0.5, py);
@@ -814,13 +824,20 @@ void main() {
         if (s.l > s.max) sparks.splice(i, 1);
       }
       if (mode === 'blackout') { const seq = [0.85, 0.1, 0.7, 0, 0.4, 0, 0.15, 0]; expo = modeT > 0.55 ? 0 : seq[Math.min(seq.length - 1, (modeT / 0.07) | 0)]; }
-      if (mode === 'load' || mode === 'complete' || mode === 'blackout') drawCity(t);
-      else if (!sentReveal || mode === 'dark') { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
+      // the letters come first; the city's GL (context, shaders) comes up on the next frame and fades in
+      if (glState === 2 && finishGL()) { glState = 3; glT0 = clock(); }
+      if (glState === 1) { initGL(); glState = 2; }
+      else if (glState === 0 && started) glState = 1;
+      if (glState === 3) {
+        if (mode === 'load') expo = Math.min(1, (t - glT0) / 0.5);
+        if (mode === 'load' || mode === 'complete' || mode === 'blackout') drawCity(t);
+        else if (!sentReveal || mode === 'dark') { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
+      }
       drawHud(t);
       if (debug && t - dbgT > 0.1) {
         dbgT = t;
         const slow = dts.filter((d) => d > 0.025).length, mean = dts.reduce((a, b) => a + b, 0) / dts.length;
-        self.postMessage({ type: 'dbg', shown, mode, fps: Math.round(1 / mean), slow, max: Math.round(Math.max(...dts) * 1000) });
+        self.postMessage({ type: 'dbg', shown, target, step: nextStep || step, mode, fps: Math.round(1 / mean), slow, max: Math.round(Math.max(...dts) * 1000), last: Math.round(dts[dts.length - 1] * 1000) });
       }
       if (!started) { started = true; self.postMessage({ type: 'ready' }); }
     } catch (e) {
@@ -837,7 +854,7 @@ void main() {
     HS = Math.min(dpr, 2);
     hc.width = Math.round(cssW * HS); hc.height = Math.round(cssH * HS);
     cache.clear();
-    resizeGL();
+    if (glState === 3) resizeGL();
   }
 
   function onPtr(m) {
@@ -852,8 +869,8 @@ void main() {
     try {
       if (m.type === 'init') {
         glc = m.city; hc = m.hud; hx = hc.getContext('2d'); steps = m.steps || {}; debug = !!m.debug; reveal = m.reveal || reveal;
-        initGL(); resize(m); last = clock(); stepT = last; raf(frame);
-      } else if (m.type === 'resize' && gl) resize(m);
+        resize(m); last = clock(); stepT = last; raf(frame);
+      } else if (m.type === 'resize' && hx) resize(m);
       else if (m.type === 'progress') { target = Math.max(target, m.p); if (m.step) nextStep = m.step; }
       else if (m.type === 'ptr') onPtr(m);
       else if (m.type === 'stop') mode = 'gone';
