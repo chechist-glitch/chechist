@@ -313,8 +313,24 @@ void main() {
     // in-between normal would catch highlights that neither the face nor the side has). Sides are matte (gloss 0):
     // they are often slivers thinner than a pixel, and a highlight on a sliver sparkles when the camera moves.
     bool side = cv > fv;
+    // THE CUT EDGE of a slice (as of the flat cards, see the flat path): a face texel on the outline of its slice (a
+    // 4-neighbour of a lower level, or outside the frame) is the cut of that loncha, facing out sideways and matte;
+    // the flag in RT3.b carries the rim gain to the light pass. Neighbours with the same code need no read (bits).
+    float gface = g_nf.b / max(af, 1e-4), cutV = 0.0;
+    if (!side && u_cut > 0.0 && cC > 0.5 && cC < 1.5 && (bits & 15) != 15) {
+      ivec2 lo = ivec2(v_frame.xy), hi = lo + ivec2(v_frame.zw) - 1;
+      float k = v_vol.y;
+      float aL = bit(bits, 0) ? 1.0 : (ic.x > lo.x && levelAt(ic + ivec2(-1, 0)) >= k ? 1.0 : 0.0);
+      float aR = bit(bits, 1) ? 1.0 : (ic.x < hi.x && levelAt(ic + ivec2(1, 0)) >= k ? 1.0 : 0.0);
+      float aU = bit(bits, 2) ? 1.0 : (ic.y > lo.y && levelAt(ic + ivec2(0, -1)) >= k ? 1.0 : 0.0);   // texture -y = up
+      float aD = bit(bits, 3) ? 1.0 : (ic.y < hi.y && levelAt(ic + ivec2(0, 1)) >= k ? 1.0 : 0.0);
+      vec2 ed = vec2(aL - aR, aD - aU);
+      float el = length(ed);
+      if (el > 0.5) { nf = ed / el * 0.93; gface = 0.0; cutV = 0.02 + min(u_cut, 4.0) / 40.0; }
+    }
     finish(vec4(g_af.rgb * kf + g_ac.rgb * (u_side.rgb * kc), vis) * keep, (g_ef * kf + g_ec * (u_side.w * kc)) * keep,
-      side ? nc : nf, side ? 0.0 : g_nf.b / max(af, 1e-4), cv / vis);
+      side ? nc : nf, side ? 0.0 : gface, cv / vis);
+    if (cutV > 0.0) o_depth.b = cutV * o_depth.a;
     return;
   }
 #endif

@@ -29,7 +29,10 @@ import { GLOSS } from '../palette.js';
 /** px per metre at the street's scale */
 export const M = 32.5;
 
-const G = (k) => Math.round(GLOSS[k] * 255);
+// GLOSS (normal.B) on the scale agreed with the optics session, which traces reflections from it: glass and screens
+// 0.93 - 1 (a sharp mirror), car paint and chrome 0.80 - 0.90, plastic 0.60 - 0.72 (soft), matte <= 0.30 (none)
+const PACT = { paint: 0.84, metal: 0.88, glass: 0.95, plastic: 0.62 };
+const G = (k) => Math.round((PACT[k] === undefined ? GLOSS[k] : PACT[k]) * 255);
 const clamp8 = (v) => Math.max(0, Math.min(255, Math.round(v)));
 const mul = (c, k) => [clamp8(c[0] * k), clamp8(c[1] * k), clamp8(c[2] * k)];
 const mix = (a, b, t) => [clamp8(a[0] + (b[0] - a[0]) * t), clamp8(a[1] + (b[1] - a[1]) * t), clamp8(a[2] + (b[2] - a[2]) * t)];
@@ -111,35 +114,35 @@ const CARS = {
     glass: [[[4, 33], [5, 46], [8, 50], [21, 50], [21, 33]], [[25, 33], [25, 51], [53, 51], [53, 33]], [[57, 33], [57, 51], [73, 51], [78, 48], [91, 33]]],
     doors: [[23, 55], [55, 82]], bumpers: [[0, 5, 7, 15], [107, 112, 7, 15]],
     head: [104, 22, 111, 28], tail: [0, 22, 3, 36], seats: [38, 68], driver: 68, dash: [80, 93, 30, 34],
-    engine: 'front', wheel: 'steel', mirror: [84, 36] },
+    engine: 'front', wheel: 'steel', mirror: [84, 36], hood: 96 },
   // a saloon of the nineties
   sedan: { L: 150, H: 49, r: 10, wx: [28, 121], clear: 7, belt: 32,
     bodies: [{ part: 'carroceria', pts: [[2, 8], [0, 11], [0, 27], [2, 31], [34, 32], [48, 45], [56, 47], [92, 47], [100, 44], [112, 33], [140, 30], [147, 27], [149, 22], [149, 11], [146, 8]] }],
     glass: [[[41, 33], [50, 43], [57, 45], [73, 45], [73, 33]], [[76, 33], [76, 45], [92, 45], [99, 42], [108, 33]]],
     doors: [[43, 75], [75, 109]], bumpers: [[0, 4, 8, 16], [145, 150, 8, 16]],
     head: [142, 21, 149, 26], tail: [0, 20, 3, 28], seats: [58, 90], driver: 90, dash: [100, 113, 31, 35],
-    engine: 'front', wheel: 'alloy', mirror: [104, 35] },
+    engine: 'front', wheel: 'alloy', mirror: [104, 35], hood: 110, trunk: 40 },
   // an estate of the seventies: chrome, whitewalls, a wood panel
   wagon: { L: 156, H: 48, r: 10, wx: [30, 124], clear: 8, belt: 31,
     bodies: [{ part: 'carroceria', pts: [[2, 9], [0, 12], [0, 38], [3, 44], [10, 46], [100, 46], [108, 44], [118, 32], [146, 29], [153, 26], [155, 21], [155, 12], [152, 9]] }],
     glass: [[[5, 32], [6, 40], [11, 43], [42, 43], [42, 32]], [[45, 32], [45, 43], [76, 43], [76, 32]], [[79, 32], [79, 43], [103, 43], [106, 41], [114, 32]]],
     doors: [[44, 78], [78, 112]], bumpers: [[0, 5, 8, 16], [150, 156, 8, 16]],
     head: [150, 19, 155, 25], tail: [0, 22, 3, 34], seats: [60, 94], driver: 94, dash: [104, 117, 30, 34],
-    engine: 'front', wheel: 'white', mirror: [110, 34], chrome: true, wood: [14, 25] },
+    engine: 'front', wheel: 'white', mirror: [110, 34], chrome: true, wood: [14, 25], hood: 113 },
   // a low electric coupe: one long scissor door, a canopy, neon and light blades
   coupe: { L: 148, H: 42, r: 10, wx: [28, 120], clear: 5, belt: 28,
     bodies: [{ part: 'carroceria', pts: [[2, 6], [0, 9], [0, 24], [3, 29], [30, 31], [56, 40], [64, 41], [86, 41], [102, 35], [118, 27], [142, 22], [147, 18], [147, 9], [144, 6]] }],
     glass: [[[42, 30], [57, 38], [64, 39], [85, 39], [100, 33], [110, 28], [42, 28]]],
     doors: [[50, 108]], bumpers: [[0, 4, 6, 12], [143, 148, 6, 12]],
     head: [134, 15, 147, 18], tail: [0, 17, 5, 27], seats: [74, 95], driver: 95, dash: [100, 113, 27, 31],
-    engine: 'ev', wheel: 'neon', mirror: [104, 31], neon: true, wing: true },
+    engine: 'ev', wheel: 'neon', mirror: [104, 31], neon: true, wing: true, hood: 110, trunk: 46 },
   // a delivery van: a box with its livery, a sliding door
   van: { L: 154, H: 65, r: 10, wx: [26, 124], clear: 8, belt: 38,
     bodies: [{ part: 'carroceria', pts: [[2, 9], [0, 12], [0, 58], [3, 63], [110, 63], [118, 60], [136, 40], [150, 36], [153, 32], [153, 12], [150, 9]] }],
     glass: [[[112, 40], [112, 59], [116, 59], [121, 54], [132, 40]]],
     doors: [[70, 106], [108, 138]], bumpers: [[0, 5, 9, 17], [148, 154, 9, 17]],
     head: [145, 25, 153, 31], tail: [0, 28, 3, 46], seats: [126], driver: 126, dash: [130, 141, 37, 41],
-    engine: 'front', wheel: 'steel', mirror: [134, 44], livery: 'van', cargo: true },
+    engine: 'front', wheel: 'steel', mirror: [134, 44], livery: 'van', cargo: true, hood: 140 },
   // a cab-over box truck
   truck: { L: 238, H: 98, r: 13, wx: [38, 66, 200], clear: 10, belt: 52,
     bodies: [{ part: 'caja', pts: [[0, 14], [0, 96], [176, 96], [176, 14]] },
@@ -186,6 +189,8 @@ function buildCar(spec, look, mk) {
   const glass = mk('ventanilla', 'cristal', W, H), far = mk('interior-lejano', 'plastico', W, H), inside = mk('asiento', 'tela', W, H);
   const dash = mk('salpicadero', 'plastico', W, H), chassis = mk('chasis', 'metal', W, H), engine = mk(spec.engine === 'ev' ? 'bateria' : 'motor', 'metal', W, H);
   const head = mk('faro', 'cristal', W, H), tail = mk('piloto', 'plastico', W, H), driver = mk('conductor', 'tela', W, H);
+  const bumper = mk('parachoques', spec.chrome ? 'metal' : 'plastico', W, H);
+  const capo = spec.hood ? mk('capo', 'chapa', W, H) : null, trunk = spec.trunk ? mk('maletero', 'chapa', W, H) : null;
 
   const paintOf = (x, y, region) => {
     let col = look.paint;
@@ -208,6 +213,15 @@ function buildCar(spec, look, mk) {
   // ---- the shell, the doors, the glass: one pass over the outline
   const region = new Int8Array(W * H).fill(-1);       // -1 nothing, 0.. a body, 10 + i a door, 20 glass, 30 an arch
   const R = (x, y) => (x < 0 || y < 0 || x >= W || y >= H ? -1 : region[y * W + x]);
+  /** the part a texel of the shell belongs to (null outside it) */
+  const partAt = (x, y) => {
+    const g = R(x, y);
+    if (g < 0 || g >= 20) return null;
+    if (g >= 10) return doorsCv[g - 10];
+    if (capo && x - 2 >= spec.hood && y >= belt - 8) return capo;
+    if (trunk && x - 2 <= spec.trunk && y >= belt - 8) return trunk;
+    return bodyCv[spec.bodies[g].part];
+  };
   const arch = (x, y) => wx.some((w) => (x + 0.5 - X(w)) ** 2 + (y + 0.5 - r) ** 2 <= (r + 2.2) ** 2 && y < r + 8);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const cx = x - 2 + 0.5, cy = y + 0.5;
@@ -233,14 +247,13 @@ function buildCar(spec, look, mk) {
     if (nb.some((n) => n < 0 || n === 30)) col = mul(col, 0.55);                  // the outline of the shell
     else if (nb.some((n) => n === 20)) { col = SEAL; gl = 30; }                    // the window seals
     else if (g >= 10 && nb.some((n) => n !== g)) col = mul(col, 0.45);              // the panel gap round a door
-    const cv = g >= 10 ? doorsCv[g - 10] : bodyCv[spec.bodies[g].part];
-    cv.px(x, y, col, null, gl);
+    partAt(x, y).px(x, y, col, null, gl);
   }
   const body = bodyCv[spec.bodies[spec.bodies.length - 1].part];   // the cab of a truck, the shell of a car
 
   // ---- bumpers, trims, lamps
-  for (const [x0, x1, y0, y1] of spec.bumpers) body.rect(X(x0), y0, X(x1), y1, spec.chrome ? CHROME : PLAST, null, spec.chrome ? G('metal') : G('plastic'));
-  if (spec.chrome) for (let x = X(4); x < X(L - 4); x++) if (R(x, belt - 1) >= 0 && R(x, belt - 1) < 20) (R(x, belt - 1) >= 10 ? doorsCv[R(x, belt - 1) - 10] : body).px(x, belt - 1, CHROME, null, G('metal'));
+  for (const [x0, x1, y0, y1] of spec.bumpers) bumper.rect(X(x0), y0, X(x1), y1, spec.chrome ? CHROME : PLAST, null, spec.chrome ? G('metal') : G('plastic'));
+  if (spec.chrome) for (let x = X(4); x < X(L - 4); x++) if (R(x, belt - 1) >= 0 && R(x, belt - 1) < 20) partAt(x, belt - 1).px(x, belt - 1, CHROME, null, G('metal'));
   const [hx0, hy0, hx1, hy1] = spec.head;
   if (spec.neon) { head.rect(X(hx0), hy0, X(hx1), hy1, BLADE, BLADE_E, G('glass')); head.rect(X(hx0) - 1, hy0 - 1, X(hx1), hy0, DARK, null, 60); }
   else {
@@ -251,9 +264,9 @@ function buildCar(spec, look, mk) {
   const [tx0, ty0, tx1, ty1] = spec.tail;
   tail.rect(X(tx0), ty0, X(tx1), ty1, TAIL, TAIL_E, G('plastic'));
   tail.rect(X(tx0), ty0, X(tx1), ty0 + 2, [255, 255, 255], [200, 200, 200], G('plastic'));    // the reversing lamp
-  if (spec.neon) for (let x = X(4); x < X(L - 6); x++) { const g = R(x, 14); if (g >= 0 && g < 20) (g >= 10 ? doorsCv[g - 10] : body).px(x, 14, look.neon, look.neon, 200); }
+  if (spec.neon) for (let x = X(4); x < X(L - 6); x++) { const g = R(x, 14); if (g >= 0 && g < 20) partAt(x, 14).px(x, 14, look.neon, look.neon, 200); }
   if (spec.wing) { body.poly([[X(1), 30], [X(1), 34], [X(18), 35], [X(20), 33], [X(6), 31]], DARK, null, G('plastic')); body.rect(X(8), 30, X(10), 34, DARK, null, 60); }
-  if (spec.wood) for (const y of [spec.wood[0] - 1, spec.wood[1] + 1]) for (let x = X(wx[0] + r + 3); x < X(wx[wx.length - 1] - r - 3); x++) { const g = R(x, y); if (g >= 0 && g < 20) (g >= 10 ? doorsCv[g - 10] : body).px(x, y, CHROME, null, G('metal')); }
+  if (spec.wood) for (const y of [spec.wood[0] - 1, spec.wood[1] + 1]) for (let x = X(wx[0] + r + 3); x < X(wx[wx.length - 1] - r - 3); x++) { const g = R(x, y); if (g >= 0 && g < 20) partAt(x, y).px(x, y, CHROME, null, G('metal')); }
   // the mirror, the handles, the fuel flap, the aerial
   if (spec.mirror) { const [mx, my] = spec.mirror; doorsCv[doorsCv.length - 1].poly([[X(mx - 3), my], [X(mx - 3), my + 4], [X(mx + 2), my + 5], [X(mx + 3), my + 1]], look.paint, null, G('paint')); doorsCv[doorsCv.length - 1].rect(X(mx - 3), my, X(mx - 2), my + 4, DARK); }
   spec.doors.forEach((d, i) => doorsCv[i].rect(X(d[1] - 7), belt - 7, X(d[1] - 3), belt - 6, spec.chrome ? CHROME : DARK, null, G('metal')));
@@ -267,15 +280,15 @@ function buildCar(spec, look, mk) {
     body.rect(X(L - 9), clear + 9, X(L - 6), clear + 11, AMBER, [180, 100, 20], G('glass'));
     body.rect(X(3), clear + 9, X(6), clear + 11, [200, 40, 30], [150, 20, 20], G('glass'));
   }
-  if (look.accentLine) for (let x = X(6); x < X(L - 6); x++) { const g = R(x, belt - 4); if (g >= 0 && g < 20) (g >= 10 ? doorsCv[g - 10] : body).px(x, belt - 4, look.accentLine, mul(look.accentLine, 0.8), 200); }
+  if (look.accentLine) for (let x = X(6); x < X(L - 6); x++) { const g = R(x, belt - 4); if (g >= 0 && g < 20) partAt(x, belt - 4).px(x, belt - 4, look.accentLine, mul(look.accentLine, 0.8), 200); }
 
   // ---- the liveries
   if (spec.taxi) {
     for (let x = X(8); x < X(L - 8); x++) {
       const g = R(x, belt - 5), g2 = R(x, belt - 6);
       const on = ((x >> 1) & 1) === 0;
-      if (g >= 0 && g < 20) (g >= 10 ? doorsCv[g - 10] : body).px(x, belt - 5, on ? [235, 235, 230] : [24, 24, 28], null, G('paint'));
-      if (g2 >= 0 && g2 < 20) (g2 >= 10 ? doorsCv[g2 - 10] : body).px(x, belt - 6, on ? [24, 24, 28] : [235, 235, 230], null, G('paint'));
+      if (g >= 0 && g < 20) partAt(x, belt - 5).px(x, belt - 5, on ? [235, 235, 230] : [24, 24, 28], null, G('paint'));
+      if (g2 >= 0 && g2 < 20) partAt(x, belt - 6).px(x, belt - 6, on ? [24, 24, 28] : [235, 235, 230], null, G('paint'));
     }
     doorsCv[1].text('タクシー', X((spec.doors[1][0] + spec.doors[1][1]) / 2), belt - 10, [24, 24, 28], null, lifeFont('small'));
     // the roof lamp: its own little part
@@ -339,7 +352,7 @@ function buildCar(spec, look, mk) {
   const gauge = spec.neon ? [90, 230, 255] : [255, 170, 60];
   for (let k = 0; k < 4; k++) dash.px(X(dx0 + 2 + k * 2), dy1 - 1, gauge, gauge, 200);
   dash.px(X(dx0 + 3), dy1 - 2, [255, 60, 60], [255, 50, 50], 200);
-  if (spec.taxi) dash.text('空車', X(spec.driver - 2), belt + 10, [255, 60, 50], [255, 40, 30], lifeFont('small'));   // the vacancy sign on the dash
+  if (spec.taxi) { dash.rect(X(spec.driver + 6), belt + 3, X(spec.driver + 13), belt + 7, [40, 20, 20], null, G('plastic')); dash.rect(X(spec.driver + 7), belt + 4, X(spec.driver + 12), belt + 6, [255, 60, 50], [255, 40, 30], G('glass')); }   // the lit vacancy plate on the dash
   const d = spec.driver;
   dash.line(X(d + 10), belt + 1, X(d + 13), belt + 8, [22, 22, 26], null, G('plastic'));          // the steering wheel, side on
   dash.line(X(d + 11), belt + 1, X(d + 14), belt + 8, [40, 40, 46], null, G('plastic'));
@@ -466,7 +479,7 @@ function buildHover(look, mk) {
     let col = cy < 12 ? mul(look.paint, 0.55) : look.paint;
     if (cy > 19 && cy < 21) col = mul(look.paint, 1.25);
     if (edge) col = mul(col, 0.55); else if (nearG) col = SEAL; else if (inDoor && (cx < 55.5 || cx > 110.5 || cy < 13)) col = mul(col, 0.45);
-    (inDoor ? door : shell).px(x, y, col, null, 160);
+    (inDoor ? door : shell).px(x, y, col, null, G('paint'));
     if (y >= 24 && !nearG) far.px(x, y, TRIM, null, 40);
   }
   for (let x = X(6); x < X(140); x++) if (shell.has(x, 15) || door.has(x, 15)) (door.has(x, 15) ? door : shell).px(x, 15, look.neon, look.neon, 200);
@@ -494,7 +507,7 @@ function buildHover(look, mk) {
 // --------------------------------------------------------------------------------------------- the sheet
 // depth of each part in WORLD px from the middle of the vehicle (negative = the near side). Halved width of a car:
 // the near side at -16, the far side at +14, the cabin and the works between them.
-const DZ = { 'interior-lejano': 14, chasis: 3, motor: 1, bateria: 1, asiento: 5, salpicadero: 4, conductor: 7, caja: -15, cabina: -15,
+const DZ = { capo: -15, maletero: -15, parachoques: -15.5, 'interior-lejano': 14, chasis: 3, motor: 1, bateria: 1, asiento: 5, salpicadero: 4, conductor: 7, caja: -15, cabina: -15,
   carroceria: -15, lampara: -14, puerta: -16, ventanilla: -17, faro: -16.5, piloto: -16.5, rueda: -18, 'rueda-lejana': 13 };
 
 /** @param {Object[]} list  the vehicles to bake: { id, model, dir, seed, paint, paint2, ... } */

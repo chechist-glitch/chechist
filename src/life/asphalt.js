@@ -64,7 +64,7 @@ export function makeAsphalt(seed, o = {}) {
     else v += (hash(x, y, seed + 4) - 0.5) * 6;
     val[i] = v;
     tint[i * 3] = 0.94; tint[i * 3 + 1] = 0.97; tint[i * 3 + 2] = 1.06;
-    gloss[i] = 0.5 + big * 0.12 + (r < 0.045 ? 0.15 : 0) + wheel(y) * 0.2;
+    gloss[i] = (o.matte ? 0.3 : 0.5) + big * 0.12 + (r < 0.045 ? 0.15 : 0) + wheel(y) * (o.matte ? 0.45 : 0.2);
     nx[i] = (hash(x, y, seed + 5) - 0.5) * 0.18; ny[i] = (hash(x, y, seed + 6) - 0.5) * 0.18;
   }
 
@@ -111,7 +111,7 @@ export function makeAsphalt(seed, o = {}) {
     gloss[i] = 0.55; nx[i] *= 0.3; ny[i] *= 0.3;
   };
   if (o.lanes) {
-    const yc = Math.round(D * 0.52);
+    const yc = o.centre === undefined ? Math.round(D * 0.52) : o.centre;
     for (let x = 0; x < W; x++) {
       if ((x % 64) >= 36) continue;
       const wear = 0.25 + 0.5 * vnoise(x / 11, 0, seed + 91, W / 11);
@@ -155,6 +155,40 @@ export function makeAsphalt(seed, o = {}) {
         nx[i] = 0; ny[i] = 0;
       }
     }
+  }
+
+  // ---- long repair strips along a lane (a trench filled again: darker and smoother, shiny tar seams)
+  for (const [x0, x1, y0, y1] of o.strips || []) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const i = idx(x, y);
+    if (kind[i] === 5 || kind[i] === 6) continue;
+    const edge = y === y0 || y === y1 || x === x0 || x === x1;
+    kind[i] = edge ? 3 : 2;
+    val[i] = edge ? 14 : 30 + vnoise(x / 13, y / 4, seed + 180, W / 13) * 7 + (hash(x, y, seed + 181) < 0.03 ? 9 : 0);
+    gloss[i] = edge ? 0.95 : 0.4; nx[i] *= 0.4; ny[i] *= 0.4;
+  }
+  // ---- stop lines: a bold white bar across a lane (along the depth), worn by the wheels
+  for (const [sx, y0, y1] of o.stops || []) for (let y = y0; y <= y1; y++) for (let x = sx; x < sx + 7; x++) {
+    const i = idx(x, y);
+    if (kind[i] === 5 || kind[i] === 6 || hash(x, y, seed + 185) < 0.12 + wheel(y) * 0.8) continue;
+    kind[i] = 4; val[i] = 188; tint[i * 3] = 1; tint[i * 3 + 1] = 0.99; tint[i * 3 + 2] = 0.95; gloss[i] = 0.5; nx[i] *= 0.3; ny[i] *= 0.3;
+  }
+  // ---- painted numbers (a speed limit): 3 x 5 digits, each cell 4 px along the road and 3 rows deep (they are seen
+  //      edge on: stretched in depth they read)
+  const DIG = { 0: '111101101101111', 3: '111001111001111', 5: '111100111001111' };
+  for (const [nx0, ny0, str, dir] of o.numbers || []) {
+    [...String(str)].forEach((ch, ci) => {
+      const g = DIG[ch]; if (!g) return;
+      for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++) {
+        if (g[r * 3 + c] !== '1') continue;
+        // read from the driver's seat: the top of the digits towards the far kerb for the lane going right
+        const col = dir > 0 ? c : 2 - c, row = dir > 0 ? 4 - r : r;
+        for (let dx = 0; dx < 4; dx++) for (let dy = 0; dy < 3; dy++) {
+          const x = nx0 + (ci * 4 + col) * 4 * dir + dx, y = ny0 + row * 3 + dy, i = idx(x, y);
+          if (kind[i] === 5 || hash(x, y, seed + 190) < 0.18) continue;
+          kind[i] = 4; val[i] = 180; tint[i * 3] = 1; tint[i * 3 + 1] = 0.99; tint[i * 3 + 2] = 0.95; gloss[i] = 0.5;
+        }
+      }
+    });
   }
 
   // ---- tram rails: a steel head polished by the wheels, the groove beside it (water in it), a concrete bed
@@ -359,20 +393,22 @@ export function installGround(engine, info, opts = {}) {
       const D = Math.round(depth);
       const sd = makeAsphalt(31, { w: RW, d: D, lanes: true, gutter: true, covers: true, row0: ((Math.round(-g.z1) % D) + D) % D,
         tracks: [42, 74, 106], rails: [24, 58], crossing: [600, 740], arrows: [[1300, 62, 1], [1560, 92, -1]], manholes: MAN,
-        litter: 520, puddles: 9, crackEvery: 70 });
-      swaps.push({ g, old: [g.tex, g.tileW, g.tileD], tex: scene._resolveTex(sd), tw: RW, td: D });
+        litter: 520, puddles: 14, crackEvery: 60, matte: true, centre: 72, stops: [[586, 2, 70], [748, 74, 110]],
+        numbers: [[980, 47, '30', 1], [1870, 79, '30', -1]], strips: [[880, 1460, 31, 44], [1900, 2040, 86, 98]] });
+      // the painted puddles are the mirrors now: the plane's own (procedural) puddles and its tint come down
+      swaps.push({ g, old: [g.tex, g.tileW, g.tileD, g.puddles, g.tint], tex: scene._resolveTex(sd), tw: RW, td: D, puddles: Math.min(g.puddles, 0.3), tint: [1, 1, 1.04] });
       if (opts.steam !== false) for (const [mx, my] of MAN.slice(0, 2)) for (let X = mx; X < 2600; X += RW) {
         plumes.push(scene.addPlume({ x: X, y: g.y, z: -16 - my, h: 110, w: 16, spread: 2.4, wind: 0.5, rise: 13, density: 0.16, kind: 'steam', color: [0.8, 0.84, 0.9], sheets: 1, soft: 1 }));
       }
     } else if (g.z1 < -100 && g.z0 < -200) {                                 // the near pavement towards the lens
       const D = Math.round(g.z1 - g.z0);
       const sd = makePavement(57, { w: 512, d: D, row0: ((Math.round(-g.z1) % D) + D) % D });
-      swaps.push({ g, old: [g.tex, g.tileW, g.tileD], tex: scene._resolveTex(sd), tw: 512, td: D });
+      swaps.push({ g, old: [g.tex, g.tileW, g.tileD, g.puddles, g.tint], tex: scene._resolveTex(sd), tw: 512, td: D, puddles: Math.min(g.puddles, 0.3), tint: [0.85, 0.85, 0.9] });
     }
   }
   const set = (on) => {
     for (const s of swaps) {
-      if (on) { s.g.tex = s.tex; s.g.tileW = s.tw; s.g.tileD = s.td; } else { [s.g.tex, s.g.tileW, s.g.tileD] = s.old; }
+      if (on) { s.g.tex = s.tex; s.g.tileW = s.tw; s.g.tileD = s.td; s.g.puddles = s.puddles; s.g.tint = s.tint; } else { [s.g.tex, s.g.tileW, s.g.tileD, s.g.puddles, s.g.tint] = s.old; }
     }
     for (const p of plumes) p.enabled = on;
   };

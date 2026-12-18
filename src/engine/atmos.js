@@ -54,8 +54,9 @@ export const POST_DEFAULTS = {
   /** tonemap: 0 = the ACES fit as before; 1 = filmic on the brightest channel (keeps the hue of neon and light, a
    *  real toe for the blacks and a long shoulder for the highlights): toe contrast, shoulder, white point (scene
    *  radiance that maps to white), mid grey out, how much of a plain per-channel curve is mixed in at the top */
-  /** CLAROSCURO: gain of the light on the cut edge of flat cards (people, vehicles, props: shaders/gbuffer.js):
-   *  a light behind or beside a card outlines it. 0 = off (flat cards lit as before) */
+  /** CLAROSCURO, the RIM LIGHT of everything: gain of the light on the cut edge of the flat cards (people,
+   *  vehicles, props) and of every slice of the pixel volumes (facades, the kit's pieces, the player): a light behind
+   *  or beside a layer draws a line of light along its edge (shaders/gbuffer.js, lighting.js). 0 = off */
   cut: 3,
   /** THE VARNISH over the picture (shaders/atmos.js FINAL_FS): hairline scratches and smudges that only light up round
    *  strong lights, a faint mirrored reflection of the street's glow. varnish = 0 turns it all off */

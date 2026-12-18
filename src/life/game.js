@@ -4,7 +4,7 @@
 //   installGameLife(engine, info, game, { people }) -> { systems, set(name, on), stats() }   (after attachDress)
 //     ground    the worked asphalt of the road and the slabs of the near pavement, puddles, steam out of the grates
 //     traffic   the fleet on the road (a hit stops a vehicle: 'vehicle-stopped' on game.bus), flyers overhead
-//     front     the near pavement full of things in many depths, right up to the lens
+//     front     the light of the near pavement: zones of colour out of shops never seen, the street's glow behind
 //     street    pigeons, cats, rats, litter, steam drifting past the lens, people passing in front of the camera
 // Left out on purpose: the rain (off in the game), the street crowd and the room people of installLife (the rooms are
 // dressed by src/life/dress.js), the market's smoke (the market has its own).
