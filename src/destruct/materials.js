@@ -143,6 +143,11 @@ const GLOSS_LUT = new Uint8Array(256);
 // corte-shopN, puerta-shopN, interior-... - are parts of the building)
 const W = (s) => new RegExp('(^|-)(' + s + ')(-|$)');
 export const PIECE_RULES = [
+  // the last layer at the back of a building (its load-bearing wall 'estructura-muro-carga', its core
+  // 'estructura-nucleo-*', its party walls 'estructura-medianera-*'): nearly indestructible
+  // (tough: blasts reach it with a fraction of their energy, nothing throws it) - the skeleton that stays standing
+  // when everything in front of it has come down
+  [/^estructura-(muro-carga|nucleo|medianera)/, { kind: 'building', tough: 14 }],
   [/^edificio|^anexo|^fachada|^facade|^muro|^pared|^room|^sala|^tienda|^local|^escaparate|^planta-baja|^corte-|^puerta-|^interior|^oficina|^torre-/, { kind: 'building' }],
   [/neon|rotulo|letrero|luminoso|cartel|lightbox|blade|^cruz|menu-/, { kind: 'sign', glow: 'neon', remap: { hormigon: 'chapa', yeso: 'chapa', ladrillo: 'chapa' } }],
   [W('pantalla|anuncio|ticker|led|panel|tv|monitor'), { kind: 'screen', glow: 'pantalla' }],
