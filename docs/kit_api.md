@@ -150,3 +150,71 @@ cached and shared (3 variants), so many storeys share textures (destruct copies 
 - `floorSlots(o)`: the records of one stretch of facade (used by buildMarket and src/dev/floors_scene.js).
 - Test page: `node tools/shot.cjs --entry src/dev/floors_entry.js --out <png> --query "x=615&y=1300&zoom=0.2&shift=0&t=1"`
   (towers=b1,b3,b5 without facades, every room built; the log prints the count and the cost).
+
+## 9. Structure inside the walls and foundations (src/art/city/structure.js)
+The bones of every storey, hidden in the thickness of the wall (between the facade face and the room's front card,
+dz 26 .. 44 behind `zFacade`), built lazily WITH the floor room: `placeFloorRoom` returns `structure`
+(`{ sprites, pieces, parts, remove() }`; `placeFloorStructure(engine, floor)` builds it alone; depths in WALL_DZ). Flat slabs with
+integer levels; the pieces of a stretch are cached by size and shared by its storeys.
+- Piece names (for the materials of src/destruct): `estructura-pilar-*` (rusty I columns seen web-on, rivets),
+  `estructura-viga-*` (I beam under every ceiling), `estructura-forjado-*` (broken slab edge with rebar ends),
+  `estructura-ferralla-*` (loose bent rebar) and `estructura-ferralla-malla-*` (slab mesh), `estructura-tubo-agua-*`
+  / `-gas-*`, `estructura-conducto-*`, `estructura-cable-bandeja-*` (tray), `estructura-cable-*` (drooping loose
+  bundle), `estructura-cable-caja-*` (junction box), `estructura-escalera-*` / `estructura-ascensor-*` (a piece of
+  the stair core or lift shaft, the same up a whole stretch, one stretch in three each), `cimiento-<building>`.
+- Every placed sprite carries `structure = { floor, kind, id, loose }`; `loose: true` on the rebar and the cable
+  bundles (they should stick out once free); columns have `id`.
+- Floor records now carry `pillars: [{ id, x }]` (the columns of the storey, world x), `core` and `supports`: the ids
+  of the columns of the storey below under it, or `cimiento-<building>` for the first storey (`linkSupports`).
+- `buildMarket(...).foundations`: `[{ id: 'cimiento-<building>', building, x0, x1, sprites }]`, one concrete band per
+  front building at ground level (12 px below, 4 above), placed at load behind the ground storey: it is always there.
+- Test page: `src/dev/floors_entry.js` (struct=0 hides the structure).
+
+## 10. Walls in leaves and joint maps (src/art/city/bond.js, structure.js)
+For breaking walls brick by brick: every wall is a stack of layers at their own z, with air between them, and every
+wall area knows where its joints are.
+- Layers of a storey, front to back (px behind `zFacade`, `WALL_DZ` in structure.js): the SKIN = the facade of the
+  street (placed at load; its window rooms sit at 8 and 20 on the towers, 10 on the plinths) -> the INNER LEAF
+  `muro-bloque|ladrillo|panel-*` at 24 -> the structure 26 .. 44 -> the ROOM-SIDE FINISH `muro-yeso|papel-*` at 47 ->
+  the room (front card at 52 and deeper). An opened storey hides the back walls of its own tower windows behind
+  its inner leaf (the furniture stays in front). The two leaves come with the structure (`placeFloorRoom` / `placeFloorStructure`; `{ walls: false }`
+  leaves them out); their kinds are in the floor record: `floor.wall = { skin, inner, finish }`.
+- BOND = the joint map of a wall area, as a rule: `{ kind, x, y, w, h, bw, bh, offset, ox, oy, mortar, joint }`.
+  kind: ladrillo, bloque, azulejo, chapa, panel, vidrio, papel, enfoscado (no units). x y w h: the area in slab
+  texels (top-left origin); bw bh: unit size with its joint; offset: texels every odd course shifts left; ox oy:
+  shift at the origin; mortar: joint width; joint: 'end' (last column / row of each unit) or 'start'.
+- Where: `piece.bonds` (every area painted, in order) and `piece.bond` (the largest), also on the piece's
+  SpriteData (`sprite.bonds`). Placed sprites carry `kitBonds` + `kitTrim`: texel (fx, fy) of the sprite's frame is
+  texel (fx + kitTrim.x, fy + kitTrim.y) of the slab (atlas frames are trimmed; src/world/atlas.js sets both, and
+  the leaves / structure of floors.js set them with trim 0).
+- `bondAt(bonds, x, y)` -> `{ id, row, col, mortar, bond }` (id unique per unit within the piece; the last area
+  painted wins); `bondCell(bond, x, y)` for one area. Measured on the leaves: the rule matches the painted joints
+  on 99.6 % of the texels (the misses are the clipped units at the right / bottom border).
+- Facade painters with a bond: texBrick (ladrillo 8x4 running), texBlock (bloque 14x7, 18x9, 30x23 running),
+  texTile (azulejo 6x6 stack), texConcrete (panel 44..60 x 37 formwork), texCorrugated (chapa 24 x 46, 2 px laps),
+  texPlaster (enfoscado); tower shafts: tile (azulejo 5/6), ribbon / curtain (vidrio 8 x 37 between mullions),
+  panel / loggia (panel 40..56 x 37, every other course shifted half a panel).
+- Test page: `src/dev/floors_entry.js?cut=1` cuts the wall of every storey in steps (room, finish, structure,
+  inner leaf, skin).
+
+## 11. Volume of the towers and the second level (towers.js, attachments.js, market.js)
+Everything that stands proud of a wall is its own slab at its own depth, with air between (no fake relief):
+- Shaft segments (`VOL_DZ` in towers.js, world px in front of the wall face, before the exploded drawing): a grid of
+  fins between the bays and ledges at every floor (`torre-reticula`, -8), the cornice (`torre-cornisa`, -13), a
+  drainpipe standing off (`torre-bajante`, -5), a module standing out over one column of bays for a run of floors
+  with the wall's windows sunk behind it (`torre-modulo`, -20), balconies on another column (-28), AC units on
+  brackets (-14); banderolas now stand 34 .. 56 px off the wall. Lit windows show their room in two layers: the
+  furniture and people (`torre-salas`, 8) and the back wall (`torre-salas-fondo`, 20).
+- `makeGallery(seed, { w, h })`: a gallery on posts with its deck at h, the railing standing off in front, a festoon;
+  `makeMetalStair(seed, { w, h, side })`: a metal stair from the street to a landing at h.
+- market.js: galleries at the first floor of b0, b3 and b5 with their stairs and a stall up there; a rooftop set
+  on every front tower (antennas, tanks, AC cages, beacons, a billboard now and then); laundry lines and cables
+  between the shafts at 470, 820 and 1150; the shafts carry more signs and screens (signs 3, ads 0.9).
+- For the climber (src/game), `buildMarket()` returns, in world px:
+  - `climb: [{ kind, x0, x1, y0, y1, z }]`, what can be grabbed or climbed: `ledge` (the floor line of every upper
+    storey, 74 px apart, and the edge of every gallery deck at 104), `fireEscape` (the metal stairs from the street
+    to the galleries, the fire escapes of the shafts), `pipe` (the drainpipe of every shaft segment). The galleries
+    are within reach from the street: their edge is 104 px up (a grab reaches ~110 above the feet).
+  - `platforms: [{ kind, x0, x1, y, z }]`, what can be stood on: `pasarela` (the gallery decks, y 104) and `balcon`
+    (the balconies of the shafts).
+  - `makeShaft(...).info.climb / .platforms` carry the same in shaft texels (x from its left, y up from its bottom).

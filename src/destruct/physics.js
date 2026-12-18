@@ -38,6 +38,8 @@ export function createPhysics(sys, o = {}) {
   const texs = new Array(MAX).fill(null);     // CHUNKS (a big piece that fell whole): their own texture, frame 0
   const brittle = new Uint8Array(MAX);        // a chunk that breaks up when it lands hard
   const glow = f32(), lift = f32();           // voxels (kind 2): flame glow (0 = smoke), rise (px/s2)
+  const slept = f32();                        // time it went to sleep (heaps.js bakes the old sleepers)
+  const gen = new Uint8Array(MAX), hits = new Uint8Array(MAX);   // pieces of pieces (fragments), hard knocks taken
   const free = [];
   for (let i = MAX - 1; i >= 0; i--) free.push(i);
   const piles = new Map();
@@ -96,7 +98,7 @@ export function createPhysics(sys, o = {}) {
     const m = MATERIAL_LIST[mat[i]];
     drag[i] = b.drag !== undefined ? b.drag : m.drag;
     onDone[i] = b.onDone || null;
-    texs[i] = b.tex || null; brittle[i] = b.brittle ? 1 : 0; glow[i] = b.glow || 0; lift[i] = b.lift === undefined ? 26 : b.lift;
+    texs[i] = b.tex || null; brittle[i] = b.brittle ? 1 : 0; gen[i] = b.gen || 0; hits[i] = 0; glow[i] = b.glow || 0; lift[i] = b.lift === undefined ? 26 : b.lift;
     state[i] = 1; awake++;
     const L = bucketFor(z[i]);
     bucketOf[i] = L;
@@ -104,10 +106,11 @@ export function createPhysics(sys, o = {}) {
     return i;
   }
 
-  function remove(i) {
+  function remove(i, keepPile) {
     if (state[i] === 0) return;
     if (state[i] === 1) awake--; else asleep--;
-    unpile(i);
+    if (!keepPile) unpile(i);
+    pileH[i] = 0;
     state[i] = 0;
     const s = sprites[i];
     if (s) s.layer.remove(s);
@@ -128,7 +131,7 @@ export function createPhysics(sys, o = {}) {
   }
 
   function sleep(i) {
-    state[i] = 2; awake--; asleep++;
+    state[i] = 2; awake--; asleep++; slept[i] = time;
     vx[i] = vy[i] = vz[i] = va[i] = 0;
     // raise the pile under it by its thickness (so the next pieces land on top)
     const key = Math.floor(x[i] / PILE) * 65536 + Math.floor(z[i] / PILE);
@@ -231,6 +234,8 @@ export function createPhysics(sys, o = {}) {
           if (impact > 140 && m.spark && sys.rnd() < 0.3) sys._clink(x[i], gy, z[i], m);
           // a brittle chunk that lands hard breaks up into pieces (index.js)
           if (texs[i] && brittle[i] && impact > 150 && sys._shatter(i, impact)) continue;
+          // a piece that lands hard breaks into smaller ones by its material (index.js fragment)
+          if (!texs[i] && kind[i] === 0 && impact > 230 && sys._fragment && sys._fragment(i, impact)) continue;
         }
         // sliding friction while in contact; settle on a side
         const k = Math.exp(-m.friction * 10 * h);
@@ -303,8 +308,17 @@ export function createPhysics(sys, o = {}) {
     /** everything about body i (null if free) */
     body(i) {
       return state[i] ? { x: x[i], y: y[i], z: z[i], vx: vx[i], vy: vy[i], vz: vz[i], a: a[i], va: va[i], hw: hw[i], hh: hh[i], mat: mat[i],
-        tex: texs[i], texelWorld: scale0[i], kind: kind[i] } : null;
+        tex: texs[i], texelWorld: scale0[i], kind: kind[i], cell: cell[i], asleep: state[i] === 2, slept: slept[i], gen: gen[i], hits: hits[i] } : null;
     },
+    /** count a hard knock on body i (metal bends at the first, comes apart at the next); returns the count */
+    knock(i) { return state[i] ? ++hits[i] : 0;
+    },
+    /** bodies within r of (X, Y, Z), at most n (crush) */
+    near(X, Y, Z, r, n) { const out = [], r2 = r * r; for (let i = 0; i < MAX && out.length < n; i++) { if (!state[i] || kind[i] !== 0) continue; const dx = x[i] - X, dy = y[i] - Y, dz = z[i] - Z; if (dx * dx + dy * dy + dz * dz <= r2) out.push(i); } return out; },
+    /** the debris layer body i is drawn on */
+    layerOf(i) { return state[i] && bucketOf[i] ? bucketOf[i].layer : null; },
+    /** debris pieces of the atlas asleep for at least `age` seconds, at most n (heaps.js) */
+    sleepers(age, n) { const out = []; for (let i = 0; i < MAX && out.length < n; i++) if (state[i] === 2 && kind[i] === 0 && !texs[i] && time - slept[i] >= age) out.push(i); return out; },
     /** live chunks (bodies with a texture of their own), oldest first */
     chunks() { const out = []; for (let i = 0; i < MAX; i++) if (state[i] && texs[i]) out.push(i); return out.sort((p, q) => born[p] - born[q]); },
     vel(i, X, Y, Z) { vx[i] = X; vy[i] = Y; vz[i] = Z; },

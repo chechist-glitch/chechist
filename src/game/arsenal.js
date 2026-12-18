@@ -4,7 +4,8 @@
 //
 //   const id = game.arsenal.register({
 //     id: 'arpon', key: '7', name: 'ARPÓN', glyph: '銛',
-//     fire(ctx)          trigger pressed                     ctx = { game, aim: [dx, dy], x, y, z, facing, t }
+//     fire(ctx)          trigger pressed     ctx = { game, aim: [dx, dy], target: { x, y, z, hit }, x, y, z, facing, t }
+//     alt(ctx)           secondary (right mouse button); without it the game's secondary runs (game.secondary)
 //     hold(dt, ctx)      every step while the trigger is held (charge, beam, magnet)
 //     release(ctx)       trigger let go
 //     update(dt, ctx)    every step whether active or not (what is still flying, swinging, falling)
@@ -13,9 +14,12 @@
 //   game.arsenal.select('arpon' | index)   game.arsenal.next(+1 | -1)   game.arsenal.active   game.arsenal.list
 //
 // CONTROLS: the digit of an entry picks it (the same digit again goes back to the carbine); the mouse wheel, Tab
-// (next) and Q (previous), gamepad RB / LB walk the list. Keys agreed between the sessions: 1..6 the powers of
-// src/destruct/powers.js, 7 8 9 0 the physical weapons; more entries are reached with the wheel.
-// AIM: horizontal towards the facing; holding UP aims 55 degrees up, holding DOWN in the air 45 degrees down.
+// (next) and Q (previous), gamepad RB / LB walk the list. Keys agreed between the sessions: 0 the carbine, 1..6 the
+// powers of src/destruct/powers.js, 7 8 9 the physical weapons; more entries are reached with the wheel.
+// AIM (ctx.aim, from the hand) and TARGET (ctx.target, the point of the world under the sight, at the depth of what
+// is there; hit = what is there, or null): with the mouse or the right stick (aim.js) wherever the sight is; with
+// the keys only, towards the facing, UP held aims 55 degrees up, DOWN in the air 45 degrees down, and the target is
+// 260 px along that line.
 // HUD: one line at the bottom left, the active entry lit (DOM, pointer-events none; hud: false hides it).
 
 const AIM_UP = 55 * Math.PI / 180, AIM_DOWN = -45 * Math.PI / 180;
@@ -25,16 +29,16 @@ const AIM_UP = 55 * Math.PI / 180, AIM_DOWN = -45 * Math.PI / 180;
  * @param {{hud?: boolean}} [o]
  */
 export function createArsenal(game, o = {}) {
-  const list = [{ id: 'carabina', key: null, name: 'CARABINA', glyph: '銃', carbine: true }];
+  const list = [{ id: 'carabina', key: '0', name: 'CARABINA', glyph: '銃', carbine: true }];
   let active = 0, hud = null;
-  const ctx = { game, aim: [1, 0], x: 0, y: 0, z: 0, facing: 1, t: 0 };
+  const ctx = { game, aim: [1, 0], target: { x: 0, y: 0, z: 0, hit: null }, x: 0, y: 0, z: 0, facing: 1, t: 0 };
 
   function drawHud() {
     if (!hud) return;
     hud.innerHTML = list.map((w, i) => {
       const on = i === active;
-      const key = w.key === null || w.key === undefined ? '' : w.key + ' ';
-      return `<span style="padding:2px 6px;margin-right:3px;border:1px solid ${on ? '#ffd27a' : 'transparent'};color:${on ? '#fff3d6' : '#8a9a8a'};${on ? 'text-shadow:0 0 6px #ffb347;' : ''}">${key}${w.glyph || ''} ${w.name}</span>`;
+      const label = [w.key, w.glyph, w.name].filter((s) => s !== null && s !== undefined && s !== '').join(' ');
+      return `<span style="padding:2px 6px;margin-right:3px;border:1px solid ${on ? '#ffd27a' : 'transparent'};color:${on ? '#fff3d6' : '#8a9a8a'};${on ? 'text-shadow:0 0 6px #ffb347;' : ''}">${label}</span>`;
     }).join('');
   }
   if (o.hud !== false && typeof document !== 'undefined') {
@@ -83,12 +87,19 @@ export function createArsenal(game, o = {}) {
       if (A.next.pressed) arsenal.next(1);
       if (A.prev.pressed) arsenal.next(-1);
       if (input.wheel) arsenal.next(input.wheel > 0 ? 1 : -1);
-      // the context of this step: where the hand is and where it points
-      const ang = A.up.held ? AIM_UP : (A.down.held && !p.grounded ? AIM_DOWN : 0);
+      // the context of this step: where the hand is, where it points, what is under the sight
       ctx.facing = p.facing || 1;
-      ctx.aim[0] = Math.cos(ang) * ctx.facing; ctx.aim[1] = Math.sin(ang);
       const m = game.avatar.muzzle(p);
       ctx.x = m[0]; ctx.y = m[1]; ctx.z = game.rooms ? game.rooms.z : 0; ctx.t = t;
+      const aim = game.aim;
+      if (aim && aim.active && p.aimAng !== null && p.aimAng !== undefined) {
+        ctx.aim[0] = Math.cos(p.aimAng); ctx.aim[1] = Math.sin(p.aimAng);
+        Object.assign(ctx.target, aim.target);
+      } else {
+        const ang = A.up.held ? AIM_UP : (A.down.held && !p.grounded ? AIM_DOWN : 0);
+        ctx.aim[0] = Math.cos(ang) * ctx.facing; ctx.aim[1] = Math.sin(ang);
+        Object.assign(ctx.target, { x: ctx.x + ctx.aim[0] * 260, y: ctx.y + ctx.aim[1] * 260, z: ctx.z, hit: null });
+      }
       const w = list[active];
       if (!w.carbine) {
         const sh = A.shoot, live = p.control && enabled;
@@ -96,6 +107,11 @@ export function createArsenal(game, o = {}) {
         if (sh.held && live && w.hold) w.hold(dt, ctx);
         if (sh.released && w.release) w.release(ctx);
         if (sh.held || sh.pressed) p.aim = 0;              // the arms come up as for the carbine
+      }
+      // secondary (right mouse button): the active entry's, else the game's (a grenade at the sight)
+      if (A.alt.pressed && p.control && enabled) {
+        if (w.alt) w.alt(ctx); else if (game.secondary) game.secondary(ctx);
+        p.aim = 0;
       }
       for (const e of list) if (e.update) e.update(dt, ctx);
     },

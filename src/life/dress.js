@@ -8,17 +8,18 @@
 //   in front    between the glass and the kit's first card, against the side walls (never in the doorway): a fish
 //               tank, claw machines, fridges, crates, boxes, rubbish, plants - big and out of focus, framing the room
 //   life        people at the room's spots and a few more, a cat, screens and LEDs animated, steam, fish, a fan
-// and LIGHT with contrast: while the player is inside, the room's own lamps go down (roomDim), the ambient goes down,
-// the kit's glow a little, and small coloured lights come on where the things glow (neon, screens, the fridge, the
-// burner, the fish tank): pools of colour and corners in shadow instead of a room flooded with light.
+// and LIGHT with contrast: while the player is inside, small coloured lights come on where the things glow (neon,
+// screens, the fridge, the burner, the fish tank), the ambient and the kit's glow go down, there is no rain between
+// the lens and the room, less bloom and a little more contrast: pools of colour and corners in shadow instead of a
+// room flooded with light. The fog, the haze, the exposure, the room's lamps and the dimming of the street belong to
+// the game (src/game/rooms.js, game.rooms.tune): this module only sets their values (insideLight, dimStreet).
 //
 //   attachDress(engine, game, opts) -> { dressings, dress(built), show(d, on), stats(), tune }
 //     game: createGame (src/game/game.js): game.rooms.built (the rooms, every card on a layer at its own depth) and
 //           game.bus ('enter' / 'exit'). A room is dressed the FIRST time the player goes in (nothing is built for a
 //           room never entered); its dressing shows while the player is in it, or going in / out, and hides after.
 //     opts: { people } an existing people system (installLife().systems.people); without it one is made (atlas
-//           only, no crowd: installPeople(..., { street: false })); { streetRooms } info.rooms of buildMarket (the
-//           street's copy of every room, hidden while inside); { tune } see DRESS_TUNE.
+//           only, no crowd: installPeople(..., { street: false })); { tune } see DRESS_TUNE.
 // Deterministic (seeded per shop). Cost while inside: 12-20 small layers (one draw each), 3-6 small lights; measured in
 // the bar at 1920x804 on an RTX 2080 Ti: +0.2 .. 0.6 ms (16.5 ms against 16.3 without).
 
@@ -29,16 +30,17 @@ import { installPeople } from './people.js';
 const FAC = 38.4, CAM_D = 384;
 const P = (z) => CAM_D / (CAM_D + z);
 export const DRESS_TUNE = {
-  /** room lamps of the kit while inside (x intensity; light 0, the spill onto the pavement, is left alone) */
-  roomDim: 0.4,
-  /** scene ambient while inside (x) */
-  ambient: 0.35,
-  /** the glow of the kit's cards while inside (x sprite emissive) */
-  cardGlow: 0.85,
+  /** the room's lamps while inside (game.rooms.tune.insideLight: the game's default is 0.8) */
+  roomLight: 0.5,
   /** the street lights while inside (game.rooms.tune.dimStreet: the game's default is 0.55) */
   streetDim: 0.35,
-  /** indoors there is no rain between the lens and the room, much less haze and bloom, a little more contrast */
-  rain: 0, fog: 0.3, bloom: 0.65, contrast: 0.08,
+  /** scene ambient while inside (x) */
+  ambient: 0.5,
+  /** the glow of the kit's cards while inside (x sprite emissive) */
+  cardGlow: 0.85,
+  /** indoors there is no rain between the lens and the room, less bloom, a little more contrast (the fog and the
+   *  haze inside are the game's: game.rooms.tune.insideFog / insideHaze) */
+  rain: 0, bloom: 0.65, contrast: 0.08,
   /** seconds of the blend between the street look and the room look */
   blend: 0.6,
   /** keep a room's dressing visible from the street once built */
@@ -69,7 +71,7 @@ export function attachDress(engine, game, opts = {}) {
     const X0 = Math.round(slot.roomX0), X1 = Math.round(slot.roomX1), W = X1 - X0, D = room.info.depth;
     const H = room.info.storeys > 1 ? 166 : 92, walkZ = room.walk.zRel, seed = 101 + (slot.id ? +slot.id.replace(/\D/g, '') : 0) * 37;
     const dx0 = room.door.x - 12, dx1 = room.door.x + room.door.w + 12;
-    const d = { b, layers: new Map(), sprites: [], names: [], lights: [], plumes: [], updates: [], people: [], dim: [], glow: [] };
+    const d = { b, layers: new Map(), sprites: [], names: [], lights: [], plumes: [], updates: [], people: [], glow: [] };
     const band = (zRel) => {
       zRel = Math.max(2, Math.min(D - 1, Math.round(zRel)));
       if (!d.layers.has(zRel)) d.layers.set(zRel, scene.addLayer({ name: `dress:${slot.id}:${zRel}`, z: FAC + zRel, lit: true }));
@@ -229,16 +231,7 @@ export function attachDress(engine, game, opts = {}) {
       }
     }
 
-    // ---------------------------------------------------------------------------------- the street's copy
-    // buildMarket places every room on the facade layer too (placeRoom through the atlas: sprites tagged room = id,
-    // 3 lights). The game builds its own copy on layers at their depths, and the street's one, painted in front of all
-    // of them, would cover the room, its things and the player: it is hidden (and its lights off) while inside.
-    const F = scene.layers.find((L) => L.name === 'facade');
-    d.copy = F ? F.sprites.filter((sp) => sp.room === slot.id) : [];
-    const sr = (opts.streetRooms || []).find((r) => r.id === slot.id);
-    d.copyLights = sr && Array.isArray(sr.lights) ? sr.lights.map((l) => [l, l.enabled]) : [];
-    // ---------------------------------------------------------------------------------- the room's own lamps
-    d.dim = b.lights.slice(1).map((l) => [l, l.intensity]);
+    // ---------------------------------------------------------------------------------- the glow of the kit's cards
     d.glow = b.sprites.map((s) => [s, s.emissive]);
     for (const L of d.layers.values()) L.visible = false;
     for (const pl of d.plumes) pl.enabled = false;
@@ -253,8 +246,6 @@ export function attachDress(engine, game, opts = {}) {
     for (const l of d.lights) l.enabled = on;
     for (const pl of d.plumes) pl.enabled = on;
     for (const per of d.people) per.hidden = !(on || tune.street);
-    for (const sp of d.copy) sp.visible = !on;
-    for (const [l, e0] of d.copyLights) l.enabled = on ? false : e0;
   }
 
   // ----------------------------------------------------------------------------------------------- the look
@@ -262,20 +253,19 @@ export function attachDress(engine, game, opts = {}) {
   // street). The street's values are taken when the blend starts and put back exactly when it ends.
   const post = engine.post;
   let look = 0, base = null, lit = null;
-  if (game.rooms.tune) game.rooms.tune.dimStreet = tune.streetDim;
+  if (game.rooms.tune) Object.assign(game.rooms.tune, { dimStreet: tune.streetDim, insideLight: tune.roomLight });
   function applyLook(a) {
     const k = (v, f) => v * (1 - a * (1 - f));
     scene.rain.intensity = k(base.rain, tune.rain);
     post.splashes = k(base.splashes, tune.rain); post.rainCurtains = k(base.curtains, tune.rain);
-    scene.fog.density = k(base.fog, tune.fog);
     post.bloom = k(base.bloom, tune.bloom); post.contrast = base.contrast + tune.contrast * a;
     scene.ambient.sky = base.sky.map((c) => k(c, tune.ambient)); scene.ambient.ground = base.ground.map((c) => k(c, tune.ambient));
-    if (lit) { for (const [l, i0] of lit.dim) l.intensity = k(i0, tune.roomDim); for (const [sp, e0] of lit.glow) sp.emissive = k(e0, tune.cardGlow); }
+    if (lit) for (const [sp, e0] of lit.glow) sp.emissive = k(e0, tune.cardGlow);
   }
   function blendLook(dt) {
     const ph = game.rooms.phase, target = ph === 'entering' || ph === 'inside' ? 1 : 0;
     if (target && !base) {
-      base = { rain: scene.rain.intensity, splashes: post.splashes || 0, curtains: post.rainCurtains || 0, fog: scene.fog.density, bloom: post.bloom,
+      base = { rain: scene.rain.intensity, splashes: post.splashes || 0, curtains: post.rainCurtains || 0, bloom: post.bloom,
         contrast: post.contrast, sky: scene.ambient.sky.slice(), ground: scene.ambient.ground.slice() };
     }
     if (target && active) lit = active;

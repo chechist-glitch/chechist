@@ -360,7 +360,7 @@ export function createEngine(canvas, opts = {}) {
      *              Per sprite: sprite.gap opens the same gaps for one sprite only and leaves its dz alone
      *              (factor explode x (1 + gap); see scene.js and piece.gap in src/art/city/core.js)
      */
-    volumes: { enabled: true, step: 1, maxSlices: QUALITY.high.maxSlices, bump: 0.25, sideTint: [0.60, 0.58, 0.66], sideGlow: 0.6, explode: 1 },
+    volumes: { enabled: true, step: 1, maxSlices: QUALITY.high.maxSlices, bump: 0.25, sideTint: [0.50, 0.48, 0.58], sideGlow: 0.5, explode: 1 },
     /** when true the engine may lower / raise quality.scale to hold the frame rate (stage E2; stored only for now) */
     autoQuality: false,
     /** look parameters, plain tweakable numbers. exposure: linear gain before the tonemap; rim / specular: global

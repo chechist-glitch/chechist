@@ -2,12 +2,15 @@
 // placeholder weapon and the twelve shops of the street, each with its walk-in room (makeRoom of the interiors kit,
 // ref/interiores/CONTRATO.md).
 //
-// Controls: A / D or arrows walk, Shift runs, Space / K jumps, J / X / mouse shoots, S / down crouches,
-//           W / up at a shop door goes in, S / down at the door comes out. Gamepad: stick, A, X / RT, B / LT.
-//           (dev) E = test explosion in front of the player. G / gamepad Y throws a grenade (src/destruct/game.js).
-//           ARSENAL (src/game/arsenal.js): 1..6 the POWERS (src/destruct/powers.js), 7 8 9 0 the physical weapons,
-//           the same digit again = the carbine; mouse wheel, Tab / Q, gamepad RB / LB walk the list; the trigger
-//           fires the active one. UP aims up, DOWN in the air aims down.
+// Controls (H shows / hides a help panel): A / D or arrows walk, Shift runs, Space / K jumps, S / down crouches.
+//           MOUSE AIMS (src/game/aim.js): the sight follows it, the player turns to it, the left button fires the
+//           active weapon or power at it (held: charge), the right button throws a grenade to the point under it.
+//           E (or W / up) at a shop door goes in, E (or S / down) at the door comes out.
+//           ARSENAL (src/game/arsenal.js): 0 the carbine, 1..6 the POWERS (src/destruct/powers.js), 7 8 9 the
+//           physical weapons (src/game/physical.js), the wave and the saw on the wheel; the same digit again = the
+//           carbine; mouse wheel, Tab / Q walk the list. Keys only: UP aims up, DOWN in the air aims down.
+//           Gamepad: left stick, A jump, X / RT fire, B / LT run, right stick aims, RB / LB weapons, Y grenade.
+//           G throws a grenade at the shop in front (src/destruct/game.js). (dev) T = test explosion.
 //
 // URL parameters
 //   x=<world x>|door|door:<shop id>   start position (default 620; door = a little left of the bar's door)
@@ -131,11 +134,21 @@ function main() {
     bounds: { x0: x0 + 200, x1: x1 - 200 },
   });
   const destruct = attachDestruction(engine, game);     // the street breaks (bullets, grenades, explosions)
-  // the powers go into the arsenal (their own keys and HUD off: the arsenal picks and fires them)
-  const powers = attachPowers(engine, game, destruct, { keys: false, hud: false });
-  powers.list.forEach((pw, i) => game.arsenal.register({ id: 'poder' + (i + 1), key: pw.key, name: pw.name, glyph: pw.glyph, fire: () => powers.use(i + 1) }));
-  const gear = attachPhysicalWeapons(engine, game, destruct);   // 7 harpoon, 8 magnet, 9 hammer, 0 wave, (wheel) saw
-  const dress = attachDress(engine, game, { streetRooms: info.rooms });   // the rooms dressed: things, life, light (src/life/dress.js)
+  // the powers register themselves in the arsenal (1..6; their own picker, keys and HUD stay off)
+  if (!game.arsenal) throw new Error('play: the game has no arsenal');
+  const powers = attachPowers(engine, game, destruct, { arsenal: true });
+  const gear = attachPhysicalWeapons(engine, game, destruct);   // 7 harpoon, 8 magnet, 9 hammer; wave and saw on the wheel
+  // the sight finds what is under it at its own depth (the nearest destructible texel along the view ray)
+  game.aim.pick = (cx, cy) => destruct.destruct.pick(cx, cy);
+  // right button: a grenade lobbed to the point under the sight, going off where it lands
+  game.secondary = (c) => {
+    const T = c.target, hx = c.x, hy = c.y, hz = c.z - 2;
+    const d = Math.hypot(T.x - hx, T.y - hy), tf = Math.max(0.45, Math.min(1.1, d / 520)), G = 412;
+    destruct.destruct.throwGrenade({ x: hx, y: hy, z: hz, vx: (T.x - hx) / tf, vy: (T.y - hy) / tf + 0.5 * G * tf, vz: (T.z - hz) / tf,
+      fuse: tf + 0.6, contact: true, energy: destruct.grenade.energy, radius: destruct.grenade.radius });
+    game.cameraHit({ shake: 0.06, zoom: 0.01 });
+  };
+  const dress = attachDress(engine, game);      // the rooms dressed: things, life, light (src/life/dress.js)
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
   if (script && PICKS[script]) {
@@ -143,7 +156,7 @@ function main() {
     game.abilities.push({ name: 'picks', update() { while (picks.length && picks[0][0] <= game.time) game.arsenal.select(picks.shift()[1]); } });
   }
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'KeyE') { const p = game.player; game.weapon.explode(p.x + p.facing * 60, 20); }
+    if (e.code === 'KeyT') { const p = game.player; game.weapon.explode(p.x + p.facing * 60, 20); }
   });
 
   function layout() {

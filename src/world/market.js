@@ -31,13 +31,15 @@ import { createPlacer } from './atlas.js';
 import { stripGround, planGround, buildGroundStorey, slotRecord } from './storefront.js';
 import { makeRoom, placeRoom } from '../art/city/interiors.js';
 import { floorSlots, placeFloorRoom } from '../art/city/floors.js';
+import { linkSupports, makeFoundation } from '../art/city/structure.js';
 import { makeNewsBox, makeVendingBox, makeBikeRack, makeCardboard, makeLitter } from './clutter.js';
 import { makeBuilding, GROUND_H, FLOOR_H } from '../art/city/buildings.js';
 import { flattenPiece, pieceFx, LIGHT, M } from '../art/city/core.js';
 import { makeShaft, makeSkybridge, makeGlowDot } from '../art/city/towers.js';
 import { makeSkyline, makeTower, makeMegablock, makeGiantAd } from '../art/city/skyline.js';
 import { makeAdPanel } from '../art/city/signs.js';
-import { makeCableSpan, makeLaundryLine } from '../art/city/attachments.js';
+import { makeCableSpan, makeLaundryLine, makeGallery, makeMetalStair } from '../art/city/attachments.js';
+import { makeRoofSet, ROOF_DZ } from '../art/city/roofs.js';
 import {
   makeLampPost, makeBollard, makeBin, makeHydrant, makeRubbishPile, makeDebris, makeCrates, makePallet,
   makeVendingMachine, makePottedPlant, makeStreetTree, makeFoodStall, makeStoolSet, makeMarketTable,
@@ -179,7 +181,10 @@ function haze(sd, rgb, k, kb, e) {
  * @param {Object} engine  from createEngine
  * @returns {Object} { camera, bounds, shots, anchors, shops, cutaways, doors, lanes, rooms, floors, placeFloorRoom }
  *          floors: one record per storey and stretch of facade of every front building (floors.js floorSlots);
- *          placeFloorRoom(engine, floor, o): builds the room behind that storey on demand -> { sprites, pieces, remove() }
+ *          placeFloorRoom(engine, floor, o): builds the room behind that storey and the structure inside its walls,
+ *          on demand -> { sprites, pieces, structure, remove() }; foundations: the cimiento-<building> band of every
+ *          front building (always there); climb: [{ kind: 'ladder'|'ledge'|'pipe'|'fireEscape'|'wall', x0, x1, y0, y1, z }]
+ *          what can be grabbed or climbed; platforms: [{ x0, x1, y, z, kind }] what can be stood on (world px)
  */
 export function buildMarket(engine) {
   const scene = engine.scene;
@@ -302,23 +307,34 @@ export function buildMarket(engine) {
     while (k > 0 && Math.min(...flattenPiece(b, undefined, k).map((n) => n.dz)) + dz0 < FACADE_FRONT) k = Math.max(0, +(k - 0.05).toFixed(2));
     return k;
   };
-  const front = [], shops = [], rooms = [], cutaways = [], doors = [], floors = [];
+  const front = [], shops = [], rooms = [], cutaways = [], doors = [], floors = [], foundations = [];
+  // for the climber (src/game): what can be grabbed or climbed, and what can be stood on up there (world px)
+  const climb = [], platforms = [];
+  // the foundation band of a front building: at ground level, hidden behind its ground storey, it stays when all falls
+  const foundation = (id, u0, W) => {
+    const h = A.place(facade, makeFoundation(id, W), u0, 0, { dz: 3, lights: false, each: () => ({ tags: { foundation: id } }) });
+    foundations.push({ id: 'cimiento-' + id, building: id, x0: u0 / pF, x1: (u0 + W) / pF, sprites: h.sprites });
+  };
   // the storeys of a front building, plinth and shaft (descriptions only: placeFloorRoom builds one on demand)
-  const addFloors = (id, u0, W, nBase, tw, doubles) => {
+  // the leaves of the walls (structure.js): the facade's bond kind and the inner leaf, by plinth style / shaft style
+  const WALL_OF = { tenement: ['panel', 'ladrillo'], tile: ['azulejo', 'bloque'], workshop: ['chapa', 'bloque'], galeria: ['azulejo', 'ladrillo'],
+    plaster: ['enfoscado', 'ladrillo'], glass: ['vidrio', 'panel'], panel: ['panel', 'bloque'], loggia: ['panel', 'bloque'], ribbon: ['vidrio', 'panel'], curtain: ['vidrio', 'panel'] };
+  const wallOf = (style) => { const [skin, inner] = WALL_OF[style] || ['panel', 'bloque']; return { skin, inner }; };
+  const addFloors = (id, u0, W, nBase, tw, doubles, style) => {
     const K = FLOOR_KINDS_OF[id] || FLOOR_KINDS_OF.closer;
     floors.push(...floorSlots({ id: id + '-base', building: id, x0: u0 / pF, x1: (u0 + W) / pF, y: GROUND_H / pF, floorH: FLOOR_H / pF, floors: nBase,
-      zFacade: LAYER_Z.facade, depth: 150, kinds: (f, r) => K.first[f - 1] || r.pick(K.base), skip: (f) => (f === 1 ? doubles : null) }));
+      zFacade: LAYER_Z.facade, depth: 150, kinds: (f, r) => K.first[f - 1] || r.pick(K.base), skip: (f) => (f === 1 ? doubles : null), wall: wallOf(style) }));
     let next = nBase + 1;
     tw.segs.forEach((s, i) => {
       floors.push(...floorSlots({ id: id + '-t' + i, building: id, x0: s.x0 / pF, x1: s.x1 / pF, y: s.y0 / pF, floorH: (s.floorH || FLOOR_H) / pF, floors: s.floors,
-        zFacade: LAYER_Z.facade + s.dz, depth: 140, firstFloor: next, kinds: K.tower }));
+        zFacade: LAYER_Z.facade + s.dz, depth: 140, firstFloor: next, kinds: K.tower, wall: wallOf(s.style) }));
       next += s.floors;
     });
   };
   let u = FRONT_U0, nShop = 0;
   const tower = (d, b, u0, k) => {
     const t = d.tower;
-    const sh = makeShaft(d.seed + 3, { w: t.x1 - t.x0, floors: t.floors, styles: t.styles, usedText, gap: 0.55, lit: 0.6 });
+    const sh = makeShaft(d.seed + 3, { w: t.x1 - t.x0, floors: t.floors, styles: t.styles, usedText, gap: 1, lit: 0.6, ads: 0.9, signs: 3 });
     const y0 = b.h - 8;
     const keep = strongest(sh, k, (l) => l.tag === 'sign');
     const r = A.place(facade, sh, u0 + t.x0, y0, { dz: t.dz, lights: keep, lightGain: 1.5, radiusGain: 2.6, castShadow: false });
@@ -328,7 +344,10 @@ export function buildMarket(engine) {
       const sg = sh.info.segments[h.seg];
       A.add(facade, h.sd, { x: u0 + t.x0 + sg.x0 + h.x, y: y0 + sg.y1 - h.y, ax: h.sd.w / 2, ay: 0, dz: t.dz + sg.dz - 14, blend: 'add', holo: 1, emissive: 1.25, order: 2 });
     }
-    return { x0: u0 + t.x0, x1: u0 + t.x1, top: y0 + sh.info.h, segs: sh.info.segments.map((s) => ({ x0: u0 + t.x0 + s.x0, x1: u0 + t.x0 + s.x1, y0: y0 + s.y0, y1: y0 + s.y1, dz: t.dz + s.dz, floors: s.floors, floorH: sh.info.floorH })), dz: t.dz };
+    const zT = LAYER_Z.facade + t.dz;
+    for (const c of sh.info.climb) climb.push({ kind: c.kind, x0: (u0 + t.x0 + c.x0) / pF, x1: (u0 + t.x0 + c.x1) / pF, y0: (y0 + c.y0) / pF, y1: (y0 + c.y1) / pF, z: zT + c.dz });
+    for (const c of sh.info.platforms) platforms.push({ kind: c.kind, x0: (u0 + t.x0 + c.x0) / pF, x1: (u0 + t.x0 + c.x1) / pF, y: (y0 + c.y) / pF, z: zT + c.dz });
+    return { x0: u0 + t.x0, x1: u0 + t.x1, top: y0 + sh.info.h, segs: sh.info.segments.map((s) => ({ x0: u0 + t.x0 + s.x0, x1: u0 + t.x0 + s.x1, y0: y0 + s.y0, y1: y0 + s.y1, dz: t.dz + s.dz, floors: s.floors, floorH: sh.info.floorH, style: s.style })), dz: t.dz };
   };
   for (const d of FRONT) {
     if (d.alley) u += d.alley;
@@ -358,7 +377,8 @@ export function buildMarket(engine) {
     }
     const tw = tower(d, b, u, d.id === 'b1' || d.id === 'b3' || d.id === 'b5' ? 1 : 0);
     front.push({ ...d, u0: u, u1: u + W, x0: u / pF, x1: (u + W) / pF, h: b.h, tower: tw });
-    addFloors(d.id, u, W, b.info.floors - 1, tw, segs.filter((g) => g.t === 'slot' && g.h > GROUND_H).map((g) => [(u + g.x) / pF, (u + g.x + g.w) / pF]));
+    foundation(d.id, u, W);
+    addFloors(d.id, u, W, b.info.floors - 1, tw, segs.filter((g) => g.t === 'slot' && g.h > GROUND_H).map((g) => [(u + g.x) / pF, (u + g.x + g.w) / pF]), d.style);
     u += W;
   }
   // the closer on the left (beyond the frames of the static views): a plain plinth with its kit ground storey
@@ -368,8 +388,12 @@ export function buildMarket(engine) {
     const u0 = FRONT_U0 - b.w;
     A.place(facade, b, u0, 0, { lights: strongest(b, 2, (l) => l.tag === 'shop' || l.tag === 'sign'), radiusGain: 1.4, gap: gapFor(b) });
     front.unshift({ ...d, u0, u1: FRONT_U0, x0: u0 / pF, x1: FRONT_U0 / pF, h: b.h, tower: tower(d, b, u0, 0) });
-    addFloors('closer', u0, b.w, b.info.floors - 1, front[0].tower, []);
+    foundation('closer', u0, b.w);
+    addFloors('closer', u0, b.w, b.info.floors - 1, front[0].tower, [], d.style);
   }
+  linkSupports(floors);
+  // the floor line of every upper storey is a ledge to grab (one storey = 74 px)
+  for (const f of floors) climb.push({ kind: 'ledge', x0: f.x0, x1: f.x1, y0: f.y0 - 4, y1: f.y0, z: f.zFacade });
   const F = (id) => front.find((f) => f.id === id);
   const alley = { x0: F('b2').x1, x1: F('b3').x0 };
   const alleyMid = (alley.x0 + alley.x1) / 2;
@@ -414,6 +438,39 @@ export function buildMarket(engine) {
     .forEach(([X, Y, w, f], i) => span(wiresMid, 60 + i, X, Y, w, { n: 2, drop: 22, festoon: f || undefined, shoes: i === 3 }));
   [[60, 215, 260, 'mixed'], [520, 205, 250, false], [880, 220, 260, 'warm'], [1260, 210, 250, false]]
     .forEach(([X, Y, w, f], i) => span(wiresNear, 80 + i, X, Y, w, { n: 2, drop: 26, festoon: f || undefined, lamp: !f && i === 1 }));
+
+  // ---- the second level over the street: galleries on posts at the first floor of three plinths, the metal stairs
+  //      that climb to them, a stall up there with its light
+  {
+    const pP = P(props.z), GAL_Y = 104;
+    [['b0', 0.06, 0.66, 0.34, 'noodles'], ['b3', 0.12, 0.92, 0.6, 'grill'], ['b5', 0.04, 0.9, null, null]].forEach(([id, a, z, sx, kind], i) => {
+      const f = F(id), X0 = f.x0 + (f.x1 - f.x0) * a, X1 = f.x0 + (f.x1 - f.x0) * z;
+      const gal = makeGallery(310 + i, { w: (X1 - X0) * pP, h: GAL_Y * pP });
+      put(props, gal, X0, 0, { lights: strongest(gal, 1), dz: -6 });
+      const left = i !== 1, stX = left ? X0 - 70 / pP : X1;
+      put(props, makeMetalStair(320 + i, { h: GAL_Y * pP, w: 70, side: left ? 'right' : 'left' }), stX, 0, { lights: false, dz: -6 });
+      platforms.push({ kind: 'pasarela', x0: X0, x1: X1, y: GAL_Y, z: props.z - 6 });
+      climb.push({ kind: 'fireEscape', x0: stX, x1: stX + 70 / pP, y0: 0, y1: GAL_Y, z: props.z - 6 });
+      climb.push({ kind: 'ledge', x0: X0, x1: X1, y0: GAL_Y - 4, y1: GAL_Y, z: props.z - 6 });
+      if (kind) { const st = makeFoodStall(330 + i, { kind, w: 96 }); put(props, st, X0 + (X1 - X0) * sx, GAL_Y, { lights: strongest(st, 1), dz: -10 }); }
+    });
+  }
+
+  // ---- high up: a rooftop set on every front tower (antennas, water tanks, AC cages, beacons, now and then a
+  //      billboard), laundry lines and cables strung between the shafts
+  front.forEach((f, i) => {
+    const t = f.tower, last = t.segs[t.segs.length - 1];
+    const roof = makeRoofSet(500 + i, { w: Math.max(80, last.x1 - last.x0 - 16), density: 0.85, billboard: i % 3 === 1 });
+    A.place(facade, roof, last.x0 + 8, t.top - 6, { dz: last.dz + ROOF_DZ, lights: strongest(roof, 1), castShadow: false });
+  });
+  front.slice(0, -1).forEach((f, i) => {
+    const X0 = f.tower.x1 / pF, X1 = front[i + 1].tower.x0 / pF, pH = P(wiresHigh.z);
+    if (X1 - X0 < 30) return;
+    [470, 820, 1150].forEach((Y, k) => {
+      if ((i + k) % 2) put(wiresHigh, makeLaundryLine(600 + i * 3 + k, { w: (X1 - X0 + 20) * pH, drop: 8, fill: 0.7 }), X0 - 10, Y, { lights: false });
+      else put(wiresHigh, makeCableSpan(620 + i * 3 + k, { w: (X1 - X0 + 20) * pH, n: 3, drop: 18 }), X0 - 10, Y, { lights: false });
+    });
+  });
 
   // ---- against the facades (props layer, z 16): in front of piers and lobbies, never across a shop opening
   const prop = (piece, X, o = {}) => { const r = put(props, piece, X, 0, { lights: strongest(piece, 1), ...o }); fx.push(...r.fx); return r; };
@@ -593,7 +650,7 @@ export function buildMarket(engine) {
     },
     anchors: { alley: [alleyMid, 0, 60] },
     shops, rooms, lanes: LANES,
-    floors, placeFloorRoom: (eng, fl, o = {}) => placeFloorRoom(eng, fl, { layer: facade, ...o }),
+    climb, platforms, floors, foundations, placeFloorRoom: (eng, fl, o = {}) => placeFloorRoom(eng, fl, { layer: facade, ...o }),
     cutaways: cutaways.map((c) => ({ id: c.id, sprites: c.sprites })),
     doors: doors.map((c) => ({ id: c.id, sprites: c.sprites })),
   };

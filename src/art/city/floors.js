@@ -14,12 +14,15 @@
 //   FLOOR_KINDS
 //   floorSlots(o) -> [{ id, building, floor, x0, x1, y0, y1, zFacade, depth, kind, seed }]   the storeys of a facade
 //   makeFloorRoom(kind, slot, seed) -> { layers: [{piece, x, y, zRel}], lights, planes, spots, walk, info }
-//   placeFloorRoom(engine, slot, o) -> { room, sprites, pieces, grounds, lights, remove() }
+//   placeFloorRoom(engine, slot, o) -> { room, sprites, pieces, grounds, lights, structure, remove() }
+// The structure inside the walls of the storey (columns, beams, slab edge, rebar, pipes, ducts, cables) comes with
+// the room: structure.js, placeFloorStructure.
 
 import { mix } from '../pix.js';
 import { PAL, GLOSS } from '../palette.js';
 import { M, LIGHT, GLOWS, Rng, dim, placePiece, hashStr } from './core.js';
 import { ROOM_KIT } from './interiors.js';
+import { pillarsOf, placeFloorStructure } from './structure.js';
 import { parallax } from '../../constants.js';
 
 const { Card, lit, sil, person, tubeLamp, bulb, poster, tiles, wisps, monitor, capsule, pack, cityScreen, tileTex } = ROOM_KIT;
@@ -280,7 +283,9 @@ const PAINT = {
 // Rooms
 // ---------------------------------------------------------------------------------------------------------
 
-const D_FR = 0.22, D_MD = 0.55;           // depths of the front and middle cards, share of the room's depth
+const D_FR = 0.22, D_MD = 0.55;
+// the room-side finish of the wall by kind (the rest: plaster)
+const FINISH = { vivienda: 'papel', abarrotada: 'papel', hotel: 'papel', karaoke: 'papel', capsulas: 'papel' };           // depths of the front and middle cards, share of the room's depth
 const cache = new Map();
 
 /** The three cards of a kind for a storey w x h (cached: variant = seed % 3). */
@@ -336,7 +341,7 @@ export function makeFloorRoom(kind, slot, seed = 1) {
   const Y0 = slot.y0, H = Math.max(50, Math.round(slot.y1 - slot.y0));
   const D = Math.max(80, Math.min(260, Math.round(slot.depth || 150)));
   const { pieces, spots } = cardsFor(kind, W, H, ((seed % 3) + 3) % 3);
-  const zs = [D, Math.round(D * D_MD), Math.round(D * D_FR)];
+  const zs = [D, Math.round(D * D_MD), Math.max(52, Math.round(D * D_FR))];   // the front card behind the wall leaves (structure.js WALL_DZ)
   const [, ft, ftint, , lname] = LOOK[kind];
   const zF = slot.zFacade === undefined ? 38.4 : slot.zFacade;
   return {
@@ -354,9 +359,12 @@ export function makeFloorRoom(kind, slot, seed = 1) {
  * Build the room of one storey in the scene, on demand.
  * @param {Object} engine  the engine (or its scene)
  * @param {Object} slot  a record of floorSlots() (x0, x1, y0, y1, zFacade, depth, kind, seed)
- * @param {{layer?: Object, light?: boolean}} [o]  layer: where the cards go (default the scene layer 'facade');
- *        light: add the room's one small light (no shadow; default false: the cards glow by themselves)
- * @returns {{room: Object, sprites: Object[], pieces: Object[], grounds: Object[], lights: Object[], remove: Function}}
+ * @param {{layer?: Object, light?: boolean, structure?: boolean, walls?: boolean}} [o]  walls: false = the structure
+ *        without the two leaves of the wall;  layer: where the cards go (default the scene
+ *        layer 'facade'); light: add the room's one small light (no shadow; default false: the cards glow by
+ *        themselves); structure: false = without the structure inside the walls (structure.js)
+ * @returns {{room: Object, sprites: Object[], pieces: Object[], grounds: Object[], lights: Object[], structure: Object|null,
+ *          remove: Function}}  structure: placeFloorStructure() (sprites, pieces, parts); remove() takes both out
  */
 export function placeFloorRoom(engine, slot, o = {}) {
   const scene = engine.scene || engine;
@@ -368,9 +376,11 @@ export function placeFloorRoom(engine, slot, o = {}) {
   for (const s of sprites) s.floorRoom = slot.id;
   const grounds = room.planes.grounds.map((g) => scene.addGround(g));
   const lights = o.light ? room.lights.map((l) => { const spec = { ...l, z: zF + l.zRel }; delete spec.zRel; return scene.addLight(spec); }) : [];
+  const structure = o.structure === false ? null : placeFloorStructure(engine, slot, { layer, walls: o.walls });
   return {
-    room, sprites, pieces: room.layers.map((l) => l.piece), grounds, lights,
+    room, sprites, pieces: room.layers.map((l) => l.piece), grounds, lights, structure,
     remove() {
+      if (structure) structure.remove();
       for (const s of sprites) if (s.layer) s.layer.remove(s);
       for (const g of grounds) {
         g.visible = false;
@@ -386,14 +396,19 @@ export function placeFloorRoom(engine, slot, o = {}) {
  * The storeys of one stretch of facade (a plinth, a segment of a tower shaft), as floor slots. Nothing is built.
  * @param {{id: string, building: string, x0: number, x1: number, y: number, floorH: number, floors: number,
  *          zFacade: number, firstFloor?: number, depth?: number, kinds: string[]|function(number, Rng): string,
- *          seed?: number, skip?: function(number): Array<[number, number]>|null}} o  world px: x0 .. x1 the stretch,
+ *          seed?: number, skip?: function(number): Array<[number, number]>|null, wall?: {skin, inner}}} o  wall: the
+ *        bond kind of the facade (info) and of the inner leaf (structure.js)  world px: x0 .. x1 the stretch,
  *        y the bottom of its first storey, floorH the storey height; kinds: the kinds to draw from (or a function of
  *        the floor number); skip(floor): x ranges of that storey that are something else (a double-height shop)
- * @returns {Object[]} [{ id, building, floor, x0, x1, y0, y1, zFacade, depth, kind, seed }]
+ * @returns {Object[]} [{ id, building, floor, x0, x1, y0, y1, zFacade, depth, kind, seed, pillars, core, wall }]  wall:
+ *          { skin, inner, finish }; pillars:
+ *          the columns of the storey [{ id, x }]; core: 'escalera' | 'ascensor' | null (the same up the stretch).
+ *          structure.js linkSupports(floors) adds supports (the columns under each storey).
  */
 export function floorSlots(o) {
   const out = [];
   const rnd = new Rng(o.seed || hashStr(o.id));
+  const core = [null, 'escalera', 'ascensor'][hashStr(o.id) % 3];
   for (let k = 0; k < o.floors; k++) {
     const floor = (o.firstFloor || 1) + k;
     const kind = typeof o.kinds === 'function' ? o.kinds(floor, rnd) : pick(rnd, o.kinds);
@@ -401,10 +416,16 @@ export function floorSlots(o) {
     // the stretch minus what is something else at this floor
     let spans = [[o.x0, o.x1]];
     for (const [a, b] of (o.skip && o.skip(floor)) || []) spans = spans.flatMap(([s, e]) => (b <= s || a >= e ? [[s, e]] : [[s, a], [b, e]]).filter(([u, v]) => v - u >= 40));
-    spans.forEach(([x0, x1], i) => out.push({
-      id: `${o.id}-p${floor}${spans.length > 1 ? String.fromCharCode(97 + i) : ''}`, building: o.building, floor,
-      x0: +x0.toFixed(1), x1: +x1.toFixed(1), y0, y1, zFacade: o.zFacade, depth: o.depth || 150, kind, seed: rnd.int(1, 999999),
-    }));
+    spans.forEach(([x0, x1], i) => {
+      const rec = {
+        id: `${o.id}-p${floor}${spans.length > 1 ? String.fromCharCode(97 + i) : ''}`, building: o.building, floor,
+        x0: +x0.toFixed(1), x1: +x1.toFixed(1), y0, y1, zFacade: o.zFacade, depth: o.depth || 150, kind, seed: rnd.int(1, 999999),
+        core: spans.length > 1 ? null : core,
+        wall: { skin: (o.wall && o.wall.skin) || null, inner: (o.wall && o.wall.inner) || 'bloque', finish: FINISH[kind] || 'yeso' },
+      };
+      rec.pillars = pillarsOf(rec);
+      out.push(rec);
+    });
   }
   return out;
 }

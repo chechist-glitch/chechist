@@ -101,3 +101,41 @@ agujero en esa planta). El kit está en `src/art/city/floors.js`.
 - Tipos: vivienda, abarrotada, oficina, almacen, hotel, capsulas, taller, servidores, gimnasio, karaoke, cocina,
   escalera y consulta. El tipo encaja con el edificio: en la torre del hotel, habitaciones y cápsulas; encima de
   la clínica, consultas; en el taller, talleres, servidores y almacén.
+
+## Estructura dentro de los muros y cimientos (para Destrucción)
+
+- Cada planta trae su estructura escondida en el grosor del muro, entre la cara de la fachada y la capa delantera
+  de la sala: pilares y vigas de acero, borde de forjado con ferralla, mallazo, tubos de agua y gas, conductos,
+  bandejas y mazos de cables, cajas de registro y, en un tramo de cada tres, un trozo de escalera o de ascensor.
+  El kit está en `src/art/city/structure.js`.
+- Se crea a la vez que la sala, la primera vez que se pide: `placeFloorRoom` devuelve también `structure`
+  (`{ sprites, pieces, parts, remove() }`). Con `{ structure: false }` sale la sala sola, y
+  `placeFloorStructure(engine, planta)` crea solo la estructura.
+- Nombres de pieza: `estructura-pilar-…`, `estructura-viga-…`, `estructura-forjado-…`, `estructura-ferralla-…`
+  (y `estructura-ferralla-malla-…`), `estructura-cable-…`, `estructura-tubo-…`, `estructura-conducto-…`,
+  `estructura-escalera-…`, `estructura-ascensor-…` y `cimiento-<edificio>`.
+- Cada sprite lleva `structure = { floor, kind, id, loose }`. La ferralla y los mazos de cables llevan
+  `loose: true`: son los que deben asomar por delante al quedar sueltos.
+- Apoyos: cada registro de planta trae `pillars` (sus pilares, `{ id, x }`) y `supports` (los ids de los pilares
+  de la planta de abajo que la sostienen; en la primera planta, `cimiento-<edificio>`).
+- Cimientos: `buildMarket(engine).foundations` da una losa de cimentación por edificio, a ras de suelo, que se
+  pone al cargar y queda siempre aunque se venga todo abajo.
+
+## Muros en lonchas y mapa de juntas (para romper ladrillo a ladrillo)
+
+- Cada planta tiene el muro en capas separadas, cada una a su Z (px detrás de `zFacade`, `WALL_DZ` en
+  `src/art/city/structure.js`):
+  1. la piel exterior, que es la fachada de la calle, puesta al cargar;
+  2. la hoja interior (`muro-bloque-…`, `muro-ladrillo-…` o `muro-panel-…`) a 24, detrás de las salitas
+     pintadas de las ventanas (8 y 20 en las torres, 10 en las bases);
+  3. la estructura, de 26 a 44;
+  4. el acabado del lado de la sala (`muro-yeso-…` o `muro-papel-…`) a 47;
+  5. la sala, de 52 hacia dentro.
+- Las dos hojas vienen con la estructura de la planta (`placeFloorRoom` o `placeFloorStructure`). Sus tipos van en
+  el registro de la planta: `floor.wall = { skin, inner, finish }`.
+- Mapa de juntas: cada pieza de muro lleva `piece.bonds` (la regla del aparejo de cada zona pintada) y
+  `piece.bond` (la mayor). Cada sprite colocado lleva `kitBonds` y `kitTrim`, el recorte del atlas.
+  `bondAt(bonds, x, y)` (en `src/art/city/bond.js`) dice si un texel es junta o pieza, y el id de cada ladrillo,
+  bloque o baldosa.
+- Aparejos según el edificio: ladrillo visto, bloque de hormigón, azulejo, chapa ondulada, panel prefabricado,
+  cristal con montantes, papel pintado y enfoscado. El detalle está en `docs/kit_api.md`, sección 10.
