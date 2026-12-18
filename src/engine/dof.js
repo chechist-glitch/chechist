@@ -70,7 +70,7 @@ export const LENS_DEFAULTS = {
   reflectionDof: 0.3,
   /** in front of the focus: blur scale and the cap it eases towards (fraction of the frame height): the blur grows
    *  progressively towards the lens instead of shooting up (1 and 0 = the thin lens) */
-  nearDof: 0.55, nearMax: 0.022,
+  nearDof: 0.4, nearMax: 0.02,
   /** rim light of the foreground layers: the light of the street behind wraps their edges (0 = off) */
   rimLight: 0.9,
   /** lights in front of the focus open into BIG discs: scale of their thin-lens radius and their own cap (fraction of
