@@ -19,6 +19,7 @@ local, regenera `dist/play.html` (solo lo regenera ella) y sube a GitHub.
 | Óptica y foco | `claude/azahar-optica-7c3f8d` | profundidad de campo, bokeh y brillos especulares (`atmos.js`, `shaders/dof.js`) |
 | Movimiento y escalada | `claude/agitated-kilby-ec94f4` | `src/game/player.js`, `src/game/physics.js`, `src/art/player/*` (clips nuevos en `poses.js`) |
 | Pantalla de carga | `claude/azahar-carga` | `src/ui/*` y el arranque por pasos de `play_entry.js` |
+| Rendimiento y escalado | `claude/azahar-escalado-6849e7` (lo que ya entra) y `claude/azahar-rendimiento-6849e7` (prototipo de la pasada final) | `src/engine/upscale.js`, `src/engine/display.js` y `autoQuality` de `src/engine/index.js` |
 
 En GitHub siguen las ramas de la etapa en la nube (`claude/azahar-jugabilidad`, `-destruccion` y `-vida`), ya
 unidas y sin uso. Hay anotada una rama de clima (`claude/azahar-clima`, `src/weather/*`) que todavía no existe.
@@ -290,6 +291,82 @@ node tools/cine.cjs src/dev/market_entry.js opening /tmp/opening 24 1280 536
 - En un navegador sin GPU (SwiftShader) la calle va a 3–7 s por frame. Con una GPU de verdad debería
   ir en tiempo real, pero aún no se ha medido.
 
+## Rendimiento y escalado (Rendimiento, 18-12-2026)
+
+**Formato fijo y escalado.** El juego arranca en 16:9 con bandas negras, dibuja a una resolución interna FIJA (900p por
+defecto) y la sube a los píxeles de la pantalla con FSR 1 (EASU + RCAS). La imagen es la misma en cualquier ventana.
+- `src/engine/display.js` (nuevo, lado de la página): formato (`16:9`, `2.39:1`, `16:10`, `libre`: este sigue a la
+  ventana), pantalla completa con F11 o el botón pequeño de arriba a la derecha (Esc sigue abriendo el menú: Keyboard
+  Lock; para salir, mantener Esc o pulsar F11). API: `display.set({ format, height, upscaler, sharpness })`,
+  `display.toggleFullscreen()`, listas `FORMATS`, `HEIGHTS` y `UPSCALERS` para el menú.
+- `src/engine/upscale.js` (nuevo): el pase de la lente de cine ya remuestreaba la imagen para girarla, así que el
+  escalado no añade pase: RCAS (nitidez) a resolución interna y EASU como filtro de la lente. El viñeteado, la
+  aberración y el grano van después, a resolución nativa, sin afilar. Con `upscaler: 'bicubic'` se usa el Catmull-Rom
+  de siempre.
+- Motor (`index.js`): el lienzo va siempre a resolución nativa y la imagen interna es `display.height × quality.scale
+  × el paso de autoQuality`; `engine.display`, `engine.setDisplay()`, `stats.canvasW/canvasH`. Antes las calidades
+  media y baja encogían el lienzo y lo estiraba el navegador con un bilineal borroso: ahora pasan por FSR.
+- Parámetros de `play_entry`: `formato=`, `res=540|720|900|1080|1440|0` (0 = nativa), `escalado=fsr|bicubic`,
+  `nitidez=0..1`, `auto=0`. Con `manual=1` (capturas y bench) queda libre y nativa, como antes.
+
+**Por qué FSR 1 y no temporal.** DLSS, XeSS y FSR 2-4 no existen en WebGL; lo último (DLSS 4.5, FSR Redstone y el
+neural «FSR Diamond», anunciado el 7-12-2026 pero sin publicar) es de drivers nativos. Un escalado temporal (TAAU,
+estilo FSR 2) necesita fotogramas con jitter y vectores de movimiento, y aquí cada capa se mueve con su paralaje, las
+lonchas se deslizan unas sobre otras, la lluvia y las chispas van después de la lente y el grano cambia en cada
+fotograma: el historial dejaría estelas justo en los bordes del pixel art. Además WebGL2 no tiene `textureGather`.
+El escalado entero tampoco sirve: la lente gira y curva la imagen, así que no queda rejilla entera. EASU estira su
+núcleo a lo largo de los bordes y se limita a los 4 texels más cercanos (sin halos), y eso casa con los texels
+«sharp bilinear» del G-buffer. Comparativa en `out/escalado/` (nativa, 900p y 720p con FSR, 720p bicúbico).
+
+**Páginas de texturas: PROTOTIPO, para la pasada final** (rama `claude/azahar-rendimiento-6849e7`). Las cosas pequeñas
+traen cada una su textura: en x = 620, las salas ponían unos 240 de los 476 lotes del G-buffer. La primera vez que una
+textura pequeña se dibuja, se copia en la GPU a una página compartida, y los lotes se juntan (588 → 371 llamadas, con
+la imagen idéntica píxel a píxel). Toca 3 líneas de `spritelist.js` (Destrucción), así que entra en la pasada final,
+con la escena ya cerrada.
+
+**autoQuality (`index.js`).** `engine.autoQuality = true` (el juego lo enciende al arrancar, salvo `auto=0`) mantiene
+`engine.autoTarget` (60) fps. Mira el tiempo entre fotogramas y el tiempo de GPU de cada fotograma (con una consulta de
+tiempo). Si los fotogramas llegan tarde o la GPU se come el 92 % del presupuesto durante 1,5 s, baja la resolución
+interna un paso (×1, 0,9, 0,8, 0,7, 0,6 y 0,5). Por debajo del último paso baja el preset. Sube un paso tras 5 s con la
+GPU por debajo del 60 %. Como mucho, un cambio cada 2 s. El formato no cambia nunca: solo se nota más blando.
+`stats.autoScale` y `stats.gpuMs` dicen dónde está.
+
+**Antes y después** (RTX 2080 Ti COMPARTIDA con otras siete sesiones: la GPU estaba al 20–100 % de uso por otros
+Chromium; bucle real con `requestAnimationFrame` sin límite de 60 Hz, guion `parkour`, `x = 470`, 5 s, medidas
+alternadas antes / después; ver la nota de abajo):
+
+| Toma | Antes (9f3722a) | Después |
+|---|---|---|
+| 1920 × 804, 2,39:1, nativa (como jugaba el propietario) | 72 / 73 fps | 92 / 76 fps (prototipo de páginas, aún no entra) |
+| 1920 × 1080, 16:9: antes nativa; después 900p + FSR 1 (lo nuevo por defecto) | 75 / 65 fps | 106 / 104 fps (con páginas) |
+| 1920 × 1080, 16:9, 720p + FSR 1 | — | 155 fps |
+| Llamadas de dibujo en x = 620, 1080p (páginas) | 588 | 371 |
+| Tirón al cambiar de resolución (autoQuality), 1080p | — | 50–80 ms, como mucho uno cada 2 s |
+
+(Dos rondas alternadas; el peor fotograma de cada toma, 35–120 ms antes y 55–85 ms después, viene de tirones del
+propio recorrido que ya estaban: no es de esto.)
+
+- Tiempo de GPU por fotograma en la misma página, alternando (x = 620, 1920 × 1080; mínimo de 5 rondas): nativa
+  19,9 ms, 900p 13,9 ms, 720p 11,0 ms, 540p 8,5 ms.
+- Dónde se va el tiempo: el margen de la lente de cine (0,52) hace que todo se dibuje 2,3 veces más grande que la
+  pantalla (2918 × 1222 para 1920 × 804); con margen 0 la GPU baja de 25,9 a 7,4 ms. No se puede recortar: el giro de
+  reposo (−6°), la inclinación (7°) y el ojo de pez lo piden de verdad (mediana de 0,57 en el parkour). Por eso la
+  resolución interna es la palanca buena. El pase de lonchas (G-buffer) es casi todo lo demás y crece con el número
+  de lotes, no con los píxeles: a un cuarto de píxeles solo bajaba de 10,1 a 8,8 ms.
+- Las luces (1,3 ms) y el posproceso a media resolución no merecían tocarse en esta pasada.
+- AVISO: los 49,5 fps del aviso de Movimiento se midieron también con la GPU compartida; con menos carga, el mismo
+  código de antes da 72 fps a 1920 × 804. Todas las cifras de esta máquina bailan un 20–40 % según lo que hagan
+  las otras sesiones; las comparaciones valen porque se alternaron.
+
+**Ficheros de otras sesiones tocados en esta rama (lo mínimo):** `src/engine/atmos.js` (Vida / Óptica: 3 líneas
+en el pase de la lente, que llama a `r.upscale`) y `src/dev/play_entry.js` (Jugabilidad / Carga: `layout()` pasa a
+`attachDisplay`, `display` llega a `createOptions` y `autoQuality` se enciende en `go()`). El menú de opciones es de
+Carga, que tiene la API en la nota `rendimiento-para-carga.md` de la carpeta compartida.
+
+**Para la pasada final:** la lista de optimizaciones, con lo que da cada una, está en la nota `rendimiento.md` de
+la carpeta compartida. Nadie debe hacer `gl.deleteTexture` sobre las texturas de un sprite: con las páginas pueden ser
+compartidas.
+
 ## Rendimiento (medido el 18-12-2026 en una RTX 2080 Ti)
 
 Medido con `node tools/bench.cjs` (Chromium sin ventana sobre la GPU de verdad: ANGLE / D3D11). Cada número es
@@ -336,7 +413,7 @@ en calidad `medium` a 1920×804:
   de ciudad). En el juego, bajar el margen de la lente de 0,45 a 0,4 ahorra un 7 % de píxeles.
 - El jugador (muñeco, disparos y su luz de relleno) añade 4–5 draws, 33 lonchas y 1 luz; mientras dispara,
   1–2 luces más (una con sombra).
-- Pendiente: que el motor baje solo la calidad si una máquina no llega (`autoQuality`).
+- Hecho: el motor baja solo la resolución interna si una máquina no llega (`autoQuality`, ver «Rendimiento y escalado»).
 
 ## Pendiente de la etapa en la nube (sin revisar desde entonces)
 
