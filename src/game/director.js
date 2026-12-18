@@ -132,6 +132,11 @@ export function createDirector(engine, o = {}) {
     },
     /** Add camera trauma (0..1). */
     shake(k) { shaker.add(k); },
+    /**
+     * A camera hit for big moments (powers, blasts): trauma 0..1 and a zoom punch, as a fraction of the zoom
+     * (0.05 = 5 % in for a moment; it overshoots and settles; negative = a kick out).
+     */
+    hit(shake = 0, zoom = 0) { if (shake > 0) shaker.add(shake); if (zoom) S.punch.kick(zoom * 32); },
     /** Framing override (a shop interior): { x, y, zoom, focusZ, pitch, follow (0..1 of the player's x kept) }. */
     frame(f) { override = f ? { follow: 0.35, ...f } : null; },
     /**

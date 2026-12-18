@@ -65,11 +65,23 @@ export function createGame(engine, o = {}) {
   bus.on('land', (e) => director.punch('land', 0.4 + 0.6 * e.k));
   bus.on('shoot', () => director.punch('shoot'));
   bus.on('shake', (e) => director.shake(+e.strength || 0));
+  bus.on('camhit', (e) => game.cameraHit(e));
+  let slowLeft = 0, slowScale = 1;
 
   const game = {
     engine, bus, input, player, avatar, weapon, director, rooms, world, feel, occluders,
     /** extra systems: { update(dt, game) } (abilities, powers ... see the header) */
     abilities: [],
+    /**
+     * CAMERA HIT for powers and blasts (also the bus event 'camhit' with the same fields): shake (0..1 trauma),
+     * zoom (punch-in as a fraction of the zoom, e.g. 0.06; negative kicks out), slow (time scale of a moment of slow
+     * motion, e.g. 0.25; 0 / 1 = none) for slowTime REAL seconds (default 0.25), then back to normal in ~0.15 s.
+     * Slow motion acts on the real-time loop only (game.start); captures with game.advance stay in simulation time.
+     */
+    cameraHit({ shake = 0, zoom = 0, slow = 0, slowTime = 0.25 } = {}) {
+      director.hit(shake, zoom);
+      if (slow > 0 && slow < 1) { slowScale = Math.min(slowLeft > 0 ? slowScale : 1, slow); slowLeft = Math.max(slowLeft, slowTime); loop.timeScale = slowScale; }
+    },
     /** simulation time */
     get time() { return loop.t; },
     step(dt, t) {
@@ -115,7 +127,12 @@ export function createGame(engine, o = {}) {
     advance(seconds) { return loop.advance(seconds); },
     start() { loop.start(); },
   };
-  const loop = createLoop({ step: 1 / 120, update: (dt, t) => game.step(dt, t), render: (t, alpha) => game.draw(alpha) });
+  const loop = createLoop({ step: 1 / 120, update: (dt, t) => game.step(dt, t), render: (t, alpha, fdt) => {
+    // the moment of slow motion of a camera hit runs out in real time, then eases back to normal speed
+    if (slowLeft > 0) slowLeft -= fdt;
+    else if (loop.timeScale < 1) loop.timeScale = Math.min(1, loop.timeScale + fdt / 0.15);
+    game.draw(alpha);
+  } });
   game.loop = loop;
   director.snap({ x: player.x, y: player.y, facing: player.facing, z: 0 });
   director.update(0, 0, { x: player.x, y: player.y, vx: 0, vy: 0, facing: player.facing, grounded: true, running: false, still: 0, z: 0 });
