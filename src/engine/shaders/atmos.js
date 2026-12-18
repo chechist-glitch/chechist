@@ -574,6 +574,11 @@ float fbm(vec2 p, int s) {
   a += vnoise(p * 8.07 + 1.3, s + 3) * 0.0625;
   return a / 0.9375;
 }
+// two octaves: for what is low-frequency anyway (the warp of the noise space, the soft billows, the self-shadow);
+// the plumes were the most expensive part of the street (1.85 ms of 12.5 at 1920x804 on an RTX 2080 Ti)
+float fbm2(vec2 p, int s) {
+  return (vnoise(p, s) * 0.5 + vnoise(p * 2.03 + 7.1, s + 1) * 0.25) / 0.75;
+}
 void main() {
   float h = v_a.x, y = v_l.y;
   float v = y / h;
@@ -593,11 +598,11 @@ void main() {
   // advection: noise space rises with the gas; features grow as the column widens
   float sc = 1.0 / (6.0 + 0.55 * halfw) * (1.0 - 0.55 * soft);
   vec2 q = vec2(x * sc, (y - t * v_b.x) * sc * 0.8) + vec2(ph * 3.0, 0.0);
-  vec2 w = vec2(fbm(q * 0.6 + vec2(0.0, t * 0.11), sd + 11), fbm(q * 0.6 + vec2(5.2, -t * 0.09), sd + 17)) - 0.5;
+  vec2 w = vec2(fbm2(q * 0.6 + vec2(0.0, t * 0.11), sd + 11), fbm2(q * 0.6 + vec2(5.2, -t * 0.09), sd + 17)) - 0.5;
   q += w * (0.9 + 0.8 * vc);
   float n = fbm(q, sd);
   float dif = u_plumeLook.x;
-  if (dif > 0.0) n = mix(n, 0.6 * fbm(q * 0.42 + vec2(1.7, -t * 0.05), sd + 5) + 0.4 * n, dif);   // big soft billows
+  if (dif > 0.0) n = mix(n, 0.6 * fbm2(q * 0.42 + vec2(1.7, -t * 0.05), sd + 5) + 0.4 * n, dif);   // big soft billows
   float top = 1.0 - smoothstep(mix(0.45, 0.12, dif), 1.0, v);
   float profile = exp(-u * u * mix(1.9, 1.15, dif)) * smoothstep(-0.02, 0.07, v) * top * top * (3.0 - 2.0 * top) / max(mix(1.0, 3.0 - 2.0 * top, dif), 1e-3);
   float breakup = mix(0.18, 0.55, vc) - 0.12 * dif;                 // the column tears into wisps as it rises
@@ -637,7 +642,7 @@ void main() {
     if (lum > best) { best = lum; sdir = normalize(d.xy + vec2(0.0, 1e-3)); }
   }
   // self-shadowing: density a little way towards the strongest light
-  float n2 = fbm(q + sdir * 0.22, sd);
+  float n2 = fbm2(q + sdir * 0.22, sd);
   float occ = smoothstep(breakup, breakup + 0.45, n2) * profile;
   light *= mix(1.0, 0.45, clamp(occ * v_b.y * 1.6, 0.0, 1.0));
   vec2 suv = gl_FragCoord.xy * u_res.zw;
