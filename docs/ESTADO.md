@@ -206,11 +206,11 @@ Hecho y unido (85601f0, 53bfbfe y 7380efb): el jugador nunca sale del cuadro (ma
   seguro. Y que el zoom dinámico se aleje cuando hay mucha acción alrededor y se acerque cuando está tranquilo.
 - **Vida:** textura del suelo mucho mejor, luz de borde en todo lo que tiene volumen, y luz frontal sutil, por zonas y con
   tonos distintos. Los elementos del suelo pasan a la sesión nueva.
-- **Rendimiento y escalado (sesión nueva, `claude/azahar-rendimiento-*`): ES EL ÚLTIMO ENCARGO.** Escalado tipo DLSS
+- **Rendimiento y escalado: el escalado y el formato ya están UNIDOS (fff14cd): `display.js` (16:9 con bandas, F11 o botón), `upscale.js` (FSR 1 dentro del pase de la lente), resolución interna fija de 900p y `autoQuality`. Con `manual=1` todo queda nativo. La lista de optimizaciones está en `rendimiento.md`, en la carpeta compartida; las páginas de texturas siguen como prototipo en `claude/azahar-rendimiento-6849e7`. LA PASADA FINAL DE OPTIMIZACIÓN ES EL ÚLTIMO ENCARGO.** Escalado tipo DLSS
   (lo mejor que haya en WebGL2), formato fijo 16:9 con resolución interna fija, pantalla completa, ventana libre y
   optimización a tope. Mientras las demás trabajan, solo investiga y prepara prototipos aislados en su rama. La pasada
   definitiva se hace sobre la principal cuando todo esté integrado.
-- **Suelo y primer plano (sesión nueva, `claude/azahar-suelo-*`):** muchos elementos en el suelo y en la acera de
+- **Suelo y primer plano: HECHO y unido (a3d43a8 y b6e43b6); Destrucción las registra con su material (0442692):** muchos elementos en el suelo y en la acera de
   delante, en muchas capas, horneados para no bajar los fps.
 
 **Carga: opciones de cámara en el menú, HECHO (676d7e0): pestañas, y una pestaña «Cámara» con modo, encuadre, seguimiento, desenfoque y efectos, en vivo y con valores por defecto por pestaña.** Encargo: Distancia o zoom, FOV y ojo de pez, inclinación, órbita,
