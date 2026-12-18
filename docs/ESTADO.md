@@ -173,15 +173,26 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 - se entra por los agujeros;
 - el humo del cañón usa el de Destrucción (`muzzleSmoke`, si está) y el mazo explota en ámbar.
 
-Pendiente, bloque 2: entrar en los edificios a cualquier altura, fácil e intuitivo (indicación clara junto a cada
-entrada, la E o entrar directo saltando o trepando, cámara bien colocada en cada interior y moverse dentro como en un
-nivel). Espera a las `entrances` de Edificios.
+Pendiente:
+- Bloque 2: entrar en los edificios a cualquier altura, fácil e intuitivo (indicación clara junto a cada entrada, la E o
+  entrar directo saltando o trepando, cámara bien colocada en cada interior y moverse dentro como en un nivel). Espera a
+  las `entrances` de Edificios.
+- Encargo nuevo: cámara de seguimiento a mano, como un operador corriendo detrás (pasos, inercia humana, reencuadres
+  torpes y caza del foco). Modos `fija`, `operador` y `a mano corriendo`, y todos los parámetros de cámara expuestos en
+  `DIRECTOR_TUNING` para el menú de opciones.
 
-**Óptica, encargo nuevo (fuera de la tanda): trazado de rayos.**
-- Reflejos trazados en todas las superficies que reflejan, con la rugosidad de cada material.
-- Sombras y oclusión de las luces con rayos cortos contra las lonchas.
-- Un canal de reflectividad y rugosidad por material, pactado con Vida (el g-buffer es suyo).
-- Barato: a media resolución, con acumulación temporal y con presets.
+**Carga, encargo nuevo: opciones de cámara en el menú.** Distancia o zoom, FOV y ojo de pez, inclinación, órbita,
+seguimiento de la mira, retraso, intensidad y modo de la cámara a mano, fuerza del DOF, bokeh delante, caída hacia
+arriba y forma del bokeh, y fuerza de los golpes de cámara y de la cámara lenta. Con valores por defecto y en vivo.
+
+**Óptica, trazado de rayos: HECHO (72d3dc5):**
+- reflejos trazados en cristal, metal, chapa, azulejo, plástico y pantallas (`src/engine/ssr.js` y `shaders/ssr.js`):
+  a media resolución, con rayos contra la pila de lonchas, cono por rugosidad, fundido en los bordes y acumulación
+  temporal. Se controla con `post.reflectionsTraced`; el suelo mojado mantiene su reflejo exacto;
+- sombras trazadas: la sombra corta de las lonchas para todas las luces (`post.tracedShadows`, solo en high);
+- reflectancia y rugosidad salen del `gloss` de cada pieza (vidrio ~0,95, metal 0,8–0,9, azulejo y plástico 0,6–0,7,
+  mate ≤ 0,3), pactado con Vida sin canal nuevo;
+- presets: low apagado; medium con reflejos de 8 pasos; high con 14 pasos más las sombras (~0,8 + 0,4–1 ms).
 
 **Movimiento: CERRADO (5acd1a2 y a079dd1, avisos de agarre y llegada en el bus y `player.place`):**
 - personaje laminado como la ciudad: cada parte es una pila de cartas planas con un nivel entero por elemento y aire
