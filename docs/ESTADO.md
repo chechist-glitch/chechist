@@ -113,15 +113,17 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 
 ## Tanda 2 (encargada el 18-12-2026, tras la primera partida del propietario)
 
-**Pantalla de carga (Carga):**
-- Quitar los textos grandes: integrarlos en el propio escenario y en pequeño (rótulos de la calle).
-- Que las piezas del escenario lleguen y caigan poco a poco, con animación de luces.
+**Pantalla de carga y menú de opciones (Carga): primera pasada hecha (cdbe5bb, ea741f8 y d6821da):**
+- los textos son pequeños y van integrados en los rótulos de la calle; las piezas llegan poco a poco, con luces;
+- menú de opciones en `src/ui/options.js`: se abre con Esc, se guarda en `localStorage` (`azahar.options.v1`) y se
+  quita con `options=0`. Con `manual=1` no se leen los ajustes guardados, para que las capturas salgan siempre igual.
 
-**Menú de opciones (Carga, `src/ui/`):** niebla (hasta el máximo), lluvia, clima, hora, calidad, desenfoque, bloom,
-intensidad de la cámara al hombro y volumen. Se abre con Esc y se aplica en vivo.
-
-**Óptica: segunda y última pasada en marcha:** bokeh fuerte y grande en los primeros términos, desenfoque suave hacia
-arriba del encuadre con la cámara lejos, y bokeh del fondo más tranquilo. Primera pasada (41fcb25):
+**Óptica: CERRADO tras la segunda pasada (087a8c1):**
+- bokeh fuerte delante: las luces por delante del foco abren en discos cuadrados grandes (`post.nearBokeh` y
+  `post.nearBokehMax`, con un tope del 7,5 % de la altura);
+- caída de foco hacia arriba tipo tilt-shift (`post.tilt`, `tiltStart`);
+- fondo más tranquilo (`farBokehThreshold`).
+- Primera pasada (41fcb25):
 - menos desenfoque: objetivo de 200 mm y tope del 5 %, y el primer plano crece de forma progresiva
   (`post.nearDof`, `post.nearMax`);
 - luz de borde en el primer plano (`post.rimLight`);
