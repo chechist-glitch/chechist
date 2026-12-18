@@ -68,6 +68,8 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
   - gente, tráfico, coches voladores, animales, lluvia y asfalto;
   - salas vestidas al entrar (`src/life/dress.js`): cada cosa es una pieza `sala-<material>-<cosa>`;
   - la gente y el gato reaccionan a los tiros;
+  - gente a la escala nueva: adultos de 53, 57 y 61 px y niños de 42, en pixel art nativo (el jugador sigue en 74
+    hasta que Movimiento lo redibuje a ~58);
   - textos en japonés.
 
 ## Qué falta por terminar (en marcha)
@@ -84,7 +86,6 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
   - personaje redibujado a unos 58 px, que quepa por una puerta de 68;
   - saltos (doble, de pared y largo), agacharse, deslizarse, rodar y escalar;
   - animación por partes con física (muelles, abrigo, pelo, IK y ragdoll).
-- **Vida:** gente a la nueva escala (52–62 px).
 - **Pantalla de carga:** barra de neón, carga por pasos y minijuego con el ratón.
 
 ## Qué había hecho la etapa en la nube
