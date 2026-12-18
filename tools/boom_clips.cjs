@@ -7,7 +7,7 @@
  * something; tools/bench.cjs on a real GPU gives fps).
  *
  *   node tools/boom_clips.cjs --boom A [--frames 66] [--fps 24] [--size 1280x536] [--out ref/explosiones] [--query "..."]
- *        [--work out/booms/clips] [--gpu 1]
+ *        [--work out/booms/clips] [--gpu 1] [--encode 1]   (encode: only the MP4 and strip, from frames already filmed)
  */
 const path = require('path');
 const fs = require('fs');
@@ -19,7 +19,8 @@ const { CHROMIUM_ARGS } = require('./shot.cjs');
 async function main() {
   const a = parseArgs(process.argv.slice(2));
   const { chromium } = require('playwright');
-  const key = String(a.boom || 'A'), fps = Number(a.fps || 24), n = Number(a.frames || 66);
+  const key = String(a.boom || 'A'), fps = Number(a.fps || 24);
+  let n = Number(a.frames || 66);
   const [w, h] = String(a.size || '1280x536').split('x').map(Number);
   const T0 = Number(a.t0 || 1), start = T0 - 2 / fps;
   const out = path.resolve(a.out || 'ref/explosiones'), work = path.resolve(a.work || 'out/booms/clips', key);
@@ -29,7 +30,10 @@ async function main() {
   await buildHtml({ entry: 'src/dev/boom_lab_entry.js', out: html, template: 'src/dev/blank.html' });
   const browser = await chromium.launch({ args: a.gpu && String(a.gpu) !== '0' ? ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--enable-webgl'] : CHROMIUM_ARGS });
   const rows = [];
-  try {
+  if (a.encode) {
+    // only (re)build the MP4 and the strip from the frames already in `work`
+    n = fs.readdirSync(work).filter((f) => /^f\d{3}\.png$/.test(f)).length;
+  } else try {
     const page = await (await browser.newContext({ viewport: { width: w, height: h } })).newPage();
     page.on('console', (m) => { if (m.type() === 'error') console.log(`[page:error] ${m.text()}`); });
     page.on('pageerror', (e) => console.log('[page:exception] ' + (e.stack || e)));
@@ -76,4 +80,4 @@ async function main() {
     pick.map((_, k) => `[${k}]scale=640:-1[s${k}]`).join(';') + ';' + pick.map((_, k) => `[s${k}]`).join('') + `xstack=inputs=6:layout=0_0|w0_0|w0+w1_0|0_h0|w0_h0|w0+w1_h0`, '-q:v', '4', strip]);
   console.log(`[${key}] ${path.relative(process.cwd(), mp4)} ${(fs.statSync(mp4).size / 1e6).toFixed(2)} MB, ${path.relative(process.cwd(), strip)} ${(fs.statSync(strip).size / 1e6).toFixed(2)} MB`);
 }
-main().catch((e) => { console.error(e); process.exit(1); });
+main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });

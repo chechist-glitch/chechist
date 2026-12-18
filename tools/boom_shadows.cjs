@@ -43,6 +43,7 @@ async function main() {
           return { ms, draws: s.drawCalls, lonchas: s.lonchas, casters: s.casters, lights: s.lights,
             shadowLights: e.renderer.visibleLights.filter((L) => L.castShadow).length, casterSprites: sh ? sh.count : 0, lightsSwitched: sh ? sh.lightCount : 0 };
         }, t);
+        if (tn === 'calle') console.log('[shadows] lights with shadow: ' + JSON.stringify(await page.evaluate(() => window.__azahar.engine.renderer.visibleLights.filter((L) => L.castShadow).map((L) => [L.type, Math.round(L.x), Math.round(L.y), Math.round(L.z), +(L.intensity).toFixed(2), Math.round(L.radius), L.tag || '']))));
         await page.screenshot({ path: path.join(out, `${name}_${tn}.png`) });
         res[name][tn] = st;
         console.log(`[shadows] ${name} ${tn}: ${JSON.stringify(st)}`);

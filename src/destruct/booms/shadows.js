@@ -13,7 +13,7 @@
 //   blocks of a blast) on a lit layer of the street between the road and the facades becomes a caster on the plane
 //   nearest its depth. Big slabs (facades, walls, grounds) are left alone: they would shadow themselves.
 // lights: the street lamps and the shop lights near the camera cast shadows too (castShadow on the `n` strongest
-//   point / spot lights in front of the facades that do not already). Each one costs its shadow lookups over its
+//   point / spot lights in front of the play plane that do not already). Each one costs its shadow lookups over its
 //   screen rectangle.
 // The real fix for later (engine): give the people and the traffic their caster in Vida's spawners (people.js,
 //   traffic.js, street.js: { caster: 0 } / { caster: 1 }), and make the lamp spots of market.js castShadow.
@@ -54,7 +54,9 @@ export function moreShadows(engine, o = {}) {
     }
     if (sh.lights && !sh._lightsDone) {
       sh._lightsDone = true;
-      const cand = scene.lights.filter((L) => !L.castShadow && L.enabled !== false && (L.type === 'spot' || L.type === 'point') && L.z < 30 && L.z > -120 && L.y < 200);
+      // lights IN FRONT of the people (street lamps on the kerb, lights over the road, the near pavement's shop lights):
+      // only those can throw what stands on the pavement back onto the facades and the ground behind it
+      const cand = scene.lights.filter((L) => !L.castShadow && L.enabled !== false && (L.type === 'spot' || L.type === 'point') && L.z < -4 && L.z > -260 && L.y < 260);
       const score = (L) => L.intensity * L.radius * (L.color[0] + L.color[1] + L.color[2]);
       cand.sort((a, b) => score(b) - score(a));
       for (const L of cand.slice(0, o.n || 14)) { L.castShadow = true; lit.add(L); }

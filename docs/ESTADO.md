@@ -19,6 +19,7 @@ local, regenera `dist/play.html` (solo lo regenera ella) y sube a GitHub.
 | Óptica y foco | `claude/azahar-optica-7c3f8d` | profundidad de campo, bokeh y brillos especulares (`atmos.js`, `shaders/dof.js`) |
 | Movimiento y escalada | `claude/agitated-kilby-ec94f4` | `src/game/player.js`, `src/game/physics.js`, `src/art/player/*` (clips nuevos en `poses.js`) |
 | Pantalla de carga | `claude/azahar-carga` | `src/ui/*` y el arranque por pasos de `play_entry.js` |
+| Explosiones | `claude/azahar-explosiones` | `src/destruct/booms/*`, `src/dev/boom_lab*.js`, `tools/boom_*.cjs`, `ref/explosiones/` |
 | Rendimiento y escalado | `claude/azahar-rendimiento-final` (la pasada final) | `src/engine/upscale.js`, `src/engine/display.js`, las páginas de texturas y `autoQuality` de `src/engine/index.js`, `tools/perf.cjs` |
 
 En GitHub siguen las ramas de la etapa en la nube (`claude/azahar-jugabilidad`, `-destruccion` y `-vida`), ya
@@ -302,6 +303,91 @@ node tools/cine.cjs src/dev/market_entry.js opening /tmp/opening 24 1280 536
 - Desde JS: `window.__azahar.frame(x, t)`, `.shot(nombre, t)` y `.engine.stats`.
 - En un navegador sin GPU (SwiftShader) la calle va a 3–7 s por frame. Con una GPU de verdad debería
   ir en tiempo real, pero aún no se ha medido.
+
+## Explosiones (rama `claude/azahar-explosiones`, 18-12-2026): PROPUESTAS, falta que el propietario elija
+
+Lo que pidió: las explosiones de ahora (la columna de llamas y humo que sube entre las torres) son «feísimas»; las quiere
+de bloques gordos y redondeados (palomitas), con el corazón amarillo, una capa crema y bordes naranjas y rojos, que se
+hinchan rápido y se enfrían a humo carbón que se queda colgado y suelta jirones; que la explosión ilumine la escena y
+apague lo demás un momento, y que haya sombras por todos lados. **Nada de esto está enganchado al juego**: `fx.js` sigue
+igual hasta que elija.
+
+**Dónde verlo.** Clips de 2,75 s a 24 fps (1280 × 536, cámara del juego) y tiras de 6 fotogramas en `ref/explosiones/`
+(`boom_A..F.mp4`, `boom_*_tira.jpg`, `boom_actual.*` = la de hoy, y `sombras_*.jpg`). En vivo:
+
+```bash
+node tools/build.cjs --entry src/dev/boom_lab_entry.js --template src/dev/blank.html --out out/boom_lab.html
+# out/boom_lab.html?boom=A&loop=1   (loop=all: A..F seguidas; boom=0: la de hoy; botones abajo a la izquierda)
+node tools/boom_clips.cjs --boom A      # clip, tira y medidas      node tools/boom_shadows.cjs   # hoja de sombras
+```
+Parámetros del laboratorio (cabecera de `src/dev/boom_lab.js`): `boom=A..F|0|none`, `t0`, `t` (con `manual=1`),
+`loop=1|all`, `every`, `bx`/`bz` (sitio respecto al jugador; por defecto −100, 0), `escala` (1,3), `sombras=0|1`,
+`luces=0|1`, `duck=0|1`. AVISO: cada página de la calle ocupa unos 3,5 GB en el navegador sin gráfica; más de tres a la
+vez en esta máquina de 15 GB y el sistema mata alguna.
+
+**Las propuestas** (`src/destruct/booms/`, una por fichero; `index.js` las lista en `BOOMS`):
+
+| | Cómo se ve | Peor momento: draws / lonchas / luces / bloques |
+|---|---|---|
+| A · Palomitas (`a_palomitas.js`) | Racimo de bloques que revienta en 4 tandas, se hincha en 0,15 s y RUEDA sobre sí mismo; se enfría de fuera adentro a una nube baja de bloques carbón que suelta jirones. Cascotes con estela de humo y brasas cuadradas. | +2 / +370 / +5 / 370 |
+| B · Cúpula baja (`b_cupula.js`) | Media esfera ancha pegada al suelo que se enfría rápido y se aplasta en una nube a ras de acera; anillo de polvo en bloques y piedras que rebotan. El humo bajo se lee poco de noche. | +2 / ≤ +800 / +4 / 300 |
+| C · Escalones (`c_escalones.js`) | Stop motion a 12 fps y a píxel entero: los bloques no escalan, BAJAN de tamaño a saltos (24→19→15→…→3) mientras se enfrían, y los gordos se parten en tres. Brasas cuadradas. La más discreta. | +2 / +280 / +4 / 102 |
+| D · Dirigida (`d_dirigida.js`) | Un chorro de fuego sale de la fachada hacia la calle durante un tercio de segundo, con una lluvia de cristales que centellean y rebotan y chispas rápidas; luego una nube oscura que sube rizándose. | +2 / +350 / +3 / 389 |
+| E · Plasma (`e_plasma.js`) | Bloques magenta, cian y violeta que parpadean de uno a otro y giran rápido; a los 0,6 s se los traga el centro y revientan en un estallido blanco; barras de píxeles rotos alrededor y humo frío azulado. Luz que tiembla magenta y cian. | +2 / +180 / +3 / 43 |
+| F · Grande (`f_grande.js`) | Bola grande de bloques gordos, tallo CORTO, hongo pequeño (dos remolinos), anillo de polvo, cascotes y brasas; luego una nube ancha que tapa la fachada y las torres un rato. Más luz y más apagón. | +2 / ≤ +1800 / +4 / 588 |
+| La de hoy (`fx.js` + humo de fluido) | Columna de llamas y humo que sube entre las torres. | **+180** / +3900 / **+25** / — |
+
+- Todas viven 2–4 s y no suben más allá de la segunda planta. Los bloques son de 3 a 30 texels (con `escala` 1,3), la
+  persona mide unos 57. Cada bloque es un volumen de lonchas de verdad (una cúpula de 1–4 rebanadas, sombreado a 3 tonos
+  dibujado en el píxel), iluminado por las luces de la calle y por las de la explosión, tapado por lo que tenga delante y
+  desenfocado por la lente como lo demás. Todos los bloques salen de UNA hoja (`kit.js`, `makeBlockSheet`): una
+  explosión entera son 2–4 llamadas de dibujo.
+- Coste medido en SwiftShader (aquí no hay gráfica): el fotograma con la explosión y sin ella tarda lo mismo dentro del
+  ruido (10,4–10,6 s; el pase de la calle manda). Las cifras de fps de verdad hay que sacarlas con `tools/bench.cjs` en
+  la RTX: la de hoy añadía +180 draws y +25 luces; las propuestas, +2–4 draws y 3–5 luces.
+
+**La luz** (`common.js`, `blastLight`), igual en todas salvo matices:
+- fogonazo: luz puntual pequeña (sombras duras), muy fuerte y de 0,14 s, un poco por delante de la explosión para que lo
+  que hay entre ella y las paredes proyecte; casi sin volumétrico (con más, la lluvia y la niebla se ponían lechosas);
+- bola: luz naranja que tiembla y muere en 1–2,4 s siguiendo el centro de la nube, también con sombra;
+- brasas: una luz baja, tenue y cálida 3,4 s, que ilumina el humo desde abajo (sin ella el humo carbón no se leía);
+- **apagón**: `engine.post.duck` (0..0,95). Durante el fogonazo la escena baja un 70 % y vuelve en ~1 s. Medido: la
+  esquina de arriba de la imagen pasa de 50 a 28 de luminancia media.
+
+**Motor (aditivo, apagado por defecto, en el commit «Motor: apagón…»):** `renderer.js` exporta `lightDuck(L, post)` y
+`glowDuck(post)`; el pase de luz escala el ambiente y las luces que no son `lookFree`; `shaders/lighting.js` (BASE_FS)
+recibe `u_glow`, que escala el emisivo y el cielo; `atmos.js` aplica lo mismo a los rayos, a las partículas, a la lluvia
+y al ambiente de la niebla. Con `post.duck = 0` la imagen es idéntica. Los bloques emisivos de la explosión dividen su
+ganancia por `glowDuck()` para no apagarse.
+
+**Sombras** (`src/destruct/booms/shadows.js`, `moreShadows`; hojas `ref/explosiones/sombras_explosion.jpg` y
+`sombras_calle.jpg`):
+- el problema: casi nada de la calle es `caster`. Hoy proyectan 39 instancias (el jugador, las farolas, unos pocos
+  objetos y los coches aparcados): la gente, el tráfico, los animales y el mobiliario no proyectan nada;
+- la propuesta: todo lo pequeño (marco < 200 × 160 texels) de las capas iluminadas entre la calzada y las fachadas pasa a
+  proyectar en el plano de sombra más cercano a su profundidad (0 juego, 1 calzada, 2 voladizos). Pasa de 39 a ~460
+  casters (~700 con una explosión), +14 draws (el pase de la máscara), y el mismo tiempo de fotograma en SwiftShader;
+- con eso el fogonazo ya proyecta la moto, al motorista y a la gente sobre la fachada y el suelo de detrás;
+- sin explosión NO cambia nada (0 píxeles). Con `luces=1` (las 14 luces más fuertes por delante de la gente, sobre todo
+  los focos de las farolas a z −22 y −148, pasan a echar sombra: de 16 a 29 luces con sombra, +5 % de tiempo de
+  fotograma en SwiftShader) tampoco: solo cambia la silueta de un coche (546 píxeles). La noche de la calle la llenan
+  muchas luces blandas (neones, ventanas, escaparates) y ninguna manda, así que las sombras no se leen aunque estén. Lo
+  que se ve en `sombras_calle.jpg` es eso. Para que haya sombras claras sin explosión hace falta una luz que mande en
+  cada zona (un foco bajo y fuerte delante: un escaparate de la acera de delante, un coche con los faros, un cartel
+  grande), y eso es del frente de Vida;
+- 4 planos bastan para esto: la gente y los coches están a menos de 10 px de su plano. No hizo falta tocar `CASTER_Z`.
+- Para integrarlo de verdad (Vida): `{ caster: 0 }` en las piezas de `people.js` y `street.js`, `{ caster: 1 }` en las de
+  `traffic.js`, y `castShadow: true` en los focos de las farolas de `market.js`.
+
+**Cómo se integra la que elija en `fx.js`:**
+1. `createFx` crea un kit (`createBoomKit(engine, { scale })`) y llama a `kit.update(dt)` en su `update`.
+2. `explosion(X, Y, Z, R, E, color)` llama a `BOOMS[x].fn(kit, X, Y, Z, { R: R * k })` en vez de los vóxeles de llama, el
+   brillo suave y las chispas; la escala sale de `R` (granada 64 → 1,3) y `color` se pasa para teñir el fogonazo y la bola
+   (en el kit falta una paleta por color de arma: se añade una fila a la hoja por cada color).
+3. `index.js`: `voxelSmoke` y la columna del humo de fluido sobran en las explosiones (se quedan para los fuegos);
+   `bounceLight` y `flashCasters` se pueden quitar (el kit ya pone el fogonazo y la bola).
+4. La destrucción (cuerpos, cascotes de verdad, cráteres, onda de polvo con `shockDust`) no cambia.
+5. `moreShadows` o, mejor, los casters en los ficheros de Vida (arriba).
 
 ## Rendimiento y escalado (Rendimiento, 18-12-2026)
 
