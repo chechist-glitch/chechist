@@ -21,6 +21,12 @@ startDev((engine) => {
   for (const k of SYSTEMS) if (params.get(KEYS[k] || k) === '0') opts[k] = false;
   const life = installLife(engine, info, opts);
   window.__life = life;
+  // a low shot at kerb height along the stalls: manhole steam, traffic in front, people behind (cine=close)
+  info.shots = info.shots || {};
+  info.shots.close = { shake: 0.4, seed: 7, keys: [
+    { t: 0, x: 860, y: 34, shiftY: -30, zoom: 1.7, pitch: 3, roll: -1, fisheye: 0.1 },
+    { t: 10, x: 1110, y: 40, shiftY: -32, zoom: 1.75, pitch: 3.5, roll: 1, fisheye: 0.1 },
+  ] };
 
   const boxes = {};
   if (params.get('panel') === '1') {

@@ -29,7 +29,7 @@ export function installSmoke(engine, info, opts = {}, systems = {}) {
   const taken = [];
   // the look the owner asked for: denser, more diffuse, fading out long and soft, alive
   // (look 3 on top: rolling billows, swirl, dark cores with bright edges, denser)
-  const LOOK = { plumeDiffuse: 0.55, plumeOpacity: 1.9, plumePuff: 0.8, plumeShafts: 0.3, plumeGlow: 0.5, plumeBillow: 0.85, plumeSwirl: 0.8, plumeContrast: 0.6 };
+  const LOOK = { plumeDiffuse: 0.55, plumeOpacity: 1.5, plumePuff: 0.8, plumeShafts: 0.3, plumeGlow: 0.5, plumeBillow: 0.85, plumeSwirl: 0.8, plumeContrast: 0.3 };
   const FIRST = { plumeDiffuse: 0, plumeOpacity: 0, plumePuff: 0, plumeShafts: engine.post.plumeShafts, plumeGlow: engine.post.plumeGlow, plumeBillow: 0, plumeSwirl: 0, plumeContrast: 0 };
   Object.assign(engine.post, LOOK);
   // o.lean = how much this plume follows the shared wind (light steam a lot, a hot chimney less); the plume's own
@@ -51,6 +51,12 @@ export function installSmoke(engine, info, opts = {}, systems = {}) {
     taken.push(e);
     // cooking is the show of the market: tall, thick, rolling plumes over the stalls (a second, wider and slower
     // plume around the first gives them body)
+    if (e.y > 70) {
+      // vents and chimneys up the facades: a thin wisp each, so that many of them do not veil the whole street
+      add({ ...(smoke ? SMOKE : STEAM), x: e.x, y: e.y, z: e.z, w: 9, h: 120, rise: 18, density: 0.4, sheets: 1, alpha: 0.5 });
+      k++;
+      continue;
+    }
     add({ ...(smoke ? SMOKE : STEAM), x: e.x, y: e.y, z: e.z,
       w: big ? 20 : (smoke ? 18 : 15), h: big ? 260 : (smoke ? 250 : 210), rise: (smoke ? 22 : 16) + (k % 3) * 2,
       density: big ? 0.6 : (smoke ? 0.8 : 0.85), sheets: 2 });
@@ -71,8 +77,8 @@ export function installSmoke(engine, info, opts = {}, systems = {}) {
   const zRoad = ((info && info.lanes && info.lanes.road.z) || -72) - 16, zSide = -24;
   const yRoad = (info && info.lanes && info.lanes.road.y !== undefined) ? info.lanes.road.y : -6;
   [[355, zRoad, 1.0], [1010, zRoad + 4, 0.8], [1540, zRoad - 4, 0.9], [640, zRoad - 2, 0.85]].forEach(([x, z, s]) => {
-    add({ ...STEAM, x, y: yRoad, z, w: 26 * s, h: 170 * s, rise: 15, density: 0.75, spread: 2.8, sheets: 3, depth: 16, lean: 1.8, color: [0.86, 0.9, 0.96] });
-    add({ ...STEAM, x, y: yRoad - 1, z: z - 3, w: 60 * s, h: 34 * s, rise: 5, density: 0.5, spread: 3.2, sheets: 1, lean: 4.5, color: [0.8, 0.85, 0.92] });
+    add({ ...STEAM, x, y: yRoad, z, w: 22 * s, h: 120 * s, rise: 15, density: 0.55, spread: 2.6, sheets: 2, depth: 14, lean: 1.8, color: [0.9, 0.93, 0.98], alpha: 0.75 });
+    add({ ...STEAM, x, y: yRoad - 1, z: z - 3, w: 50 * s, h: 26 * s, rise: 5, density: 0.4, spread: 3.0, sheets: 1, lean: 4.5, color: [0.85, 0.9, 0.96], alpha: 0.6 });
   });
   add({ ...STEAM, x: 790, y: 0, z: zSide, w: 12, h: 90, rise: 10, density: 0.35, spread: 3 });
   // the shops that cook (info.shops of the street) breathe steam out of their door and up the facade from their
@@ -105,9 +111,13 @@ export function installSmoke(engine, info, opts = {}, systems = {}) {
     lastCam = cam; lastT = t;
     if (Math.abs(cv) > 5) movers.push(cam, -60, cv);
     const tr = systems.traffic;
-    if (tr && tr.vehicles) for (const v of tr.vehicles) if (v.L.z < 100) movers.push(v.X, v.L.z, v.dir * v.speed);
+    if (tr && tr.vehicles) for (const v of tr.vehicles) {
+      const L = v.layer || v.L, X = v.X;
+      if (!L || !(L.z < 100) || !isFinite(X)) continue;
+      movers.push(X, L.z, (v.dir || 1) * (v.speed || 0));
+    }
     const pp = systems.people;
-    if (pp && pp.people) for (const q of pp.people) if (q.mode === 'walk' && !q.lod && q.layer.z < 20 && !(q.pause > 0)) movers.push(q.X, q.layer.z, q.dir * q.speed * 0.6);
+    if (pp && pp.people) for (const q of pp.people) if (q.mode === 'walk' && !q.lod && q.layer && q.layer.z < 20 && !(q.pause > 0)) movers.push(q.X, q.layer.z, q.dir * q.speed * 0.6);
     const decay = Math.exp(-dt * 0.9);
     for (const p of plumes) {
       p._imp *= decay;
