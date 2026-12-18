@@ -181,6 +181,16 @@ Pendiente:
   torpes y caza del foco). Modos `fija`, `operador` y `a mano corriendo`, y todos los parámetros de cámara expuestos en
   `DIRECTOR_TUNING` para el menú de opciones.
 
+**Encargos añadidos el 18-12-2026 (segunda ronda de notas del propietario):**
+- **Óptica:** investigar las mejores técnicas de DOF cinematográfico (y optimizarlo); arreglar que los objetos no se
+  desenfoquen igual que el suelo a la misma distancia; y bokeh ORGÁNICO y redondo, con texturas de diafragma (deja de
+  ser cuadrado).
+- **Jugabilidad:** cámara más desde abajo, en contrapicado más marcado.
+- **Vida:** textura del suelo mucho mejor, luz de borde en todo lo que tiene volumen, y luz frontal sutil, por zonas y con
+  tonos distintos. Los elementos del suelo pasan a la sesión nueva.
+- **Suelo y primer plano (sesión nueva, `claude/azahar-suelo-*`):** muchos elementos en el suelo y en la acera de
+  delante, en muchas capas, horneados para no bajar los fps.
+
 **Carga, encargo nuevo: opciones de cámara en el menú.** Distancia o zoom, FOV y ojo de pez, inclinación, órbita,
 seguimiento de la mira, retraso, intensidad y modo de la cámara a mano, fuerza del DOF, bokeh delante, caída hacia
 arriba y forma del bokeh, y fuerza de los golpes de cámara y de la cámara lenta. Con valores por defecto y en vivo.
