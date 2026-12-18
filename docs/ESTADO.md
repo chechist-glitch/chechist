@@ -111,7 +111,67 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 - **Capturas:** `tools/shot.cjs --gpu` dibuja en la GPU de verdad (ANGLE / D3D11). Es unas tres veces más rápido que
   SwiftShader y tiene los mismos límites que un navegador. Sin `--gpu` sigue usando SwiftShader.
 
-## Pendiente para la próxima tanda
+## Tanda 2 (encargada el 18-12-2026, tras la primera partida del propietario)
+
+**Pantalla de carga (Carga):**
+- Quitar los textos grandes: integrarlos en el propio escenario y en pequeño (rótulos de la calle).
+- Que las piezas del escenario lleguen y caigan poco a poco, con animación de luces.
+
+**Menú de opciones (Carga, `src/ui/`):** niebla (hasta el máximo), lluvia, clima, hora, calidad, desenfoque, bloom,
+intensidad de la cámara al hombro y volumen. Se abre con Esc y se aplica en vivo.
+
+**Óptica:**
+- Menos desenfoque: ahora aplana la escena y no deja leer el primer plano.
+- Más bokeh, y bokeh analógico: ojo de gato, anillos, bordes irregulares y algo de aberración.
+- Bloom bonito y controlado en las luces.
+- Filtros y estilos de imagen por encima: un *look* con grano, halación y gradación.
+
+**Vida:**
+- Más claroscuro en la luz, sobre todo en los personajes.
+- Una capa de material por encima de todo (reflejo o barniz sutil, tipo transparencia) para darle un toque.
+- Asfalto mucho más trabajado.
+- La carretera y la acera de primer plano llenas de elementos, en muchas capas, para que funcione el paralaje
+  delante (ahora solo funciona en los edificios).
+- Vehículos mucho mejores: cyberpunk, varios modelos y en movimiento, construidos en lonchas con piezas por dentro
+  para que Destrucción los despiece.
+
+**Edificios:**
+- Mucha más verticalidad: niveles, balcones y plazas a los que se puede subir, muchos accesos y paredes que no se
+  sientan planas.
+- Muros entre locales como piezas rompibles.
+- Densidad detrás: al reventar un edificio nunca debe verse el fondo. Que se vea masivo: estructura, plantas y relleno
+  hasta atrás.
+- Rótulos y banderolas que cruzan hacia la cámara, en profundidad, y no solo en horizontal.
+
+**Destrucción:**
+- LO MÁS URGENTE: enganchar las salas y la estructura de las plantas altas (`buildMarket().floors` y
+  `placeFloorRoom`). Ahora no se crean nunca en el juego, así que al reventar una torre detrás no hay nada.
+- Los locales se rompen también desde fuera hasta quedar inutilizados, y los muros entre locales se rompen.
+- Rotura más limpia, de cubitos de vóxel, sin ruido.
+- El meteorito llega desde la profundidad, para que se vea el agujero que hace.
+- Imán más realista: los trozos orbitan despacio y con física.
+- Humo con un toque sutil de vóxel, y el humo del cañón dura más.
+- Explosiones y efectos más coloridos, con un color según el arma o el poder.
+- Poderes meteorológicos potentes.
+- Vehículos que se despiezan, con piezas por dentro (los de Vida).
+
+**Jugabilidad:**
+- Cámara un poco más cerca, y ajustar el foco con Óptica para que no se desenfoque tanto.
+- FALLO: el fogonazo a veces sale hacia un lado y no sale de la boca del arma hacia la mira.
+- Mira y menú radial mucho más espectaculares, dinámicos y sorprendentes.
+- Entrar y salir de los locales también por los agujeros.
+
+**Movimiento:**
+- El muñeco no era lo pedido. El personaje tiene que estar hecho por capas laminadas (lonchas o vóxeles, como el resto
+  del mundo) para poder aplicarle física.
+- Movimiento mucho más hábil y rápido.
+- Que las luces de la escena lo iluminen con mucho claroscuro, con lucecitas propias.
+
+**Principal:**
+- Estudiar cómo optimizar para que vaya más rápido sin perder el aspecto.
+- Unir lo de cada sesión según termine y repartir la galería.
+
+## Pendiente que venía de la tanda 1
 
 - **Rendimiento:** la escena pasó de unos 375 draws a más de 650, con la cámara lejana, las salas de todas las plantas,
   la plaza y los objetos sueltos. En la RTX 2080 Ti va a 60 fps, pero hay que hacer una pasada (hornear lo lejano,
