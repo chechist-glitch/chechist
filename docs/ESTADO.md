@@ -83,10 +83,13 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
 
 ## Qué falta por terminar (en marcha)
 
-- **Óptica:** bokeh cuadrado por defecto y más definido, brillos especulares que titilan y salen como bokeh, y
-  respuesta a los fogonazos. Su desenfoque de lente fina por capas (c1f7081) ya está unido. Necesita 8 salidas MRT
-  (`lensSplit`): va en cualquier GPU de verdad, pero no en SwiftShader (6). Falta una ruta de reserva para
-  `MAX_DRAW_BUFFERS` < 8.
+- **Óptica:** ya están unidos la lente fina por lonchas, el bokeh CUADRADO por defecto (`post.bokehShape`:
+  `'square'`, `'round'` o `'blades'`) y los brillos especulares (`post.glints = 1`). Los brillos salen en la carretera
+  mojada, los charcos, el metal, el cristal y la chapa; reaccionan a cada luz (los fogonazos también), titilan y se
+  vuelven bokeh. Ningún pase usa más de 4 salidas, así que va también en SwiftShader. Coste: +2,2 ms de GPU a
+  1920×804 en high. Falta: densidad de brillos por material y el vídeo.
+  Ojo al unir Jugabilidad y Destrucción: sus ramas llevan el 85e2dc2 viejo de Óptica. Si chocan en `dof.js`,
+  `shaders/dof.js`, `atmos.js` o `director.js`, hay que quedarse con la versión de la principal (la de Óptica nueva).
   Lección para la principal: probar cada unión en una rama temporal y mover la principal solo cuando el juego
   arranca, porque las ramas hijas unen la principal en cualquier momento. Ya pasó una vez: un primer intento de
   Óptica (85e2dc2) se coló y se deshizo con el revert 54f5d73. Su versión nueva es otro commit y entra sin tocar
