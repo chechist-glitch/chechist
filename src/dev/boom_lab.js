@@ -7,6 +7,8 @@
 //                  SECOND ROUND, physical voxels (src/destruct/booms/physical.js): boom=viento|pesada|ligera|fuego|humo|cadena
 //                  THIRD ROUND, experiments with the real destruction (src/destruct/booms/scenarios.js):
 //                  boom=acera|bombona|coche|escaparate|cornisa|calzada|lluvia|onda|techo   (real=0: keep the old visuals)
+//                  FOURTH ROUND, techniques (src/destruct/booms/tech.js): boom=rejilla|automata|fluido|dibujada|cascotes|
+//                  finas|hilos|luz|mezcla - the same real blast, wind 70 px/s, only the technique changes
 //   viento=<px/s>  the wind of the force field (default: the proposal's own; + = to the right)   rafagas=0..1
 //   t0=1           game time of the blast (s)            t=<s>  (with manual=1) draw the frame t seconds after the blast
 //   loop=1         live: a blast every `every` seconds (default 4.5), cycling A..F with loop=all
@@ -23,6 +25,7 @@ import { PHYS } from '../destruct/booms/physical.js';
 import { createVoxels } from '../destruct/booms/voxels.js';
 import { installForces } from '../engine/forces.js';
 import { SCEN, AT, bridgeDestruction, createShove } from '../destruct/booms/scenarios.js';
+import { TECHS, createTech } from '../destruct/booms/tech.js';
 
 const params = new URLSearchParams(location.search);
 const num = (k, d) => (params.has(k) && isFinite(Number(params.get(k))) ? Number(params.get(k)) : d);
@@ -45,15 +48,26 @@ function install(A) {
   const scene = engine.scene;
   const kit = createBoomKit(engine, { seed: num('seed', 7), scale: num('escala', 1.3) });
   const raw = (params.get('boom') || 'A');
+  const tech = TECHS[raw.toLowerCase()] ? raw.toLowerCase() : null;
   const scen = SCEN[raw.toLowerCase()] ? raw.toLowerCase() : null;
   const phys = PHYS[raw.toLowerCase()] ? raw.toLowerCase() : null;
-  const key = scen || phys || raw.toUpperCase();
+  const key = tech || scen || phys || raw.toUpperCase();
   // the force field and the physical voxels (second round)
   const forces = installForces(engine);
-  const vox = createVoxels(engine, kit, { world: { platforms: (A.info && A.info.platforms) || [] }, caster: params.get('sombras') === '0' ? -1 : 0 });
+  const vox = createVoxels(engine, kit, { world: { platforms: (A.info && A.info.platforms) || [] }, caster: params.get('sombras') === '0' ? -1 : 0, draw: !tech });
   const ctx = { kit, vox, forces, game, A, engine, extra: {} };
   if (phys) forces.setWind({ ...PHYS[phys].wind });
-  let shove = null, aimX = null;
+  let shove = null, aimX = null, techLab = null;
+  if (tech) {
+    // FOURTH ROUND, the technique lab: the same real blast of the destruction, its look drawn by the technique
+    techLab = createTech(ctx, tech);
+    forces.setWind({ x: num('viento', 70), gust: 0.4, turb: 10 });
+    const sys = A.destruct.destruct._sys;
+    sys.fx.explosion = (X, Y, Z) => techLab.start(X, Y, Z);
+    sys.flame = () => null; sys.smokeVoxel = () => null;
+    if (sys.smoke) sys.smoke.emit = () => {};
+    if (tech === 'luz') shove = createShove(ctx);
+  }
   if (scen) {
     const S = SCEN[scen];
     forces.setWind({ ...S.wind });
@@ -81,6 +95,7 @@ function install(A) {
       A.destruct.destruct.explode({ x: w.x, y: w.y + 6, z: w.z, radius: 64, energy: 100 });
       return;
     }
+    if (TECHS[which]) { A.destruct.destruct.explode({ x: w.x, y: 6, z: -4, radius: 70, energy: which === 'cascotes' ? 260 : 120 }); if (game.cameraHit) game.cameraHit({ shake: 0.2, zoom: 0.008 }); return; }
     if (SCEN[which]) { SCEN[which].fn(ctx, w.x); return; }
     if (PHYS[which]) {
       const r = PHYS[which].fn(ctx, w.x, w.y, w.z);
@@ -105,6 +120,7 @@ function install(A) {
     kit.update(dt);
     vox.update(dt);
     if (shove) shove.update(dt);
+    if (techLab) techLab.update(dt);
     if (noDuck) engine.post.duck = 0;
     // the rain leans with the wind, and a wave passing the camera throws it for a moment
     const cx = engine.camera.x, a = forces.air(cx, 80, -60);

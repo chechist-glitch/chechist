@@ -54,7 +54,7 @@ export function createVoxels(engine, kit, o = {}) {
       grow: 0, still: 0, asleep: false, group: null, pal: null, smoking: 0, sAcc: 0, ...q };
     v.s0 = v.size;
     v.wz = v.z < wallZ ? wallZ : Infinity;     // a blast inside a shop pours out through its front: no wall for it
-    v.sprite = layer.add(sheet.sd, { x: v.x, y: v.y, dz: v.z, frame: 0, caster: o.caster === undefined ? 0 : o.caster });
+    v.sprite = o.draw === false ? null : layer.add(sheet.sd, { x: v.x, y: v.y, dz: v.z, frame: 0, caster: o.caster === undefined ? 0 : o.caster });
     list.push(v);
     return v;
   };
@@ -79,6 +79,7 @@ export function createVoxels(engine, kit, o = {}) {
   }
 
   function draw(v) {
+    if (!v.sprite) return;
     const sp = v.sprite, q = v.t / v.life;
     let s = v.size;
     if (q > 0.7) s *= Math.max(0, (1 - q) / 0.3);
@@ -118,7 +119,7 @@ export function createVoxels(engine, kit, o = {}) {
     for (let i = list.length - 1; i >= 0; i--) {
       const v = list[i];
       v.t += dt;
-      if (v.t >= v.life) { layer.remove(v.sprite); list.splice(i, 1); continue; }
+      if (v.t >= v.life) { if (v.sprite) layer.remove(v.sprite); list.splice(i, 1); continue; }
       const P = TYPES[v.type];
       if (v.asleep) {
         if (!waving) { draw(v); continue; }
@@ -189,7 +190,7 @@ export function createVoxels(engine, kit, o = {}) {
     for (const v of list) if (v.group) { const g = v.group; if (g._f !== kit.time) { g._f = kit.time; g.n = 0; g.sx = 0; g.sy = 0; g.sz = 0; g.heat = 0; } }
     for (const v of list) {
       const g = v.group;
-      if (!g || v.type !== 'fire') continue;
+      if (!g || v.type !== 'fire' || !g._f) continue;
       g.n++; g.sx += v.x; g.sy += v.y; g.sz += v.z; g.heat += v.T;
     }
     for (const v of list) { const g = v.group; if (g && g._f === kit.time && g.n) { g.x = g.sx / g.n; g.y = g.sy / g.n; g.z = g.sz / g.n; } }
@@ -197,6 +198,9 @@ export function createVoxels(engine, kit, o = {}) {
     V.peak = Math.max(V.peak, list.length);
   };
 
-  V.clear = () => { for (const v of list) layer.remove(v.sprite); list.length = 0; };
+  V.clear = () => { for (const v of list) if (v.sprite) layer.remove(v.sprite); list.length = 0; };
+  V.palette = palette;
+  /** visible size of a voxel now (shrinking at the end of its life) */
+  V.sizeOf = (v) => { const q = v.t / v.life; return q > 0.7 ? v.size * Math.max(0, (1 - q) / 0.3) : v.size; };
   return V;
 }
