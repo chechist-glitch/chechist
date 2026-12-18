@@ -53,6 +53,9 @@ export function attachDestruction(engine, game, o = {}) {
     }
   }
   const GR = { energy: 150, radius: 80, fuse: 1.5, ...(o.grenade || {}) };
+  // (the tower slabs above two storeys are prepared when a storey of their building is opened - floors.js - not in
+  // idle time: there are hundreds of them)
+  if (o.market) for (const t of street.targets) if (t.Y0 > 230) t.noIdle = true;
   const rooms = attachRooms(destruct, game, engine);
   const floors = o.market ? attachFloors(destruct, engine, o.market) : null;
 

@@ -94,6 +94,7 @@ export function createDestruct(engine, opts = {}) {
     q.cells = null;
     if (q.t.loose) cap.brk = q.t.loose.brk;
     if (q.t.roomTag) cap.tag = q.t.roomTag;
+    if (q.rubble) cap.rubble = true;
     // a brick torn off hard breaks in two on the way out (a broken brick, not a clean one)
     if (q.split && cap.w >= 7) {
       const [a, b] = splitCap(cap, 3 + Math.floor(rnd() * (cap.w - 5)));
@@ -316,7 +317,7 @@ export function createDestruct(engine, opts = {}) {
     const tw = cap.tw, m = MATERIAL_LIST[cap.mat];
     chunksAlive++;
     const i = phys.add({ x: cap.x, y: cap.y, z: cap.z, vx, vy, vz, a: 0, va, hw: w * tw * 0.5, hh: h * tw * 0.5, mat: cap.mat, cell: -1, tex,
-      texelWorld: tw, brittle: m.fracture === 'crumble' || m.fracture === 'shatter' || m.fracture === 'splinter' || cap.brk > 0, brk: cap.brk || 0, tag: cap.tag || 0 });
+      texelWorld: tw, brittle: !cap.rubble && (m.fracture === 'crumble' || m.fracture === 'shatter' || m.fracture === 'splinter' || cap.brk > 0), brk: cap.brk || 0, tag: cap.tag || 0 });
     if (i < 0) { sys._releaseChunk(tex); return -1; }
     sys.stats.spawned++;
     return i;
@@ -367,7 +368,14 @@ export function createDestruct(engine, opts = {}) {
    * post, a sign, a slab of wall: it tips over and lands, brittle ones break up), else (too big, or too many
    * chunks about) it crumbles into its cells. push = [vx, vy, vz] of a blast that set it loose.
    */
-  function fall(t, comp, push) {
+  /**
+   * What lost its hold falls: small things whole, bigger ones as a chunk that tips over, huge ones in slabs of ~2.5 m.
+   * o.rubble (a storey coming down): its slabs do not shatter when they land (they pile up as rubble) and what has
+   * no chunk left for it goes in dust instead of falling cell by cell (the pool of bodies stays the street's).
+   */
+  function fall(t, comp, push, o = {}) {
+    // (a slab torn by a collapse stays rubble: what then loses its hold on it falls the same way)
+    if (t._rubble && !o.rubble) o = { ...o, rubble: true };
     let bx0 = 1e9, by0 = 1e9, bx1 = -1, by1 = -1, n = 0;
     const byMat = new Map();
     for (const c of comp) {
@@ -390,6 +398,8 @@ export function createDestruct(engine, opts = {}) {
         return;
       }
     }
+    // (a collapse keeps one small bit in four as a body: a lattice coming apart would be hundreds of them)
+    if (o.rubble && w < 28 && h < 28 && rnd() < 0.75) { dustAway(t, comp); return; }
     if (w < 28 && h < 28 && comp.length <= 8 && m.fracture !== 'shatter') {
       enqueue({ t, cells: comp, vx: pv[0] + (rnd() - 0.5) * 30, vy: pv[1] + rnd() * 10, vz: pv[2] + (rnd() - 0.5) * 30, va: (rnd() - 0.5) * 3, cavity: false });
       return;
@@ -415,13 +425,24 @@ export function createDestruct(engine, opts = {}) {
         for (const c of part) pn += t.cN[c];
         if (pn >= 40 && chunksAlive + nBig < MAX_CHUNKS) {
           nBig++;
-          enqueue({ t, cells: part, big: true, vx: pv[0] + (rnd() - 0.5) * 30, vy: pv[1] + 10 * rnd(), vz: pv[2] - 15 * rnd(), va: (rnd() - 0.5) * 1.4, cavity: false });
+          enqueue({ t, cells: part, big: true, vx: pv[0] + (rnd() - 0.5) * 30, vy: pv[1] + 10 * rnd(), vz: pv[2] - 15 * rnd(), va: (rnd() - 0.5) * 1.4, cavity: false, rubble: o.rubble });
         }
+        else if (o.rubble || part.length > 80) dustAway(t, part);
         else for (const c of part) enqueue({ t, cells: [c], vx: pv[0] + (rnd() - 0.5) * 40, vy: pv[1] + rnd() * 20, vz: pv[2] + (rnd() - 0.5) * 40 - 10, va: (rnd() - 0.5) * 8, cavity: false });
       }
       return;
     }
+    // (a big mass with no chunk left for it goes in dust: thousands of cells as bodies would fill the pool)
+    if (o.rubble || comp.length > 80) { dustAway(t, comp); return; }
     for (const c of comp) enqueue({ t, cells: [c], vx: pv[0] + (rnd() - 0.5) * 40, vy: pv[1] + rnd() * 20, vz: pv[2] + (rnd() - 0.5) * 40 - 10, va: (rnd() - 0.5) * 8, cavity: false });
+  }
+  /** cells that go in a puff of their dust (no bodies) */
+  function dustAway(t, cells) {
+    if (!cells.length) return;
+    t.cellWorld(cells[0], tmp);
+    const m = MATERIAL_LIST[t.cMat[cells[0]]];
+    for (const c of cells) t.removeCell(c, false);
+    if (m.dust) fx.dust(tmp.x, tmp.y, Math.min(tmp.z, t.zBase - 2), Math.min(6, 1 + (cells.length >> 4)), m.dust, 26, 40);
   }
 
   /**
@@ -1291,12 +1312,14 @@ export function createDestruct(engine, opts = {}) {
   /**
    * Tear a whole slab off (everything still on it) and throw it with v = [vx, vy, vz]: it flies as one piece (or as
    * a few slabs if it is very big). Powers use it to lift a car or suck a sign in. Returns false if nothing was left.
+   * o: as fall() ({ rubble: true }: a storey coming down).
    */
   /**
    * Tear the cells of slab t inside the world box (x0, y0) - (x1, y1) off it, and let them fall with push = [vx, vy, vz]:
    * in big slabs of about 2.5 m that fall together (a storey coming down). Returns the number of cells.
    */
-  function dropRegion(t, x0, y0, x1, y1, push) {
+  function dropRegion(t, x0, y0, x1, y1, push, o = { rubble: true }) {
+    if (o.rubble) t._rubble = true;
     t.prepare();
     if (!t._lw) firstLook(t);
     const cells = [];
@@ -1305,7 +1328,7 @@ export function createDestruct(engine, opts = {}) {
       t.cellWorld(c, tmp);
       if (tmp.x >= x0 && tmp.x <= x1 && tmp.y >= y0 && tmp.y <= y1) cells.push(c);
     }
-    if (cells.length) fall(t, cells, push);
+    if (cells.length) fall(t, cells, push, o);
     return cells.length;
   }
 
@@ -1342,7 +1365,7 @@ export function createDestruct(engine, opts = {}) {
     }
   }
 
-  function launch(t, v) {
+  function launch(t, v, o) {
     if (t._launched) return false;
     for (const q of t.group ? t.group.targets : [t]) if (q.dressPiece && !q.dressPiece.stopped) q.dressPiece.stop();
     t.prepare();
@@ -1352,7 +1375,7 @@ export function createDestruct(engine, opts = {}) {
     if (!comp.length) return false;
     t._launched = true;
     if (t.kind === 'explosive' && !(t.group || t).armed) arm(t);
-    fall(t, comp, v);
+    fall(t, comp, v, o);
     return true;
   }
 

@@ -291,9 +291,11 @@ export function attachPowers(engine, game, bridge, o = {}) {
       const S0 = deep ? [T[0] + dir * 120, 620, T[2] + 900] : [T[0] - dir * 200 * sp.k, 420, T[2] - 58 * sp.k], dur = deep ? 1.35 : 0.62;
       // (from the depth: first to the point where it bursts out of the facade, high up, then down onto the street)
       const B = [T[0] + dir * 50, 300, 40];
-      if (deep) { rockLayer.z = S0[2]; pR = parallax(S0[2]); }
-      const z0 = rockLayer.z;
-      const rock = rockLayer.add(rockTex, { x: S0[0] * pR, y: S0[1] * pR, dz: S0[2] - z0, scale: pR * 1.3 * (sp.in ? 0.75 : 1), caster: -1, emissive: 2.2 });
+      // (a deep one on a layer of its own, moved to its depth every frame and dropped when its glow is out)
+      const RL = deep ? scene.addLayer({ name: 'meteorito-hondo', z: S0[2], lit: true }) : rockLayer;
+      let pM = deep ? parallax(S0[2]) : pR;
+      const z0 = RL.z;
+      const rock = RL.add(rockTex, { x: S0[0] * pM, y: S0[1] * pM, dz: S0[2] - z0, scale: pM * 1.3 * (sp.in ? 0.75 : 1), caster: -1, emissive: 2.2 });
       const glow = addL({ type: 'point', x: S0[0], y: S0[1], z: S0[2] - 6, color: [1, 0.5, 0.15], intensity: 2.4, radius: 240 * sp.kr, size: 10, castShadow: true, volumetric: 0.35 });
       let t = 0, k = 0;
       kick({ shake: 0.2 });
@@ -307,11 +309,11 @@ export function attachPowers(engine, game, bridge, o = {}) {
           else { x = S0[0] + (T[0] - S0[0]) * e; y = S0[1] + (T[1] + 14 - S0[1]) * e; z = S0[2] + (T[2] - S0[2]) * e; }
           if (deep) {
             // drawn at its own depth, so the buildings hide it until it bursts through
-            rockLayer.z = z; pR = parallax(z);
-            rock.x = x * pR; rock.y = y * pR; rock.dz = 0; rock.scale = pR * 1.3;
+            RL.z = z; pM = parallax(z);
+            rock.x = x * pM; rock.y = y * pM; rock.dz = 0; rock.scale = pM * 1.3;
             // through the facade in front of the street: a big hole, its pieces thrown out at the camera
             if (z < 70 && z > 0 && !rock._through) { rock._through = true; D.explode({ x, y, z: 40, radius: 62, energy: 260, quiet: true, crater: false }); fx.dust(x, y, 30, 12, [0.2, 0.19, 0.18], 30, 70); kick({ shake: 0.6 }); }
-          } else { rock.x = x * pR; rock.y = y * pR; rock.dz = z - z0; }
+          } else { rock.x = x * pM; rock.y = y * pM; rock.dz = z - z0; }
           rock.rot += dt * 7;
           Object.assign(glow, { x, y: y + 6, z: z - 8 });
           // the burning trail: flame voxels that cool to smoke voxels (opaque, in lonchas)
@@ -335,10 +337,10 @@ export function attachPowers(engine, game, bridge, o = {}) {
           fx.dust(T[0], 4, T[2], busy() ? 4 : 10, [0.16, 0.15, 0.15], 30, 120 * sp.k);
           kick({ shake: 1.5, punch: 4.5, flash: 0.45, slow: 0.4, slowFor: 0.4 });
           // the rock stays in its crater, glowing out
-          if (deep) { rockLayer.z = T[2]; pR = parallax(T[2]); rock.x = T[0] * pR; rock.y = 14 * pR; rock.dz = 0; rock.scale = pR * 1.3; }
-          else { rock.y = 14 * pR; rock.dz = T[2] - z0; }
+          if (deep) { RL.z = T[2]; pM = parallax(T[2]); rock.x = T[0] * pM; rock.y = 14 * pM; rock.dz = 0; rock.scale = pM * 1.3; }
+          else { rock.y = 14 * pM; rock.dz = T[2] - z0; }
           let g = 0;
-          effects.push({ update(d2) { g += d2; rock.emissive = 2.2 * Math.max(0, 1 - g / 8); glow.intensity = 1.2 * Math.max(0, 1 - g / 3); if (g < 8) return true; scene.removeLight(glow); return false; } });
+          effects.push({ update(d2) { g += d2; rock.emissive = 2.2 * Math.max(0, 1 - g / 8); glow.intensity = 1.2 * Math.max(0, 1 - g / 3); if (g < 8) return true; scene.removeLight(glow); if (RL !== rockLayer) scene.removeLayer(RL); return false; } });
           return false;
         },
       });
@@ -729,19 +731,34 @@ export function attachPowers(engine, game, bridge, o = {}) {
   };
 
   // ---------------------------------------------------------------------------------------------- the weather
+  // (the street's rain and wind before any weather power: saved when the first starts, put back when the last ends,
+  // however they overlap)
+  const W = { n: 0, rain: 0, rainWind: 0, smoke: 5 };
+  const weatherOn = () => {
+    if (W.n++ === 0) { const r = scene.rain; W.rain = r ? r.intensity || 0 : 0; W.rainWind = r ? r.wind || 0 : 0; W.smoke = sys.smoke ? sys.smoke.wind : 5; }
+  };
+  const weatherOff = () => {
+    if (--W.n > 0) return;
+    W.n = 0;
+    const r = scene.rain;
+    if (r) { r.intensity = W.rain; r.wind = W.rainWind; }
+    if (sys.smoke) sys.smoke.wind = W.smoke;
+  };
   const thunder = {
-    key: 11, id: 'tormenta-local', glyph: '嵐', name: 'TORMENTA', cool: 4, desc: 'Una nube negra sobre la mira: aguacero y rayos.',
+    key: 11, id: 'tormenta-local', glyph: '嵐', name: 'TEMPORAL', cool: 4, desc: 'Una nube negra sobre la mira: aguacero y rayos.',
     use() {
       const sp = S, T = target(), dir = sideOf(T);
       const C = T ? [T.x, sp.in ? sp.z + 20 : Math.max(-20, Math.min(40, T.z))] : [P.x + dir * 260 * sp.k, sp.in ? sp.z + 20 : 20];
-      const top = sp.in ? sp.top - 6 : 430, dur = 6.5, R = 170 * sp.k + 40, rain = scene.rain, r0 = rain ? rain.intensity || 0 : 0;
+      const top = sp.in ? sp.top - 6 : 430, dur = 6.5, R = 170 * sp.k + 40, rain = scene.rain;
+      weatherOn();
+      const r0 = W.rain;
       let t = 0, next = 0.5, puff = 0;
       kick({ flash: -0.3, shake: 0.2 });
       effects.push({
         update(dt) {
           t += dt; S = sp;
           const k = Math.min(1, t / 0.8) * Math.min(1, Math.max(0, (dur - t) / 1));
-          if (rain) rain.intensity = r0 + (Math.max(r0, 1.2) - r0) * k;
+          if (rain) rain.intensity = Math.max(rain.intensity || 0, r0 + (Math.max(r0, 1.2) - r0) * k);
           // the cloud: dark billows churning up high (particles: they leave no lasting veil)
           if ((puff += dt) > 0.18) {
             puff = 0;
@@ -762,7 +779,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
             kick({ flash: 0.35, shake: 0.35 });
           }
           if (t < dur) return true;
-          if (rain) rain.intensity = r0;
+          weatherOff();
           return false;
         },
       });
@@ -805,8 +822,9 @@ export function attachPowers(engine, game, bridge, o = {}) {
   const hurricane = {
     key: 13, id: 'huracan', glyph: '颶', name: 'HURACÁN', cool: 4, desc: 'Viento huracanado: arrastra todo calle abajo.',
     use() {
-      const sp = S, T = target(), dir = sideOf(T), dur = 4.5, X0 = P.x, span = 700 * sp.k + 100, rain = scene.rain, w0 = rain ? rain.wind || 0 : 0;
-      const smoke0 = sys.smoke ? sys.smoke.wind : 5;
+      const sp = S, T = target(), dir = sideOf(T), dur = 4.5, X0 = P.x, span = 700 * sp.k + 100, rain = scene.rain;
+      weatherOn();
+      const w0 = W.rainWind, smoke0 = W.smoke;
       let t = 0, next = 0, torn = 0;
       kick({ shake: 0.4 });
       effects.push({
@@ -833,8 +851,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
             life: 0.9, size: [1.6, 1.2], color: [0.55, 0.6, 0.62], alpha: [0.7, 0], gravity: 0, drag: 0, turbulence: 20, shape: 'pixel', lit: true, blend: 'alpha' });
           game.director.shake(0.04 * k);
           if (t < dur) return true;
-          if (sys.smoke) sys.smoke.wind = smoke0;
-          if (rain) rain.wind = w0;
+          weatherOff();
           return false;
         },
       });
