@@ -707,7 +707,7 @@ export function createDestruct(engine, opts = {}) {
     if (dzDist >= R) return false;
     const rEff = Math.sqrt(R * R - dzDist * dzDist);
     if (X + rEff < t.X0 || X - rEff > t.X1 || Y + rEff < t.Y0 || Y - rEff > t.Y1) return false;
-    const eEff = energy * (isImpact ? 1 : Math.pow(rEff / R, 1.5));
+    const eEff = energy * (isImpact ? 1 : Math.pow(rEff / R, 1.5)) / ((t.rule && t.rule.tough) || 1);
     if (t.loose) return hitLoose(t, X, Y, Z, eEff, isImpact, dir);
     t.prepare();
     if (!t._lw) firstLook(t);
@@ -1322,6 +1322,7 @@ export function createDestruct(engine, opts = {}) {
    * in big slabs of about 2.5 m that fall together (a storey coming down). Returns the number of cells.
    */
   function dropRegion(t, x0, y0, x1, y1, push, o = { rubble: true }) {
+    if (t.rule && t.rule.tough) return 0;
     if (o.rubble) t._rubble = true;
     t.prepare();
     if (!t._lw) firstLook(t);
@@ -1369,7 +1370,7 @@ export function createDestruct(engine, opts = {}) {
   }
 
   function launch(t, v, o) {
-    if (t._launched) return false;
+    if (t._launched || (t.rule && t.rule.tough)) return false;
     for (const q of t.group ? t.group.targets : [t]) if (q.dressPiece && !q.dressPiece.stopped) q.dressPiece.stop();
     t.prepare();
     if (!t._lw) firstLook(t);

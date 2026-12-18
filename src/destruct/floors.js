@@ -46,6 +46,8 @@ const PART = {
   bandeja: { kind: 'fixture', material: 'metal' },
   caja: { kind: 'fixture', material: 'metal' },
   ascensor: { kind: 'fixture' },
+  nucleo: { kind: 'building', material: 'hormigon' },        // (tough by its name: materials.js - it stays standing)
+  medianera: { kind: 'building' },
   escalera: { kind: 'fixture' },
 };
 
@@ -151,7 +153,7 @@ export function attachFloors(destruct, engine, market) {
       }
       // its room and structure: the heavy parts fall as bodies, the small ones go in the dust; its floor goes
       for (const t of rec.targets) {
-        if (t._launched) continue;
+        if (t._launched || (t.rule && t.rule.tough)) continue;   // (the core and the party walls stay standing)
         if (HEAVY.test(t.name)) destruct.launch(t, [(rnd() - 0.5) * 60, -10 - 30 * rnd(), -20 * rnd()], { rubble: true });
         else { t._launched = true; t.sprite.visible = false; }
       }
