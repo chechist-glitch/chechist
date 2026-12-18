@@ -26,6 +26,7 @@ import { createFeel } from './feel.js';
 import { createOccluders } from './occluders.js';
 import { createArsenal } from './arsenal.js';
 import { createAim } from './aim.js';
+import { createWheel } from './wheel.js';
 
 /**
  * @param {Object} engine
@@ -68,8 +69,10 @@ export function createGame(engine, o = {}) {
   bus.on('land', (e) => director.punch('land', 0.4 + 0.6 * e.k));
   bus.on('shoot', () => director.punch('shoot'));
   bus.on('shake', (e) => director.shake(+e.strength || 0));
+  bus.on('explode', (e) => { if ((+e.energy || 0) >= 90) director.reveal(Math.min(1, e.energy / 150)); });   // look what you did
   bus.on('camhit', (e) => game.cameraHit(e));
   let slowLeft = 0, slowScale = 1, flash = 0;
+  // slow motion has two owners: a camera hit (a moment) and the weapon menu (while it is open); the slower wins
   const baseExposure = engine.post.exposure === undefined ? 1 : engine.post.exposure;
 
   const game = {
@@ -80,6 +83,8 @@ export function createGame(engine, o = {}) {
     aim: null,
     /** the secondary action (right mouse button) when the active entry has no alt(ctx): set by the page */
     secondary: null,
+    /** the weapon menu (wheel.js): Tab / middle button / LB held, slow motion while it is open */
+    wheel: null,
     /** extra systems: { update(dt, game) } (abilities, powers ... see the header) */
     abilities: [],
     /**
@@ -92,7 +97,7 @@ export function createGame(engine, o = {}) {
     cameraHit({ shake = 0, zoom = 0, flash: fl = 0, slow = 0, slowTime = 0.25 } = {}) {
       director.hit(shake, zoom);
       if (Math.abs(fl) > Math.abs(flash)) flash = fl;
-      if (slow > 0 && slow < 1) { slowScale = Math.min(slowLeft > 0 ? slowScale : 1, slow); slowLeft = Math.max(slowLeft, slowTime); loop.timeScale = slowScale; }
+      if (slow > 0 && slow < 1) { slowScale = Math.min(slowLeft > 0 ? slowScale : 1, slow); slowLeft = Math.max(slowLeft, slowTime); loop.timeScale = Math.min(loop.timeScale, slowScale); }
     },
     /** simulation time */
     get time() { return loop.t; },
@@ -107,12 +112,13 @@ export function createGame(engine, o = {}) {
       avatar.update(player, t);
       game.aim.update(dt);
       const free = !busy && rooms.phase !== 'entering';
-      game.arsenal.update(dt, t, free);
+      game.wheel.update(dt);
+      game.arsenal.update(dt, t, free && !game.wheel.open);
       weapon.update(dt, player, avatar, input, free && !!game.arsenal.active.carbine);
       const aim = game.aim, sight = aim.active && aim.recent;
       director.update(dt, t, { x: player.x, y: player.y, vx: player.vx, vy: player.vy, facing: player.facing,
         grounded: player.grounded, running: player.running, still: player.aim < 0.8 || sight ? 0 : player.still,
-        aiming: player.aim < player.tune.aimHold, z: rooms.z,
+        aiming: player.aim < player.tune.aimHold, z: rooms.z, support: player.support,
         sight: sight ? { x: aim.plane.x, y: aim.plane.y, z: aim.target.z } : null });
       director.pose(pose1);
       feel.update(dt, player, rooms.z, rooms.phase === 'street' && engine.scene.rain && engine.scene.rain.intensity > 0);
@@ -124,10 +130,13 @@ export function createGame(engine, o = {}) {
       director.write(pose0, pose1, alpha);
       // exposure: the street's, x the eye adapting inside a shop (rooms.exposure), x the flash of a camera hit (it
       // dies per drawn frame, not game time)
-      engine.post.exposure = baseExposure * rooms.exposure * Math.max(0.35, 1 + flash);
+      const mk = game.wheel ? game.wheel.k : 0;        // the weapon menu darkens and softens the scene
+      engine.post.exposure = baseExposure * rooms.exposure * Math.max(0.35, 1 + flash) * (1 - 0.4 * mk);
+      if (mk > 0) engine.post.dof *= 1 + 2.5 * mk;
       if (flash) flash = Math.abs(flash) < 0.01 ? 0 : flash * 0.72;
       avatar.place(alpha);
       game.aim.draw();
+      game.wheel.draw();
       engine.draw(loop.t - (1 - alpha) * loop.step);
     },
     /**
@@ -153,12 +162,14 @@ export function createGame(engine, o = {}) {
   const loop = createLoop({ step: 1 / 120, update: (dt, t) => game.step(dt, t), render: (t, alpha, fdt) => {
     // the moment of slow motion of a camera hit runs out in real time, then eases back to normal speed
     if (slowLeft > 0) slowLeft -= fdt;
-    else if (loop.timeScale < 1) loop.timeScale = Math.min(1, loop.timeScale + fdt / 0.15);
+    const want = Math.min(slowLeft > 0 ? slowScale : 1, game.wheel ? game.wheel.timeScale : 1);
+    loop.timeScale += (want - loop.timeScale) * Math.min(1, fdt / (want < loop.timeScale ? 0.06 : 0.15));
     game.draw(alpha);
   } });
   game.loop = loop;
   game.arsenal = createArsenal(game, { hud: o.hud });
   game.aim = createAim(game, { sight: o.hud, help: o.hud });
+  game.wheel = createWheel(game, { ui: o.hud });
   director.snap({ x: player.x, y: player.y, facing: player.facing, z: 0 });
   director.update(0, 0, { x: player.x, y: player.y, vx: 0, vy: 0, facing: player.facing, grounded: true, running: false, still: 0, z: 0 });
   director.pose(pose1); Object.assign(pose0, pose1);
