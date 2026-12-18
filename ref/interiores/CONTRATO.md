@@ -82,3 +82,22 @@ Tipos (`kind`): `bar`, `fideos`, `taller`, `recreativos`, `lavanderia`, `farmaci
 3. Las piezas `cutaway` de ese local se desvanecen, la cámara se acerca y enmarca la sala,
    y la luz de la calle baja un poco.
 4. Para salir, pulsa abajo junto a la puerta y se deshace todo lo anterior.
+
+## Salas de las plantas altas (para Destrucción)
+
+Además de los 12 locales, cada planta de cada edificio de la primera fila (bases y fustes de las torres) tiene
+una sala detrás de la fachada. No se crean al cargar: se crean cuando hacen falta (la primera vez que se abre un
+agujero en esa planta). El kit está en `src/art/city/floors.js`.
+
+- `buildMarket(engine).floors`: una entrada por planta y por tramo de fachada, sin construir nada:
+  `{ id, building, floor, x0, x1, y0, y1, zFacade, depth, kind, seed }` en px del mundo. `y0` es el suelo de la
+  planta y `zFacade` la Z de la cara de la fachada de ese tramo; la sala ocupa de `zFacade` a `zFacade + depth`.
+- `buildMarket(engine).placeFloorRoom(engine, floor)` construye la sala y devuelve
+  `{ room, sprites, pieces, grounds, lights, remove() }`. Con `{ light: true }` añade una luz pequeña sin sombra;
+  por defecto no hay ninguna luz: las capas brillan solas.
+- Cada sala son 3 capas (`sala-<tipo>-fondo`, `-medio`, `-frente`) y un plano de suelo. Las piezas empiezan por
+  `sala-`, que Destrucción ya trata como edificio. Las capas de un mismo tipo y tamaño se comparten entre plantas.
+- `room.spots` da sitios para poner gente, como en los locales.
+- Tipos: vivienda, abarrotada, oficina, almacen, hotel, capsulas, taller, servidores, gimnasio, karaoke, cocina,
+  escalera y consulta. El tipo encaja con el edificio: en la torre del hotel, habitaciones y cápsulas; encima de
+  la clínica, consultas; en el taller, talleres, servidores y almacén.

@@ -126,3 +126,27 @@ Nothing changes in the drawing calls: `s.text(str, x, y, { font })`, `neonText`,
   `glyphOf(font, ch) === font.glyphs['?']` means missing.
 - Still in Spanish, outside the kit: `src/art/city/vehicles.js` (BOX_WORDS and liveries, for «Vida y ambiente») and
   the defaults of `src/world/clutter.js` (GRATIS, DIARIO, NOTICIAS, SUERTE, CARGA, 1 €).
+
+## 8. Floor rooms: a room behind every storey (src/art/city/floors.js)
+For the facades that get blown open (src/destruct): every storey of every front building (plinths and tower
+shafts) has a room behind it, built only when asked. Same build as the shop rooms (flat cards at real depths in
+front of a floor plane), made cheap: 3 cards (`sala-<kind>-fondo|medio|frente`, names read as building by
+src/destruct/materials.js) + 1 floor plane (pre-lit), no light unless asked. The cards of a kind at a given size are
+cached and shared (3 variants), so many storeys share textures (destruct copies a texture before cutting it).
+- `FLOOR_KINDS`: vivienda, abarrotada, oficina, almacen, hotel, capsulas, taller, servidores, gimnasio, karaoke,
+  cocina, escalera, consulta. Wide storeys are split into units (flats, hotel rooms ...) by partition walls.
+- `buildMarket(engine)` returns `floors` (one record per storey and stretch of facade, nothing built) and
+  `placeFloorRoom(engine, floor, o)`. Record: `{ id, building, floor, x0, x1, y0, y1, zFacade, depth, kind, seed }`
+  (world px; y0 = floor of the storey; zFacade = z of the facade face of that stretch; the room fills zFacade ..
+  zFacade + depth). Ids: `b3-base-p2`, `b1-t1-p14` (building, plinth or shaft segment, storey); a storey split
+  around a double-height shop gets `a` / `b`. Kinds follow the building (hotel tower: hotel rooms and capsule dorms;
+  above the clinic: consulting rooms; workshop: workshops, servers, storage ...).
+- `placeFloorRoom(engine, floor, { layer?, light? })` -> `{ room, sprites, pieces, grounds, lights, remove() }`:
+  builds the room on the facade layer (about 11 ms the first time a kind / size / variant is painted, almost nothing
+  after), `light: true` adds its one small light (no shadow). `remove()` takes it all out again. Sprites carry
+  `floorRoom = floor.id`.
+- `makeFloorRoom(kind, slot, seed)`: the room as data, shaped like makeRoom: `{ layers: [{piece, x, y, zRel}],
+  lights: [1 spec], planes: { grounds, walls }, spots, walk, info }`.
+- `floorSlots(o)`: the records of one stretch of facade (used by buildMarket and src/dev/floors_scene.js).
+- Test page: `node tools/shot.cjs --entry src/dev/floors_entry.js --out <png> --query "x=615&y=1300&zoom=0.2&shift=0&t=1"`
+  (towers=b1,b3,b5 without facades, every room built; the log prints the count and the cost).
