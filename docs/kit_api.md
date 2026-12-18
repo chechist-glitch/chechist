@@ -218,3 +218,22 @@ Everything that stands proud of a wall is its own slab at its own depth, with ai
   - `platforms: [{ kind, x0, x1, y, z }]`, what can be stood on: `pasarela` (the gallery decks, y 104) and `balcon`
     (the balconies of the shafts).
   - `makeShaft(...).info.climb / .platforms` carry the same in shaft texels (x from its left, y up from its bottom).
+
+## 12. Verticality: the elevated plaza, the motorway and the climbing route (plaza.js, market.js)
+- Kit (src/art/city/plaza.js): `makeDeckEdge` (lit front beam of a raised deck), `makeFountain` (basin and lit
+  sculpture, steam fx), `makeMotorwaySpan` (girder, jersey barrier, lamps, a green 出口 sign now and then; 512 px
+  spans reused, so they batch), `makePier` (concrete pier with cap and posters).
+- The PLAZA (`buildMarket(...).plaza = { x0, x1, y: 320, z0, z1, stairs, spots }`): a wet deck with puddles (a real
+  ground plane at y 320, z -6 .. 37) in front of b3 .. b5, its lit edge and glass railing on the play layer, a
+  fountain, trees, benches, vending machines, a fruit stall, planters, lamp posts and festoons on the props layer,
+  two giant panels on the facades behind; three flights of metal stairs from the street at its left end. `spots`:
+  where to put people (Vida).
+- The MOTORWAY: a deck at y 520, z -66 .. -22 across the whole street (x -1600 .. 3600), its girder on the 'near'
+  layer, three piers (at x -520, the alley, 2700). Lanes for the traffic (Vida):
+  `buildMarket(...).lanes.motorway = [{ z: -56, y: 520, x0, x1, dir: 1 }, { z: -32, y: 520, x0, x1, dir: -1 }]`.
+- The CLIMBING ROUTE up b5: from the gallery (y 104) to y ~1340, one hold every storey (74 px), alternating sides
+  (74 px apart): a balcony (`platforms` kind 'balcon'), an AC unit on its brackets ('aire') or a short fire escape
+  (`climb` 'fireEscape' + `platforms` 'escalera'), at z = facade - 18; the plaza is one of the steps. Laundry lines
+  between some of them.
+- In `climb` / `platforms` (section 11): the plaza deck ('plaza', y 320, z 0) and its edge ('ledge'), its stairs
+  ('fireEscape', 0 .. 320), and every hold of the route.
