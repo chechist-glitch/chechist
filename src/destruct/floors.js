@@ -7,9 +7,10 @@
 //   forjado                   concrete (the slab edge crumbles), ferralla: loose steel rods that fall
 //   pilar, viga, tubo, conducto, ascensor   steel fixed in the structure (held where they touch: they bend, hang)
 //   cable                     cables that droop and swing
-//   the room's cards          building (its furniture is painted on them); the solid FILL behind the room (and,
-//                             without one, its deepest card) is never registered: whatever is blown away, the
-//                             scene behind never shows through a storey
+//   the room's cards          building (its furniture is painted on them): the room, its corridor, the room behind;
+//                             the last layer ('estructura-muro-carga', the core, the party walls) is nearly
+//                             indestructible (materials.js tough) - whatever is blown away, the scene behind never
+//                             shows through a storey (old art without names: its deepest card is left alone)
 //   its loose things          (sprite.kitLoose) a body each, as in the shops: bottles burst, screens crack ...
 // A STOREY HOLDS ON ITS COLUMNS: when every column under a storey (floor.supports: the columns of the storey below)
 // has been broken, that storey comes down - its stretch of facade torn into big slabs that fall together, its room
@@ -82,7 +83,7 @@ export function attachFloors(destruct, engine, market) {
     // the room's cards (the deepest is its back wall: left as it is)
     let back = -Infinity;
     for (const s of r.sprites) back = Math.max(back, s.dz || 0);
-    const named = r.sprites.some((s) => s.kitPiece && FILL.test(s.kitPiece));
+    const named = r.sprites.some((s) => s.kitPiece);
     for (const s of r.sprites) {
       const name = s.kitPiece || 'sala-' + f.kind;
       if (FILL.test(name) || (!named && (s.dz || 0) >= back - 0.5)) continue;
@@ -99,7 +100,8 @@ export function attachFloors(destruct, engine, market) {
     const st = r.structure;
     if (st) st.sprites.forEach((s, i) => {
       const part = st.parts[i] || {}, how = PART[part.kind] || {};
-      const t = destruct.register(s, { pieceName: 'estructura-' + (part.kind || 'pieza'), kind: how.kind, material: how.material });
+      const name = s.kitPiece || 'estructura-' + (part.kind || 'pieza');
+      const t = destruct.register(s, { pieceName: name, kind: /^estructura-(muro-carga|nucleo|medianera)/.test(name) ? 'building' : how.kind, material: how.material });
       if (!t) return;
       t.floor = f.id;
       rec.targets.push(t);

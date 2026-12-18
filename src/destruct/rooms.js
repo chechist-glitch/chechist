@@ -15,7 +15,7 @@
 //     stopped (piece.stop()) at its first hit and never prepared in idle time before.
 //   A loose thing is told by where it comes from, not by its name: the walls of a room are named by their material
 //   too ('sala-madera-pared-...').
-// The solid fill behind (FILL) is never registered; the walls between the shops ('muro-local-<shop>', with their
+// The last layer behind ('estructura-muro-carga') is nearly indestructible (materials.js); the walls between the shops ('muro-local-<shop>', with their
 // bond) are part of the room's cards: they break brick by brick like a facade.
 // HOW THEY BREAK (index.js hitLoose): a hit knocks the thing off whole - bottles fly off the shelf and burst on the
 // floor, plates break where they land, stools tip over, boxes spill what they held; screens crack and spark (a
@@ -38,9 +38,9 @@ const SWINGS = /fluorescente|bombilla|lampara|farol|colgante|ventilador|foco|lam
 const BOXES = /caja|carton|bolsa|paquete|cesta|cajon|saco/;
 const SPINS = /taburete|silla|banqueta|mesa/;
 export const ROOM_BODIES = 260;
-/** the solid fill behind a room (Edificios: 'sala-hormigon-relleno', 'sala-<mat>-pasillo-<kind>'): never registered,
- *  so whatever is blown away the scene behind never shows */
-export const FILL = /relleno|pasillo/;
+/** an old solid fill behind a room ('sala-hormigon-relleno'): never registered. (The kit now ends every room in
+ *  'estructura-muro-carga', registered but nearly indestructible: materials.js; its corridor and back room break.) */
+export const FILL = /relleno/;
 /** what a loose thing of a room is made of and how it breaks (rooms.js, floors.js) */
 export function looseOf(material, thing) {
   const mat = LOOSE_MAT[material] || 'plastico';
