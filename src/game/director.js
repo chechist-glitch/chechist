@@ -24,7 +24,7 @@
 //   ORBIT    moving sideways swings the camera around the player: cam.x slides back by D sin(a) and the lens turns
 //            by yaw = a (lens.js: an exact homography). The player stays put on screen while the planes behind
 //            slide one way and the foreground the other: the street turns a little, real parallax.
-//   ZOOM     a soft punch-in on jump (a kick to a spring: it overshoots and settles) that stays a little in while
+//   ZOOM     every zoom pivots on the PLAYER (they keep their place on screen); a soft punch-in on jump (a kick to a spring: it overshoots and settles) that stays a little in while
 //            airborne; pushed in while aiming, with a kick on the first shot of a burst only (held fire does not
 //            pump); a small dip on landing; a touch wider when running.
 //   SHAKE    camera trauma (cinecam.js createShake) on shots, landings and the 'shake' event of other systems.
@@ -114,6 +114,9 @@ export const DIRECTOR_TUNING = {
   // crane at rest: seconds still before it starts, how far it goes (degrees of pitch, zoom fraction, px down)
   craneAfter: 1.6, cranePitch: 4, craneZoom: 0, craneY: 8, craneFreq: 0.22, craneBack: 0.7,
 };
+
+/** the zoom at which the frame is composed: other zooms pivot on the player (pose) */
+const ZOOM_REF = DIRECTOR_TUNING.zoom;
 
 /** what a pose carries (dir.pose / dir.write) */
 const CAM_FIELDS = ['x', 'y', 'zoom', 'shiftY', 'pitch', 'yaw', 'roll', 'fisheye'];
@@ -311,6 +314,11 @@ export function createDirector(engine, o = {}) {
       const rv = S.reveal.value;
       let y = S.y.value - T.craneY * cr + T.revealUp * rv + S.bob.value * hk, zoom = T.zoom * (1 + S.zoom.value) * (1 + S.punch.value) * (1 - T.craneZoom * cr) * (1 + S.op.value) * (1 - T.revealZoom * rv);
       let pitch = T.pitch + S.pitch.value + T.cranePitch * cr + T.revealPitch * rv + S.nod.value * hk;
+      // every zoom (the operator's, a punch, a reveal, the menu's distance) closes on the PLAYER, not on the middle of
+      // the frame: across, the centre moves so that the player keeps their place on screen (as at the house zoom);
+      // up and down the lens shift does it (below), so the camera keeps its height and its look up
+      const kz = zoom > 0 ? ZOOM_REF / zoom : 1;
+      { const slide = Math.sin(a) * pivotD, px = sub.x; x = px - (px - (x + slide)) * kz - slide; }
       // the operator never loses the player: within keepIn of the half width from the centre (street only)
       if (m < 0.5) {
         const keep = (hand ? T.handKeep : T.keepIn) * halfW(zoom, sub.z);
@@ -336,6 +344,11 @@ export function createDirector(engine, o = {}) {
       // the lens shift lifts the wide street shot (the street in the lower third); a framing (a shop) brings its own
       // (default 0: centred) - at a room's zoom the street's shift would push the room out of the bottom of the frame
       cam.shiftY = lerp(T.shiftY, f && f.shiftY !== undefined ? f.shiftY : 0, f ? m : 0);
+      // (the vertical half of the zoom's pivot: the player's height on screen kept through the pitch homography)
+      if (kz !== 1 && m < 1) {
+        const Py = ((sub.y || 0) + 30 - y) * CAM_D / (CAM_D + (sub.z || 0)), A = CAM_D * Math.tan(Math.atan(Py / CAM_D) - pitch * DEG);
+        cam.shiftY = lerp(A - (A - cam.shiftY) * kz, cam.shiftY, m);
+      }
       cam.pitch = (pitch + shakeNow.pitch / DEG) * DEG;
       cam.yaw = a * (1 - m * 0.7);
       cam.roll = (S.roll.value * (1 - m * 0.6) + hr + (S.sway.value + S.hz.value) * hk) * DEG + shakeNow.roll;

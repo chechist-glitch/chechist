@@ -63,7 +63,11 @@ export function createGame(engine, o = {}) {
   const planeZ = () => rooms.z + (player.depth || 0);
   const weapon = createWeapon(engine, { bus, getWorld: () => player.world, getZ: planeZ, tune: tune.weapon,
     room: () => (rooms.phase === 'street' ? null : { ceiling: rooms.ceiling, front: rooms.front }) });
-  if (avatar.fill) avatar.fill.lookFree = true;          // the eye light keeps its reach under the look's shorter lights
+  // the player always stands out from the street: a stronger eye light, and a RIM light just behind and above them that
+  // draws their edges (both lookFree: they keep their reach under the look's shorter lights)
+  if (avatar.fill) { avatar.fill.lookFree = true; avatar.fill.intensity *= 1.5; avatar.fill.radius = Math.max(avatar.fill.radius || 0, 110); }
+  const rimLight = engine.scene.addLight({ type: 'point', color: [0.78, 0.86, 1], intensity: 1.1, radius: 75, size: 3, castShadow: false, rim: 3, specular: 0.6 });
+  rimLight.lookFree = true;
   director.reserve();
   const feel = createFeel(engine, { bus, input });
   const occluders = createOccluders(engine);
@@ -150,6 +154,7 @@ export function createGame(engine, o = {}) {
       } else if (dofBase !== null) { engine.post.dof = dofBase; dofBase = null; }
       if (flash) flash = Math.abs(flash) < 0.01 ? 0 : flash * 0.72;
       avatar.place(alpha);
+      Object.assign(rimLight, { x: player.x - (player.facing || 1) * 14, y: player.y + 46, z: planeZ() + 16 });
       game.aim.draw();
       game.wheel.draw();
       engine.draw(loop.t - (1 - alpha) * loop.step);
