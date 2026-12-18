@@ -15,7 +15,7 @@
 // The exploded drawing (piece.gap) follows the buildings of the kit (BUILDING_GAP), so a tower stands next to
 // its plinth with the same paper-layer depth.
 //
-// All text is invented Spanish. No real brands.
+// All text is invented, in Japanese or in the invented glyphs of font.js. No real brands.
 
 import { valueNoise2, hash2, mix } from '../pix.js';
 import { PAL, GLOSS } from '../palette.js';
@@ -33,16 +33,16 @@ const GL = PAL.glass;
 /** Segment styles of a shaft. */
 export const SHAFT_STYLES = ['panel', 'ribbon', 'loggia', 'curtain', 'tile'];
 
-/** Words for the vertical tower signs (invented businesses, Spanish). */
-export const TOWER_WORDS = ['APARTAMENTOS', 'HOTEL', 'KARAOKE', 'CLÍNICA', 'MASAJES', 'PENSIÓN', 'ACADEMIA', 'DENTISTA', 'TATUAJES',
-  'CIBER', 'BILLAR', 'ELECTRÓNICA', 'RELOJES', 'ÓPTICA', 'SEGUROS', 'PRÉSTAMOS', 'GIMNASIO', 'SALÓN', 'BAÑOS', 'FIDEOS',
-  'COMIDAS', 'ABOGADOS', 'TAROT', 'BINGO', 'HOSTAL', 'CAMBIO', 'MÓVILES', 'PELUQUERÍA', 'SAUNA', 'LAVANDERÍA', 'IMPLANTES',
-  'OFICINAS', 'ALQUILER', 'CABINAS', 'REPARACIÓN', 'TINTORERÍA', 'DORMITORIOS', 'FARMACIA', 'CASINO', 'MAHJONG', 'ZAPATERÍA',
-  'TALLER', 'HERBOLARIO', 'AUTOESCUELA', 'IDIOMAS', 'PRENSA', 'BAZAR', 'JOYERÍA', 'KEBAB', 'ARROCES', 'TÉ', 'VINOS', 'CERVEZA',
-  'MUDANZAS', 'SASTRE', 'DISCOS', 'CÓMICS', 'APUESTAS', 'NOTARÍA', 'RADIOTAXI', 'PISOS', 'GUARDERÍA', 'CERRAJERO'];
+/** Words for the vertical tower signs (invented businesses, Japanese). */
+export const TOWER_WORDS = ['マンション', 'ホテル月', 'カラオケ屋', 'クリニック', '医院', 'カプセル宿', 'ジュク', '電子部品', 'タトゥー',
+  'ネットカフェ', 'ビリヤード場', '電気', 'トケイ', 'メガネ', 'ホケン', 'ローン', 'ジム', 'スロット', '湯', '中華',
+  '食堂', 'ベンゴシ', 'タロット', 'ビンゴ', '宿', 'リョウガエ', 'スマホ', 'ヘアサロン', 'サウナ', 'クリーニング', 'インプラント',
+  'オフィス', 'テナント', 'カジノ', 'マージャン', 'クツ', '工場', 'ハーブ', 'ゴガク', 'ニュース', 'ザッカ', '金', 'ケバブ',
+  '茶', 'ビール', 'テーラー', 'レコード', 'マンガ', 'ゲーム', 'ホイク', 'カギ', '焼鳥', '肉', '夜市', '映画', '竜', '花',
+  '満室', '24時間', '本日休業'];
 const KIT_WORDS = new Set(Object.values(SIGN_TEXTS).flat());
-const SMALL_WORDS = ['CLÍNICA', 'TAROT', 'DENTISTA', 'SEGUROS', 'ACADEMIA', 'MASAJES', 'ABOGADOS', 'GESTORÍA', 'PISO 7', 'SE ALQUILA',
-  'PRÉSTAMOS', 'UÑAS', 'INGLÉS', 'TRADUCTOR', 'ORO', 'COPIAS', 'IMPLANTES', 'PSICÓLOGO', 'ÓPTICA', 'NOTARÍA'];
+const SMALL_WORDS = ['クリニック', 'タロット', 'デンタル', 'ホケン', 'ジュク', 'マッサージ', 'ベンゴシ', 'オフィス', '7F', 'テナント',
+  'ローン', 'ネイル', 'エイゴ', 'ホンヤク', 'ゴールド', 'コピー', 'インプラント', 'カウンセラー', 'メガネ', 'ジムショ'];
 
 // lit-room colours (GLOWS keys) and how often they come up: warm homes most, then neon tints
 const ROOM_COLS = ['warm', 'warm', 'warm', 'amber', 'amber', 'cool', 'fluor', 'fluor', 'tv', 'magenta', 'magenta', 'cyan', 'violet', 'red', 'green'];
@@ -482,12 +482,12 @@ export function makeTowerSign(seed, o = {}) {
 }
 
 const SCREEN_THEMES = {
-  zumo: { text: ['ZUMO', 'ÓRBITA'], c1: 'amber', c2: 'magenta', icon: 'can' },
-  luna: { text: ['VIAJA A', 'LA LUNA'], c1: 'violet', c2: 'cyan', icon: 'moon' },
-  credito: { text: ['CRÉDITO', 'YA 0%'], c1: 'green', c2: 'white', icon: 'bars' },
-  fideos: { text: ['FIDEOS', '24 H'], c1: 'red', c2: 'amber', icon: 'bowl' },
-  nube: { text: ['NUBE', 'AZUL'], c1: 'blue', c2: 'cyan', icon: 'wave' },
-  seguro: { text: ['SEGURO', 'TOTAL'], c1: 'cyan', c2: 'white', icon: 'eye' },
+  zumo: { text: ['ジュース', 'オービタ'], c1: 'amber', c2: 'magenta', icon: 'can' },
+  luna: { text: ['ムーン', 'ツアー'], c1: 'violet', c2: 'cyan', icon: 'moon' },
+  credito: { text: ['ローン', '0%'], c1: 'green', c2: 'white', icon: 'bars' },
+  fideos: { text: ['ラーメン', '24時間'], c1: 'red', c2: 'amber', icon: 'bowl' },
+  nube: { text: ['クラウド', 'ブルー'], c1: 'blue', c2: 'cyan', icon: 'wave' },
+  seguro: { text: ['ホケン', 'セーフ'], c1: 'cyan', c2: 'white', icon: 'eye' },
 };
 export const SCREEN_KINDS = Object.keys(SCREEN_THEMES);
 
@@ -548,7 +548,7 @@ export function makeHoloPanel(seed, o = {}) {
   for (let y = 0; y < h; y += 2) s.hline(0, y, w, faint);
   s.frame(0, 0, w, h, mid, 1);
   for (const [x, y] of [[0, 0], [w - 4, 0], [0, h - 1], [w - 4, h - 1]]) s.hline(x, y, 4, hot);
-  const text = o.text || rnd.pick(['ABIERTO', 'OFERTA', 'NUEVO', 'PISO 12', '24 H', 'ENTRA', 'CITA YA', 'LIBRE']);
+  const text = o.text || rnd.pick(['営業中', '特売', '新', '12F', '24H', '入口', '割引', '空室']);
   s.text(text, w >> 1, h - 18, { font: FONT_BOLD, mat: hot, align: 'center' });
   const cx = w >> 1, cy = Math.round(h * 0.42), r = Math.round(Math.min(w, h) * 0.24);
   const q = rnd.int(0, 2);

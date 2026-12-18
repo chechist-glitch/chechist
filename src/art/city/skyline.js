@@ -18,7 +18,7 @@
 // kind 'beacon' (so the scene can blink them); chimney mouths are `fx` 'smoke'.
 
 import { PAL } from '../palette.js';
-import { FONT_TINY, FONT_SMALL, FONT_BOLD, FONT_DISPLAY } from '../font.js';
+import { FONT_TINY, FONT_SMALL, FONT_BOLD, FONT_DISPLAY, toGlyphs } from '../font.js';
 import { Rng, Slab, dim, textSize } from './core.js';
 
 /** Names of the depth classes, by index. */
@@ -210,7 +210,7 @@ function crown(s, x, yt, w, T, rnd, D, out) {
   if (best && rnd.chance(0.7)) beacon(s, best.ax, top - best.ah - (D === 0 ? 1 : D === 1 ? 2 : 3), D, out);
 }
 
-const AD_WORDS = ['NIEBLA', 'ÓRBITA', 'VÉRTIGO', 'IRIS', 'CALDO', 'ALBA', 'LUNA', 'FARO', 'NORTE', 'ZENIT', 'ECO', 'ORO', 'SUR', 'RAYO', 'HOTEL', 'BANCO'];
+const AD_WORDS = ['ミスト', 'オービタ', 'バーティゴ', 'アイリス', 'ラーメン', toGlyphs('ALBA'), toGlyphs('LUNA'), 'ネオン', toGlyphs('NORTE'), toGlyphs('ZENIT'), toGlyphs('ECO'), 'ゴールド', toGlyphs('SUR'), 'ホテル', 'カラオケ', toGlyphs('BANCO')];
 const AD_HUES = ['neonMagenta', 'neonCyan', 'neonAmber', 'neonGreen', 'neonRed', 'neonViolet', 'neonBlue'];
 
 /** A luminous advert panel of w x h at (x, y): a dim field of light with a word or a motif in bright light. */
@@ -236,7 +236,7 @@ function advert(s, x, y, w, h, rnd, D) {
   const cx = x + (w >> 1);
   const vertical = h > w * 1.3;
   if (D === 2 && !vertical && h >= 44 && w >= 60) {
-    const sub = rnd.pick(['24 HORAS', 'SIEMPRE CERCA', 'AHORA', 'NUEVO', 'DESDE HOY', 'PLANTA 40']);
+    const sub = rnd.pick(['24H', toGlyphs('SIEMPRE'), 'ナウ', 'ニュー', toGlyphs('DESDE HOY'), '40F']);
     s.rect(x, y + h - 11, w, 11, { c: dim(N[0], 0.3), e: dim(N[0], 0.3) });
     s.text(sub, cx, y + h - 8, { font: FONT_TINY, mat: ink2, align: 'center' });
     h -= 11;
@@ -873,7 +873,7 @@ export function makeViaduct(seed, o = {}) {
   return p;
 }
 
-const DESTINOS = ['NORTE', 'FERIA', 'L3', 'SUR', 'RÍO', 'L7 A'];
+const DESTINOS = [toGlyphs('NORTE'), toGlyphs('FERIA'), 'L3', toGlyphs('SUR'), toGlyphs('RIO'), 'L7 A'];
 
 /**
  * A commuter train with lit windows, seen from the side, for a makeViaduct of the same depth. Painted running

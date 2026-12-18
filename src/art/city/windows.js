@@ -7,7 +7,7 @@
 // card a few px BEHIND the wall (positive dz), with its side walls and floor painted on the card's margins.
 
 import { PAL, GLOSS } from '../palette.js';
-import { FONT_TINY } from '../font.js';
+import { FONT_TINY, toGlyphs } from '../font.js';
 import { M, LV, LIGHT, GLOWS, Rng, Slab, glow, dim, led } from './core.js';
 import { poster } from './fixtures.js';
 
@@ -324,7 +324,7 @@ export function paintWindow(b, x, y, w, h, o = {}) {
     if (rnd.chance(0.4)) {
       s.rect(ix, iy, iw, ih, { c: M.woodPale[2], h: LV.grille, g: GLOSS.wood, e: 0 });
       s.noise(ix, iy, iw, ih, [M.woodPale[1], M.woodPale[2], M.woodPale[2], M.woodPale[3]], { sx: 14, sy: 2, seed: rnd.int(1, 999) });
-      if (iw >= 20) s.text(rnd.pick(['CERRADO', 'NO PASAR', 'PELIGRO']).slice(0, Math.floor(iw / 4)), ix + (iw >> 1), iy + (ih >> 1) - 2, { font: FONT_TINY, mat: PAL.iron[1], align: 'center' });
+      if (iw >= 20) s.text(rnd.pick([toGlyphs('CERRADO'), toGlyphs('NO PASAR'), toGlyphs('PELIGRO')]).slice(0, Math.floor(iw / 4)), ix + (iw >> 1), iy + (ih >> 1) - 2, { font: FONT_TINY, mat: PAL.iron[1], align: 'center' });
       for (const [px, py] of [[ix + 1, iy + 1], [ix + iw - 2, iy + 1], [ix + 1, iy + ih - 2], [ix + iw - 2, iy + ih - 2]]) s.px(px, py, M.metalPale[4]);
     } else {
       let yy = iy + rnd.int(0, 2);
@@ -451,7 +451,7 @@ export function paintDoor(b, x, y, w, h, o = {}) {
     s.frame(lx, ly, lw, lh, fm, 2);
     s.rect(lx, ly + lh - 9, lw, 9, { c: AL[1], h: LV.sash, g: GLOSS.metal, e: 0 }).hline(lx, ly + lh - 9, lw, AL[3]);
     s.rect(lx + 3, ly + Math.round(lh * 0.5), lw - 6, 2, { c: AL[4], h: LV.grille, g: GLOSS.metal, e: 0 }).hline(lx + 3, ly + Math.round(lh * 0.5) + 1, lw - 6, AL[1]);
-    s.rect(lx + 4, ly + 8, 9, 7, { c: M.paper[3], h: LV.grille, e: 0 }).text(rnd.pick(['24H', 'SI', 'VEN']), lx + 5, ly + 9, { font: FONT_TINY, mat: PAL.iron[1] });
+    s.rect(lx + 4, ly + 8, 9, 7, { c: M.paper[3], h: LV.grille, e: 0 }).text(rnd.pick(['24H', toGlyphs('SI'), toGlyphs('VEN')]), lx + 5, ly + 9, { font: FONT_TINY, mat: PAL.iron[1] });
   } else if (kind === 'service') {
     s.rect(lx, ly, lw, lh, leaf);
     s.rect(lx + 3, ly + 4, lw - 6, Math.round(lh * 0.22), { c: D[0] });

@@ -243,7 +243,7 @@ export function buildGroundStorey(seed, W, segs, o = {}) {
   for (const g of segs) {
     if (g.t === 'lobby') { lobby(b, g.x, y0, g.w, GROUND_H, R, rnd.fork('lobby' + g.x), o.number || rnd.int(2, 98)); continue; }
     if (g.t !== 'slot') continue;
-    const m = buildShop(g.type, g.w, g.h, rnd.fork('shop' + g.x), { wall: R, door: g.door || 'left', trim: g.trim, text: g.text });
+    const m = buildShop(g.type, g.w, g.h, rnd.fork('shop' + g.x), { wall: R, door: g.door || 'left', trim: g.trim, text: g.text, interior: false });
     m.parts = m.parts.filter((p) => p.piece.name !== 'tienda-fondo' && p.piece.name !== 'tienda-medio');
     m.lights = [];
     const door = doorOf(g.type, g.w, g.door || 'left');

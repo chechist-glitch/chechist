@@ -150,7 +150,7 @@ export function makeFgCables(seed, o = {}) {
 // Pillar
 // ---------------------------------------------------------------------------------------------------------
 
-const POSTER_HEADS = ['SE BUSCA', 'FERIA', 'HUELGA', 'VOTA', 'SE ALQUILA', 'CLASES', 'FIESTA', 'CINE', 'GATO PERDIDO', 'COMPRO ORO', 'BAILE', 'NO PASAR'];
+const POSTER_HEADS = ['セール', '夜市', 'ストライキ', 'ライブ', 'テナント', 'ジュク', 'マツリ', '映画', 'ネコ', 'ゴールド', 'ダンス', 'キケン'];
 
 /** A big pasted poster: muted paper, a headline, a picture block, lines of print, tear-off tabs. */
 function bigPoster(s, x, y, w, h, rnd, level) {

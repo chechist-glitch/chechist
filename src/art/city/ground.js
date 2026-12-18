@@ -22,7 +22,7 @@
 // the far edge of the piece for the covers (info.anchorZ = null: add the z of that edge).
 
 import { PAL } from '../palette.js';
-import { FONT_TINY } from '../font.js';
+import { FONT_TINY, toGlyphs } from '../font.js';
 import { mix } from '../pix.js';
 import { M, Rng, Slab, dim, LIGHT, GLOWS, textSize } from './core.js';
 
@@ -318,7 +318,7 @@ function chequer(s, X, Y, W, H, seed) {
 // Covers and gratings (painters)
 // ---------------------------------------------------------------------------------------------------------
 
-const COVER_WORDS = ['AGUA', 'GAS', 'LUZ', 'RED', 'TEL'];
+const COVER_WORDS = [toGlyphs('AGUA'), toGlyphs('GAS'), toGlyphs('LUZ'), toGlyphs('NET'), toGlyphs('TEL')];
 
 /** Round cast-iron cover centred on (cx, cy), radius r (10 .. 16). */
 function roundCover(s, cx, cy, r, rnd, o = {}) {

@@ -2,7 +2,7 @@
 // vending box, a bike rack, flattened cardboard, litter strips and wet stains on the pavement - and bakeStrip(),
 // which bakes a run of props into ONE card for a near layer (one slab, a few levels: cheap in draw calls and
 // slices). Same conventions as the kit's props (src/art/city/props.js): anchor bottom-centre, levels 0 .. 12,
-// lights tagged 'indicator' / 'sign'. Invented Spanish text only.
+// lights tagged 'indicator' / 'sign'. Invented Japanese text only.
 
 import { PAL, GLOSS } from '../art/palette.js';
 import { FONT_TINY } from '../art/font.js';
@@ -25,7 +25,7 @@ export function makeNewsBox(seed, o = {}) {
   s.rect(3, 9, w - 6, 13, { c: PAL.glass[1], h: LV.glass, g: GLOSS.glass });
   // the paper behind the window: a headline and a photo block
   s.rect(4, 10, w - 8, 11, { c: PAL.paper[3], h: LV.glass }).hline(5, 11, w - 10, IR[1]).hline(5, 13, w - 12, IR[2]).rect(5, 15, 7, 5, PAL.paper[1]);
-  s.text(o.text || rnd.pick(['GRATIS', 'DIARIO', 'NOTICIAS']), w >> 1, 25, { font: FONT_TINY, align: 'center', mat: { c: PAL.paper[4], h: LV.band } });
+  s.text(o.text || rnd.pick(['フリー', 'ザッシ', 'マンガ']), w >> 1, 25, { font: FONT_TINY, align: 'center', mat: { c: PAL.paper[4], h: LV.band } });
   s.rect(w - 7, h - 15, 4, 6, { c: M.metalPale[2], h: LV.band, g: GLOSS.metal }).px(w - 6, h - 14, IR[0]);
   s.noise(0, 4, w, h - 8, [null, null, null, { sh: -0.6, atop: true }, { sh: -1, atop: true }], { scale: 6, seed: rnd.int(1, 999) });
   if (rnd.chance(0.7)) sticker(s, rnd.int(2, w - 8), rnd.int(26, h - 12), rnd);
@@ -45,7 +45,7 @@ export function makeVendingBox(seed, o = {}) {
   s.rect(0, 0, w, 36, { c: C[2], h: LV.wall, g: GLOSS.plastic });
   s.rect(3, 3, w - 6, 18, glow(G[1], 0.8, LV.glass));
   for (let k = 0; k < 6; k++) s.circle(6 + (k % 3) * 7, 8 + Math.floor(k / 3) * 7, 2, glow(rnd.pick([G[2], PAL.neonWhite[1], GLOWS.warm[2]]), 0.9, LV.glass));
-  s.text(o.text || rnd.pick(['1 €', 'SUERTE', 'CARGA']), w >> 1, 24, { font: FONT_TINY, align: 'center', mat: { c: PAL.paper[4], e: dim(G[2], 0.7), h: LV.band } });
+  s.text(o.text || rnd.pick(['¥100', 'クジ', 'デンキ']), w >> 1, 24, { font: FONT_TINY, align: 'center', mat: { c: PAL.paper[4], e: dim(G[2], 0.7), h: LV.band } });
   s.rect(w - 8, 30, 5, 3, { c: IR[0], h: LV.band });
   led(s, 4, 31, rnd.pick(['green', 'red']));
   edges(s);

@@ -26,7 +26,7 @@
 
 import { mix } from '../pix.js';
 import { PAL, GLOSS } from '../palette.js';
-import { FONT_TINY } from '../font.js';
+import { FONT_TINY, FONT_SMALL, FONT_TALL, toGlyphs } from '../font.js';
 import { M, LIGHT, GLOWS, Rng, Slab, dim, revolve, ball, neonText, placePiece } from './core.js';
 import { makeGroundTile } from './ground.js';
 import { parallax } from '../../constants.js';
@@ -54,7 +54,7 @@ let ROOM = null;
 class Card {
   /**
    * @param {string} name @param {number} w  opening width @param {number} d  depth behind the front card (world px)
-   * @param {{back?: boolean, ceil?: number}} [o]
+   * @param {{back?: boolean, ceil?: number, below?: number}} [o]  below: rows under the floor (rooms only: a stairwell)
    */
   constructor(name, w, d, o = {}) {
     this.d = d;
@@ -65,7 +65,7 @@ class Card {
       this.sy = 1;
       this.ceil = o.ceil || Math.min(ROOM.h - 4, ROOM.h > 120 ? ROOM.h - 6 : 86);
       this.top = ROOM.h;
-      this.fl = 0;
+      this.fl = o.below || 0;
     } else {
       this.mx = 6 + Math.round(d * 0.9);
       this.sy = ROOM_SY;
@@ -93,7 +93,7 @@ class Card {
   vl(x, y, len, m) { const [t, n] = this.span(y, len); if (n > 0) this.s.rect(this.X(x), t, 1, n, m); return this; }
   ln(x0, y0, x1, y1, m) { this.s.line(this.X(x0), this.Y(y0), this.X(x1), this.Y(y1), m); return this; }
   /** text with its TOP at height y */
-  text(str, x, y, m, align = 'center') { this.s.text(str, this.X(x), this.Y(y), { font: FONT_TINY, mat: m, align }); return this; }
+  text(str, x, y, m, align = 'center', font = FONT_TINY) { this.s.text(str, this.X(x), this.Y(y), { font, mat: m, align }); return this; }
   /** a light inside the room at (x, y), dz relative to this card (negative = towards the street) */
   light(x, y, spec) { this.b.light(this.X(x) + 0.5, this.Y(y) + 0.5, spec); return this; }
   /** the room shell at this depth: side walls, ceiling, floor. wall / ceiling / floor: mats */
@@ -206,6 +206,96 @@ function wisps(c, x, y, h, rnd, G) {
   }
 }
 
+/** a blister pack (a phone case, a charger) on a peg board */
+function pack(c, x, y, rnd, k = 0.3) {
+  const col = rnd.pick([PAL.neonRed[1], PAL.denim[2], PAL.paper[3], PAL.coat[2], PAL.plasticYellow[1], PAL.leaf[1], PAL.neonMagenta[1], PAL.winCool[2]]);
+  c.r(x, y, 5, 8, lit(mix(PAL.glass[2], PAL.paper[3], 0.5), k * 0.6, 2, GLOSS.plastic)).r(x + 1, y + 1, 3, 5, lit(col, k, 3, GLOSS.plastic)).p(x + 2, y + 7, lit(PAL.coat[0], 0.05, 3));
+}
+
+/** a lit screen showing the city at night: sky, towers, a few lit windows */
+function cityScreen(c, x, y, w, h, rnd, lvl = 3) {
+  c.r(x, y, w, h, { c: PAL.winCool[0], e: dim(PAL.winCool[1], 0.8), h: lvl, g: GLOSS.glass });
+  for (let xx = x; xx < x + w - 1;) {
+    const bw = Math.min(rnd.int(2, 4), x + w - xx), bh = rnd.int(3, Math.max(4, h - 4));
+    c.r(xx, y, bw, bh, { c: PAL.coat[0], e: dim(PAL.winCool[0], 0.4), h: lvl, g: GLOSS.glass });
+    for (let k = 0; k < Math.ceil((bw * bh) / 5); k++) c.p(xx + rnd.int(0, bw - 1), y + rnd.int(0, bh - 1), { e: rnd.pick([PAL.winAmber[2], PAL.neonWhite[2], PAL.winWarm[3]]), atop: true });
+    xx += bw + rnd.int(0, 1);
+  }
+}
+
+/** a monitor sz px wide with a pulse trace, bottom-left at (x, y) */
+function monitor(c, x, y, sz, G, rnd) {
+  const h = Math.max(8, Math.round(sz * 0.75));
+  c.r(x, y, sz, h, lit(PAL.clothWhite[2], 0.14, 3, GLOSS.plastic)).r(x + 1, y + 1, sz - 2, h - 2, { c: PAL.coat[0], e: dim(PAL.neonCyan[0], 0.8), h: 4, g: GLOSS.glass });
+  const ph = rnd.range(0, 3);
+  for (let k = 0; k < sz - 4; k++) c.p(x + 2 + k, Math.min(y + h - 2, y + Math.round(h / 2) + Math.round(1.5 * Math.sin(k * 1.3 + ph)) + (k % 5 === 0 ? 2 : 0)), { e: G[2], atop: true });
+}
+
+/** a medical cart on castors with a monitor on top, 18 px wide */
+function monitorCart(c, x, white, G, rnd) {
+  c.r(x, 3, 18, 30, lit(white, 0.12, 2, GLOSS.plastic)).hl(x, 18, 18, lit(PAL.coat[2], 0.08, 3)).r(x + 2, 22, 14, 2, lit(M.metal[2], 0.15, 3));
+  c.hl(x + 1, 2, 16, lit(M.metal[1], 0.1, 2)).p(x + 2, 1, lit(PAL.coat[0], 0.05, 2)).p(x + 15, 1, lit(PAL.coat[0], 0.05, 2));
+  c.vl(x + 9, 33, 3, lit(M.metal[2], 0.15, 2));
+  monitor(c, x + 1, 36, 16, G, rnd);
+}
+
+/** a sleeping capsule seen end-on: the shell, the porthole warm when someone is in */
+function capsule(c, x, y, pw, ph, on) {
+  const shell = mix(PAL.clothWhite[1], PAL.leaf[0], 0.2), sm = lit(shell, 0.12, 2, GLOSS.plastic);
+  c.r(x, y, pw, ph, sm);
+  c.r(x + 2, y + 2, pw - 4, ph - 4, on ? { c: mix(PAL.winWarm[1], PAL.coat[0], 0.3), e: dim(PAL.winWarm[2], 0.6), h: 3, g: GLOSS.glass } : lit(mix(PAL.coat[1], shell, 0.3), 0.06, 3, GLOSS.glass));
+  c.p(x + 2, y + 2, sm).p(x + pw - 3, y + 2, sm).p(x + 2, y + ph - 3, sm).p(x + pw - 3, y + ph - 3, sm);
+  c.r(x + 3, y + 3, pw - 6, 2, lit(PAL.paper[3], on ? 0.35 : 0.1, 4));
+  if (on) c.p(x + Math.round(pw / 2), y + ph - 4, { c: PAL.paper[4], e: PAL.winWarm[3], h: 4 });
+  c.hl(x + 1, y + ph - 1, pw - 2, lit(PAL.clothWhite[3], 0.2, 3));
+}
+
+/**
+ * The thick frame of the opening, just behind the glass: a jamb at each side (none over the door), a bulkhead with
+ * a strip light under it, a threshold. Room coordinates: ox0 .. ox1 = the opening, oh its height.
+ */
+function frameCard(kind, w, ox0, ox1, oh, door) {
+  const c = new Card(kind + '-marco', w, 0);
+  const jamb = lit(mix(PAL.coat[1], PAL.iron[1], 0.5), 0.06, 4, GLOSS.metal), edge = lit(PAL.iron[2], 0.12, 5, GLOSS.metal);
+  const t = 5, bh = Math.max(6, Math.min(12, Math.round(oh * 0.1)));
+  c.r(ox0, oh - bh, ox1 - ox0, bh, jamb).hl(ox0, oh - bh, ox1 - ox0, edge);
+  c.hl(ox0 + 4, oh - bh, ox1 - ox0 - 8, { c: PAL.paper[4], e: dim(PAL.neonWhite[2], 0.45), h: 5, g: GLOSS.glass });
+  for (let x = ox0 + 6; x < ox1 - 6; x += 18) c.vl(x, oh - bh + 2, bh - 3, { sh: -0.6, atop: true });
+  if (door.x0 > ox0 + t + 1) c.r(ox0, 0, t, oh - bh, jamb).vl(ox0 + t - 1, 0, oh - bh, edge);
+  if (door.x1 < ox1 - t - 1) c.r(ox1 - t, 0, t, oh - bh, jamb).vl(ox1 - t, 0, oh - bh, edge);
+  c.r(ox0, 0, ox1 - ox0, 2, lit(M.stone[2], 0.08, 3, GLOSS.stone));
+  return c;
+}
+
+/**
+ * The upper storey of a two-storey slot for the kinds that paint only one: the upper wall with shelves of boxes on
+ * the back card, a storage mezzanine (slab edge, railing, boxes, a ladder on the right) at mid depth, a bulb.
+ */
+function loft(kind, cards, w, H, rnd, lights, ctx) {
+  const up = 92;
+  const bk = cards.reduce((a, c) => (c.d > a.d ? c : a));
+  bk.r(0, up - 6, w, H - up + 6, lit(mix(PAL.coat[1], PAL.wood[1], 0.3), 0.1));
+  for (let y = up + 12; y < H - 14; y += 22) {
+    bk.r(2, y - 2, w - 4, 2, lit(M.wood[1], 0.18, 2, GLOSS.wood));
+    for (let x = 4; x < w - 8; x += rnd.int(7, 11)) bk.r(x, y, rnd.int(5, 8), rnd.int(5, 12), lit(rnd.pick([PAL.paper[2], PAL.terracotta[1], M.wood[2], PAL.denim[1]]), 0.14, 3));
+  }
+  const d = Math.round(bk.d * 0.55);
+  const gl = new Card(kind + '-altillo', w, d);
+  gl.r(0, up - 6, w, 6, lit(M.metal[1], 0.12, 3, GLOSS.metal)).hl(0, up - 1, w, lit(M.metal[3], 0.25, 4));
+  gl.hl(0, up + 20, w - 14, lit(M.metalPale[2], 0.25, 4, GLOSS.metal)).hl(0, up + 10, w - 14, lit(M.metalPale[2], 0.2, 4));
+  for (let x = 2; x < w - 14; x += 14) gl.vl(x, up, 20, lit(M.metalPale[2], 0.2, 4));
+  for (let x = 6; x < w - 30; x += rnd.int(16, 26)) gl.r(x, up, rnd.int(8, 12), rnd.int(6, 12), lit(rnd.pick([M.wood[1], PAL.paper[2], PAL.terracotta[1]]), 0.14, 3));
+  const lx = w - 11;
+  gl.vl(lx, 0, up + 22, lit(M.metalPale[2], 0.2, 4)).vl(lx + 7, 0, up + 22, lit(M.metalPale[2], 0.2, 4));
+  for (let y = 5; y < up + 20; y += 6) gl.hl(lx, y, 8, lit(M.metalPale[3], 0.25, 4));
+  bulb(gl, Math.round(w * 0.4), H - 18, GLOWS.warm);
+  cards.push(gl);
+  ctx.levels.push({ floorY: up, d, x0: 0, x1: w - 13 });
+  ctx.stairs.push({ x0: lx - 1, x1: lx + 8, fromY: 0, toY: up, d });
+  ctx.spots.push({ x: 0.35, d, y: up, pose: 'de pie' });
+  lights.push([gl, w * 0.4, H - 20, { color: LIGHT.warm, intensity: 0.8, radius: 90, dz: -4, tag: 'lamp' }]);
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // The interiors
 // ---------------------------------------------------------------------------------------------------------
@@ -253,7 +343,7 @@ const KINDS = {
       sh.r(-4, y - 2, Math.round(w * 0.16) + 4, 2, lit(M.wood[1], 0.22, 2, GLOSS.wood)).r(-4, y - 3, Math.round(w * 0.16) + 3, 1, { c: MG[1], e: MG[2], h: 2 });
       for (let x = -2; x < Math.round(w * 0.16) - 1; x += 3) bottle(sh, x, y, rnd.pick([PAL.winAmber[1], PAL.leaf[0], PAL.wood[1]]), MG[2], rnd);
     }
-    priceBoard(sh, Math.round(w * 0.78) - 8, 46, 26, 22, ['CAÑA 2,5', 'VINO 3', 'TAPA 4,5'], lit('#24302a', 0.08, 1), { c: PAL.paper[3], e: dim(PAL.paper[2], 0.35), h: 2 }, lit(M.wood[1], 0.2, 1));
+    priceBoard(sh, Math.round(w * 0.78) - 8, 46, 26, 22, [toGlyphs('NAMA') + '5', toGlyphs('SAKE') + '6', toGlyphs('YAKI') + '4'], lit('#24302a', 0.08, 1), { c: PAL.paper[3], e: dim(PAL.paper[2], 0.35), h: 2 }, lit(M.wood[1], 0.2, 1));
     const tvx = w - 20;
     sh.r(tvx + 6, 70, 2, 8, lit(IR[1], 0.1, 1)).r(tvx - 2, 68, 18, 2, lit(IR[1], 0.1, 2));
     sh.r(tvx - 3, 70, 20, 14, lit(PAL.coat[1], 0.12, 3)).r(tvx - 1, 72, 13, 10, { c: PAL.winCool[1], e: PAL.winCool[2], h: 4, g: GLOSS.glass });
@@ -333,8 +423,8 @@ const KINDS = {
     for (let i = 0; i < 5; i++) bk.r(rnd.int(0, Math.round(w * 0.4)), rnd.int(30, 60), rnd.int(4, 12), rnd.int(6, 20), { sh: -0.6, atop: true });
     // menu boards high on the wall
     const mw = Math.min(40, Math.round(w * 0.3));
-    priceBoard(bk, Math.round(w * 0.5) - mw - 1, 64, mw, 16, ['RAMEN 8', 'UDON 7', 'GYOZA 6'], lit(PAL.paper[3], 0.3, 1), { c: R[0], e: dim(R[0], 0.4), h: 2 }, lit(M.wood[0], 0.2, 1));
-    priceBoard(bk, Math.round(w * 0.5) + 1, 64, mw, 16, ['SOPA 6', 'ARROZ 5', 'TÉ 2'], lit(PAL.paper[3], 0.3, 1), { c: R[0], e: dim(R[0], 0.4), h: 2 }, lit(M.wood[0], 0.2, 1));
+    priceBoard(bk, Math.round(w * 0.5) - mw - 1, 64, mw, 16, [toGlyphs('RAMEN') + ' 8', toGlyphs('UDON') + ' 7', toGlyphs('GYOZA') + ' 6'], lit(PAL.paper[3], 0.3, 1), { c: R[0], e: dim(R[0], 0.4), h: 2 }, lit(M.wood[0], 0.2, 1));
+    priceBoard(bk, Math.round(w * 0.5) + 1, 64, mw, 16, [toGlyphs('SOPA') + ' 6', toGlyphs('ARROZ') + ' 5', toGlyphs('TE') + ' 2'], lit(PAL.paper[3], 0.3, 1), { c: R[0], e: dim(R[0], 0.4), h: 2 }, lit(M.wood[0], 0.2, 1));
     // the shrine: a red box with a tiny flame
     const shx = Math.round(w * 0.66);
     bk.r(shx, 44, 12, 14, lit(R[0], 0.35, 1)).r(shx + 2, 46, 8, 9, lit(mix(R[0], R[1], 0.5), 0.6, 1)).p(shx + 5, 49, { c: PAL.paper[4], e: PAL.neonAmber[3], h: 2 }).p(shx + 6, 49, { c: PAL.paper[4], e: R[2], h: 2 });
@@ -363,7 +453,7 @@ const KINDS = {
         else for (let k = 0; k < rnd.int(2, 4); k++) sh.r(x, y + k * 2, 6, 2, lit(k & 1 ? PAL.paper[3] : PAL.paper[4], 0.35, 3));
       }
     }
-    neonText(sh.s, 'ABIERTO', sh.X(Math.round(w * 0.82)), sh.Y(70), { color: 'magenta', level: 4, align: 'center' });
+    neonText(sh.s, '営業中', sh.X(Math.round(w * 0.82)), sh.Y(70), { color: 'magenta', level: 4, align: 'center' });
     // bowls on a wall bracket at the right
     const rx = w - Math.round(w * 0.14);
     sh.r(rx, 54, Math.round(w * 0.14) + 4, 2, lit(ST[2], 0.3, 2));
@@ -499,7 +589,7 @@ const KINDS = {
     ct.r(4, 0, Math.round(w * 0.25), 34, lit(PAL.coat[2], 0.08, 2));
     for (let y = 4; y < 32; y += 8) ct.hl(5, y + 6, Math.round(w * 0.25) - 2, lit(PAL.coat[3], 0.1, 3)).r(Math.round(w * 0.12), y + 3, 4, 1, lit(M.metalPale[3], 0.2, 3));
     ct.vl(Math.round(w * 0.3), 0, 34, lit(PAL.coat[1], 0.06, 2)).vl(w - 6, 0, 34, lit(PAL.coat[1], 0.06, 2));
-    const labels = ['RESIST', 'CONDEN', 'TRANSI'];
+    const labels = [toGlyphs('RESIST'), toGlyphs('CONDEN'), toGlyphs('TRANSI')];
     const bw = Math.round((w * 0.6) / 3) - 2;
     for (let i = 0; i < 3; i++) for (const y of [18, 6]) {
       const x = Math.round(w * 0.34) + i * (bw + 2);
@@ -512,7 +602,7 @@ const KINDS = {
     const fr = new Card('taller-cajas', w, 0);
     fr.shell(wingM(0.08), ceilM, floorM);
     fr.r(Math.round(w * 0.5), 0, 22, 12, lit(mix(PAL.glass[2], PAL.paper[2], 0.4), 0.12, 3, GLOSS.plastic)).r(Math.round(w * 0.5) + 3, 4, 16, 4, lit(PAL.paper[3], 0.2, 4));
-    fr.text('PANT', Math.round(w * 0.5) + 11, 7, { c: PAL.coat[0], e: 0, h: 4 });
+    fr.text(toGlyphs('PANT'), Math.round(w * 0.5) + 11, 7, { c: PAL.coat[0], e: 0, h: 4 });
     fr.r(Math.round(w * 0.5) + 3, 12, 14, 3, { c: GR[0], e: dim(GR[1], 0.5), h: 4 });
     fr.r(Math.round(w * 0.76), 0, 20, 11, lit(mix(PAL.glass[2], PAL.paper[2], 0.4), 0.12, 3, GLOSS.plastic)).r(Math.round(w * 0.76) + 4, 4, 12, 4, lit(PAL.paper[3], 0.2, 4));
     fr.r(6, 0, 16, 9, lit(M.woodPale[1], 0.14, 3));
@@ -556,7 +646,7 @@ const KINDS = {
     floorPattern(bk);
     const bw = Math.min(56, Math.round(w * 0.5));
     bk.r(Math.round(w / 2 - bw / 2), 58, bw, 12, lit(PAL.plasticYellow[1], 0.4, 1)).r(Math.round(w / 2 - bw / 2) - 1, 57, bw + 2, 1, lit(PAL.coat[0], 0.05, 1));
-    bk.text('RECREATIVOS'.slice(0, Math.floor(bw / 4.4)), w / 2, 67, { c: PAL.coat[0], e: 0, h: 2 });
+    bk.text(toGlyphs('RECREATIVOS').slice(0, Math.floor(bw / 4.4)), w / 2, 67, { c: PAL.coat[0], e: 0, h: 2 });
     for (let i = 0; i < 4; i++) poster(bk, rnd.int(-bk.mx + 4, w + bk.mx - 16), rnd.int(30, 60), rnd.int(9, 13), rnd.int(12, 17), rnd, PU[1], 0.3);
     bk.r(Math.round(w * 0.5) - 14, 0, 28, 26, lit(PAL.coat[2], 0.12, 2)).r(Math.round(w * 0.5) - 14, 26, 28, 2, lit(M.metalPale[2], 0.2, 3));
     person(bk, Math.round(w * 0.5), 0, 46, sil(CY[1], 0.25, 1), { seated: true });
@@ -731,258 +821,352 @@ const KINDS = {
   },
 
   // ------------------------------------------------------------------------------------------- KIOSCO DE MÓVILES
-  // 1.5 m wide: walls of phone cases in blister packs to the ceiling, a TV with a city view, the seller on a stool
-  // behind a low glass counter of chargers, a REPARACIÓN neon box, bare bulbs and a teal tube, cables everywhere
+  // 1.5 m wide and packed to the ceiling: peg boards of phone cases in blister packs on the back wall and on racks
+  // against both side walls, the TV with a city view, the seller on a stool at his work desk between two low glass
+  // counters, a スマホ neon box, a rail of packs hanging from the lintel, a bare bulb, a teal tube, cables
   kiosco(w, rnd, lights, ctx) {
-    const CY = PAL.neonCyan, WA = GLOWS.warm;
-    const wallM = lit(mix(PAL.wood[1], PAL.coat[1], 0.4), 0.1);
+    const top = 86, lin = Math.min(top, ctx.lintel || top), CY = PAL.neonCyan, WA = GLOWS.warm;
+    const board = lit(mix(PAL.wood[2], PAL.coat[1], 0.35), 0.13, 1, GLOSS.wood);
     const out = [];
-    const pack = (c, x, y) => {
-      const col = rnd.pick([PAL.neonRed[1], PAL.denim[2], PAL.paper[3], PAL.coat[2], PAL.plasticYellow[1], PAL.leaf[1], PAL.neonMagenta[1]]);
-      c.r(x, y, 5, 8, lit(mix(PAL.glass[2], PAL.paper[3], 0.5), 0.2, 2, GLOSS.plastic)).r(x + 1, y + 1, 3, 6, lit(col, 0.3, 3, GLOSS.plastic)).p(x + 2, y + 7, lit(PAL.coat[0], 0.05, 3));
-    };
-    const bk = new Card('kiosco-fondo', w, 64);
-    bk.s.rect(0, 0, bk.b.w, bk.b.h, wallM);
-    for (let y = 46; y < bk.ceil - 9; y += 10) for (let x = 2; x < w - 6; x += 6) pack(bk, x, y);
-    const tw = Math.min(30, w - 16), tx = Math.round((w - tw) / 2);
-    bk.r(tx - 1, 36, tw + 2, 18, lit(PAL.coat[0], 0.05, 2)).r(tx, 37, tw, 16, { c: PAL.winCool[1], e: PAL.winCool[2], h: 3, g: GLOSS.glass });
-    for (let x = tx + 2; x < tx + tw - 2; x += 3) bk.vl(x, 38, rnd.int(3, 10), { e: rnd.pick([PAL.winCool[3], PAL.neonWhite[2], PAL.winAmber[1]]), atop: true });
+    const bk = new Card('kiosco-fondo', w, 64, { ceil: top });
+    bk.s.rect(0, 0, bk.b.w, bk.b.h, lit(mix(PAL.wood[1], PAL.coat[1], 0.5), 0.08));
+    bk.r(0, 0, w, top, board);
+    for (let y = 4; y < top - 10; y += 10) for (let x = 2; x < w - 5; x += 6) if (rnd.chance(0.8)) pack(bk, x, y, rnd, 0.26);
+    const tw = Math.min(36, w - 12), tx = Math.round((w - tw) / 2);
+    bk.r(tx - 2, 32, tw + 4, 22, lit(PAL.coat[0], 0.04, 2));
+    cityScreen(bk, tx, 34, tw, 18, rnd);
+    for (let x = 1; x < w - 7; x += rnd.int(8, 12)) bk.r(x, top - 7, rnd.int(6, 9), 6, lit(rnd.pick([PAL.paper[2], PAL.terracotta[1], M.wood[2]]), 0.12, 2));
     out.push(bk);
-    const sh = new Card('kiosco-paredes', w, 40);
-    for (const [x0, x1] of [[0, Math.round(w * 0.22)], [Math.round(w * 0.78), w]]) for (let y = 30; y < sh.ceil - 9; y += 10) for (let x = x0 + 1; x < x1 - 4; x += 6) pack(sh, x, y);
-    const nx = Math.round(w * 0.5);
-    sh.r(nx - 16, sh.ceil - 14, 32, 9, lit(PAL.coat[0], 0.05, 3)).text('REPARA', nx, sh.ceil - 7, { c: PAL.neonRed[1], e: PAL.neonRed[2], h: 4 });
-    bulb(sh, 6, sh.ceil - 12, WA); bulb(sh, w - 7, sh.ceil - 10, WA);
-    for (let k = 0; k < 5; k++) sh.ln(rnd.int(0, w), sh.ceil - 1, rnd.int(0, w), sh.ceil - rnd.int(6, 14), lit(PAL.rubber[0], 0.05, 2));
-    out.push(sh);
-    const st = new Card('kiosco-vendedor', w, 22);
-    person(st, Math.round(w * 0.5), 0, 62, sil(CY[1], 0.22), { seated: true, shirt: lit(PAL.coat[3], 0.1, 2) });
-    st.r(Math.round(w * 0.5) - 5, 0, 10, 22, lit(PAL.coat[1], 0.06, 1));
-    ctx.spots.push({ x: 0.5, d: 22, pose: 'sentado' });
-    out.push(st);
-    const ct = new Card('kiosco-mostrador', w, 6);
-    for (const [x0, x1] of [[0, Math.round(w * 0.36)], [Math.round(w * 0.64), w]]) {
-      ct.r(x0, 0, x1 - x0, 34, lit(mix(PAL.wood[1], PAL.coat[1], 0.2), 0.12, 2, GLOSS.wood)).r(x0, 34, x1 - x0, 2, lit(PAL.wood[3], 0.2, 3));
-      for (let y = 4; y < 30; y += 10) for (let x = x0 + 1; x < x1 - 4; x += 6) pack(ct, x, y);
-      ct.r(x0 + 2, 36, 12, 6, lit(PAL.paper[3], 0.3, 4)).text('FUNDA', x0 + 8, 41, { c: PAL.coat[0], e: 0, h: 5 });
+    // racks against both side walls, the neon box over the middle, cables under the ceiling
+    const rk = new Card('kiosco-estantes', w, 44, { ceil: top });
+    const rw = Math.max(9, Math.round(w * 0.26));
+    for (const x0 of [0, w - rw]) {
+      rk.r(x0, 0, rw, top, board).vl(x0 ? x0 : rw - 1, 0, top, lit(M.wood[3], 0.2, 2));
+      for (let y = 4; y < top - 8; y += 10) for (let x = x0 + 1; x < x0 + rw - 4; x += 6) pack(rk, x, y, rnd, 0.32);
     }
+    const nx = Math.round(w / 2);
+    rk.r(nx - 15, lin - 16, 30, 13, lit(PAL.coat[0], 0.05, 3));
+    neonText(rk.s, 'スマホ', rk.X(nx), rk.Y(lin - 5), { font: FONT_SMALL, color: 'magenta', level: 4, align: 'center' });
+    for (let k = 0; k < 6; k++) rk.ln(rnd.int(0, w), top, rnd.int(0, w), top - rnd.int(4, 12), lit(PAL.rubber[0], 0.05, 2));
+    out.push(rk);
+    // the seller at his work desk: a laptop, a phone opened on the mat, the bulb over his head
+    const st = new Card('kiosco-vendedor', w, 24, { ceil: top });
+    const sx = Math.round(w / 2);
+    person(st, sx, 0, 62, sil(CY[1], 0.22), { seated: true, shirt: lit(PAL.denim[1], 0.1, 2), rim: { e: dim(CY[1], 0.6), atop: true } });
+    st.r(sx - 14, 0, 28, 26, lit(M.wood[1], 0.12, 2, GLOSS.wood)).r(sx - 15, 26, 30, 2, lit(M.wood[3], 0.2, 3));
+    st.r(sx + 4, 28, 9, 6, lit(PAL.coat[1], 0.1, 4)).r(sx + 5, 29, 7, 4, { c: PAL.winCool[1], e: PAL.winCool[2], h: 5, g: GLOSS.glass });
+    st.r(sx - 12, 28, 6, 2, lit(M.metal[2], 0.2, 4)).p(sx - 8, 30, lit(PAL.neonRed[1], 0.5, 5));
+    bulb(st, Math.max(4, Math.round(w * 0.2)), top - 14, WA);
+    out.push(st);
+    // two low glass counters full of chargers, packs on their fronts, price tags
+    const ct = new Card('kiosco-mostrador', w, 10, { ceil: top });
+    const cw = Math.max(10, Math.round(w * 0.36));
+    for (const [x0, x1] of [[0, cw], [w - cw, w]]) {
+      ct.r(x0, 0, x1 - x0, 28, lit(mix(PAL.wood[1], PAL.coat[1], 0.2), 0.12, 2, GLOSS.wood));
+      ct.r(x0, 28, x1 - x0, 7, lit(mix(PAL.glass[2], CY[0], 0.3), 0.25, 3, GLOSS.glass)).hl(x0, 35, x1 - x0, lit(M.metalPale[3], 0.3, 4));
+      for (let x = x0 + 2; x < x1 - 4; x += 5) ct.r(x, 29, 3, 4, lit(rnd.pick([PAL.coat[2], PAL.paper[3], PAL.neonMagenta[1]]), 0.35, 4, GLOSS.glass));
+      for (let y = 4; y < 24; y += 10) for (let x = x0 + 1; x < x1 - 4; x += 6) pack(ct, x, y, rnd, 0.3);
+      for (let x = x0 + 1; x < x1 - 6; x += rnd.int(7, 10)) ct.r(x, 36, rnd.int(5, 7), rnd.int(4, 8), lit(rnd.pick([PAL.paper[3], PAL.clothWhite[2], PAL.coat[2]]), 0.2, 4));
+    }
+    ct.r(1, 44, 17, 7, lit(PAL.paper[3], 0.3, 5)).text('¥980', 9, 50, { c: PAL.neonRed[0], e: 0, h: 6 });
     out.push(ct);
-    lights.push([sh, w * 0.5, sh.ceil - 3, { color: LIGHT.cyan, intensity: 0.9, radius: 80, dz: -4, tag: 'lamp' }]);
-    lights.push([st, w * 0.5, 50, { color: LIGHT.cool, intensity: 0.6, radius: 50, dz: -6, tag: 'lamp' }]);
+    // a rail of packs hanging from the lintel, loose cables
+    const fr = new Card('kiosco-colgados', w, 2, { ceil: top });
+    fr.hl(0, lin - 2, w, lit(M.metal[2], 0.2, 2, GLOSS.metal));
+    for (let x = 2; x < w - 5; x += 6) if (rnd.chance(0.75)) { fr.vl(x + 2, lin - 5, 3, lit(M.metal[1], 0.1, 2)); pack(fr, x, lin - 13, rnd, 0.35); }
+    for (let k = 0; k < 3; k++) { const x = rnd.int(2, w - 2); fr.ln(x, lin, x + rnd.int(-6, 6), lin - rnd.int(12, 26), lit(PAL.rubber[0], 0.05, 2)); }
+    out.push(fr);
+    ctx.spots.push({ x: 0.5, d: 24, pose: 'sentado' }, { x: 0.5, d: 4, pose: 'cliente' });
+    lights.push([rk, w * 0.5, top - 3, { color: LIGHT.cyan, intensity: 0.9, radius: 80, dz: -4, tag: 'lamp' }]);
+    lights.push([st, w * 0.2, top - 16, { color: LIGHT.warm, intensity: 0.7, radius: 60, dz: -2, tag: 'lamp' }]);
+    lights.push([bk, w * 0.5, 42, { color: LIGHT.cool, intensity: 0.5, radius: 45, dz: -6, tag: 'lamp' }]);
     return out;
   },
 
   // ------------------------------------------------------------------------------------------- CLÍNICA
-  // narrow and deep: an operating lamp on a ceiling arm over a reclining chair, monitors with green traces on
-  // carts, prosthetic arms hanging on the wall, shelves of jars, a curtain, cold tubes and a red neon cross
+  // narrow and deep: the back room door, a curtain and a small shelf of spare hands at the back, carts with
+  // monitors at both sides, the reclining chair under the operating lamp on its ceiling arm, an IV stand, a peg
+  // panel of prosthetic arms and a cabinet of jars against the walls, the red neon cross and the 医院 box
   clinica(w, rnd, lights, ctx) {
-    const CY = PAL.neonCyan, RD = PAL.neonRed, GR = PAL.neonGreen;
-    const wallM = lit(mix(PAL.tileWhite[1], PAL.verdigris[0], 0.35), 0.12, 0, 0.3);
+    const top = 86, lin = Math.min(top, ctx.lintel || top), RD = PAL.neonRed, GR = PAL.neonGreen;
     const white = mix(PAL.clothWhite[2], PAL.verdigris[1], 0.25);
-    const monitor = (c, x, y, sz) => {
-      c.r(x, y, sz + 3, sz, lit(white, 0.14, 3, GLOSS.plastic)).r(x + 2, y + 2, sz - 2, sz - 4, { c: PAL.coat[0], e: dim(CY[0], 0.8), h: 4, g: GLOSS.glass });
-      for (let k = 0; k < sz - 4; k++) c.p(x + 2 + k, y + 4 + Math.round(1.5 * Math.sin(k * 1.3)) + (k % 5 === 0 ? 2 : 0), { e: GR[2], atop: true });
-    };
+    const plastic = (k, h) => lit(white, k, h, GLOSS.plastic);
     const out = [];
-    const bk = new Card('clinica-fondo', w, 64);
-    bk.s.rect(0, 0, bk.b.w, bk.b.h, wallM);
+    const bk = new Card('clinica-fondo', w, 72, { ceil: top });
+    bk.s.rect(0, 0, bk.b.w, bk.b.h, lit(mix(PAL.tileWhite[1], PAL.verdigris[0], 0.35), 0.12, 0, 0.3));
     tiles(bk, 0, 0, w, 30, lit(mix(PAL.tileWhite[1], PAL.verdigris[1], 0.3), 0.12, 0, GLOSS.tile), lit(PAL.coat[1], 0.06), 6, rnd);
-    const cx = Math.round(w * 0.7);
-    bk.r(cx, 0, Math.round(w * 0.22), 62, lit(mix(PAL.paper[2], PAL.verdigris[1], 0.3), 0.12, 1, GLOSS.cloth));
-    for (let x = cx + 2; x < cx + Math.round(w * 0.22); x += 3) bk.vl(x, 2, 58, lit(PAL.paper[1], 0.08, 1));
-    for (let x = 6; x < Math.round(w * 0.6); x += rnd.int(9, 13)) bk.r(x, 54, 3, rnd.int(8, 12), lit(rnd.pick([PAL.paper[2], M.metal[2]]), 0.12, 1));
-    tubeLamp(bk, Math.round(w * 0.3), Math.round(w * 0.3), PAL.neonWhite);
+    const cx0 = Math.round(w * 0.62), cw = Math.round(w * 0.3);
+    bk.r(cx0, 0, cw, top - 10, lit(mix(PAL.paper[2], PAL.verdigris[1], 0.3), 0.12, 1, GLOSS.cloth)).hl(cx0 - 2, top - 10, cw + 4, lit(M.metalPale[2], 0.2, 2));
+    for (let x = cx0 + 2; x < cx0 + cw; x += 3) bk.vl(x, 2, top - 14, lit(PAL.paper[1], 0.08, 1));
+    const dx = Math.round(w * 0.3);
+    bk.r(dx, 0, 18, 58, lit(PAL.coat[1], 0.06, 1)).r(dx + 2, 0, 14, 55, lit(PAL.coat[0], 0.03, 0)).r(dx + 13, 26, 2, 4, lit(M.metalPale[3], 0.2, 2));
+    bk.r(4, 54, Math.round(w * 0.2), 2, plastic(0.18, 2));
+    for (let x = 6; x < Math.round(w * 0.2); x += 5) bk.r(x, 56, 3, rnd.int(6, 10), lit(rnd.pick([M.metal[2], PAL.paper[2], PAL.coat[2]]), 0.15, 2));
+    tubeLamp(bk, Math.round(w * 0.3), Math.round(w * 0.4), PAL.neonWhite);
     out.push(bk);
-    const sh = new Card('clinica-pared', w, 46);
-    for (let k = 0; k < 3; k++) {                                              // prosthetic arms on hooks
-      const x = 6 + k * 9;
-      sh.vl(x + 2, 64, 6, lit(M.metal[2], 0.15, 2)).r(x, 40, 5, 24, lit(rnd.pick([PAL.coat[2], PAL.paper[2], M.metal[2]]), 0.18, 3, GLOSS.metal)).r(x - 1, 34, 7, 6, lit(M.metal[1], 0.15, 3));
-      sh.r(x + 1, 46, 3, 2, lit(PAL.neonRed[0], 0.3, 4));
+    // carts with monitors at both sides
+    const md = new Card('clinica-carros', w, 50, { ceil: top });
+    monitorCart(md, 2, white, GR, rnd);
+    monitorCart(md, w - 20, white, GR, rnd);
+    out.push(md);
+    // the chair, the operating lamp, the IV stand
+    const ch = new Card('clinica-sillon', w, 30, { ceil: top });
+    const cx = Math.round(w * 0.52), seat = lit(mix(PAL.clothWhite[2], PAL.coat[2], 0.2), 0.16, 3, GLOSS.plastic);
+    ch.r(cx - 14, 0, 28, 3, plastic(0.12, 2)).r(cx - 4, 3, 8, 12, lit(M.metal[2], 0.12, 2, GLOSS.metal));
+    ch.r(cx - 16, 15, 28, 6, seat).r(cx + 8, 19, 7, 24, seat).r(cx + 9, 43, 6, 6, lit(PAL.clothWhite[3], 0.16, 4));
+    for (let k = 0; k < 4; k++) ch.r(cx - 18 - k * 3, 14 - k * 3, 4, 4, seat);
+    ch.hl(cx - 14, 26, 12, lit(M.metalPale[2], 0.2, 4)).vl(cx - 14, 21, 5, lit(M.metalPale[2], 0.2, 4));
+    ch.vl(cx, 72, top - 72, lit(M.metalPale[2], 0.15, 2)).ln(cx, 72, cx - 14, 64, lit(M.metalPale[2], 0.15, 3));
+    ch.r(cx - 24, 60, 20, 4, lit(M.metalPale[3], 0.25, 4, GLOSS.metal));
+    for (let k = 0; k < 4; k++) ch.p(cx - 22 + k * 5, 60, { c: PAL.paper[4], e: PAL.neonWhite[3], h: 5 });
+    const iv = Math.max(6, Math.round(w * 0.22));
+    ch.vl(iv, 0, 62, lit(M.metalPale[2], 0.15, 2)).r(iv - 3, 0, 7, 1, lit(M.metal[1], 0.1, 2)).r(iv - 2, 54, 4, 7, lit(mix(PAL.glass[2], PAL.leaf[1], 0.3), 0.3, 3, GLOSS.glass));
+    out.push(ch);
+    // against the walls: the peg panel of arms over a cabinet of jars (left), a tall cabinet with a monitor (right)
+    const sd = new Card('clinica-paredes', w, 14, { ceil: top });
+    const lw = Math.max(12, Math.round(w * 0.24));
+    sd.r(0, 32, lw, 40, lit(mix(PAL.tileWhite[1], PAL.coat[1], 0.3), 0.1, 1));
+    for (let x = 2; x < lw - 4; x += 7) {
+      sd.vl(x + 2, 66, 5, lit(M.metal[2], 0.15, 2)).r(x, 42, 5, 24, lit(rnd.pick([PAL.coat[2], PAL.paper[2], M.metal[2]]), 0.18, 3, GLOSS.metal));
+      sd.r(x - 1, 36, 7, 6, lit(M.metal[1], 0.15, 3)).r(x + 1, 50, 3, 2, lit(RD[0], 0.3, 4));
     }
-    for (const y of [44, 56]) {
-      sh.r(Math.round(w * 0.36), y - 2, Math.round(w * 0.3), 2, lit(white, 0.18, 2));
-      for (let x = Math.round(w * 0.36) + 2; x < Math.round(w * 0.66) - 4; x += 5) sh.r(x, y, 4, rnd.int(5, 8), lit(mix(PAL.glass[2], PAL.albero[1], 0.4), 0.22, 3, GLOSS.glass)).hl(x, y + 4, 4, lit(PAL.paper[4], 0.2, 3));
-    }
-    monitor(sh, w - 26, 50, 16);
-    out.push(sh);
-    const st = new Card('clinica-sillon', w, 26);
-    const ch = Math.round(w * 0.5);
-    st.r(ch - 14, 0, 28, 4, lit(white, 0.14, 2, GLOSS.plastic)).r(ch - 4, 4, 8, 12, lit(M.metal[2], 0.12, 2, GLOSS.metal));
-    st.r(ch - 20, 16, 34, 6, lit(mix(PAL.clothWhite[2], PAL.coat[2], 0.2), 0.16, 3, GLOSS.plastic)).r(ch + 10, 20, 8, 22, lit(mix(PAL.clothWhite[2], PAL.coat[2], 0.2), 0.16, 4, GLOSS.plastic)).r(ch + 11, 42, 7, 6, lit(PAL.clothWhite[3], 0.16, 4));
-    st.r(ch - 26, 12, 8, 6, lit(PAL.coat[2], 0.1, 3));
-    st.vl(ch, 74, st.ceil - 74, lit(M.metalPale[2], 0.15, 2)).ln(ch, 74, ch - 12, 66, lit(M.metalPale[2], 0.15, 3));
-    st.r(ch - 20, 62, 16, 4, lit(M.metalPale[3], 0.25, 4, GLOSS.metal));
-    for (let k = 0; k < 4; k++) st.p(ch - 18 + k * 4, 62, { c: PAL.paper[4], e: PAL.neonWhite[3], h: 5 });
-    monitor(st, 4, 40, 14);
-    st.r(4, 0, 16, 40, lit(white, 0.12, 2, GLOSS.plastic)).hl(6, 20, 12, lit(PAL.coat[2], 0.1, 3));
-    ctx.spots.push({ x: 0.5, d: 26, pose: 'tumbado' }, { x: 0.25, d: 26, pose: 'de pie' });
-    out.push(st);
-    const fr = new Card('clinica-mesa', w, 6);
-    fr.r(2, 0, Math.round(w * 0.3), 34, lit(white, 0.12, 2, GLOSS.plastic)).r(0, 34, Math.round(w * 0.3) + 4, 2, lit(white, 0.18, 3));
-    for (let y = 6; y < 32; y += 9) fr.hl(4, y, Math.round(w * 0.3) - 4, lit(PAL.coat[2], 0.08, 3)).r(Math.round(w * 0.15), y + 3, 4, 1, lit(M.metalPale[3], 0.2, 3));
-    fr.r(6, 36, 14, 4, lit(M.metal[2], 0.18, 4)).r(22, 36, 6, 7, lit(mix(PAL.glass[2], PAL.albero[1], 0.4), 0.2, 4, GLOSS.glass));
-    fr.r(w - 14, 0, 10, 16, lit(M.metal[1], 0.1, 3)).r(w - 15, 16, 12, 2, lit(M.metal[2], 0.12, 3));
+    sd.r(0, 0, lw + 2, 28, plastic(0.12, 2)).r(0, 28, lw + 4, 2, plastic(0.18, 3));
+    for (let y = 7; y < 28; y += 7) sd.hl(1, y, lw, lit(PAL.coat[2], 0.08, 3)).r(Math.round(lw / 2), y + 2, 3, 1, lit(M.metalPale[3], 0.2, 3));
+    for (let x = 1; x < lw; x += 4) sd.r(x, 30, 3, rnd.int(4, 7), lit(mix(PAL.glass[2], PAL.albero[1], 0.4), 0.22, 4, GLOSS.glass));
+    const rx = w - Math.max(12, Math.round(w * 0.2));
+    sd.r(rx, 0, w - rx, 40, plastic(0.12, 2));
+    for (let y = 8; y < 40; y += 8) sd.hl(rx + 1, y, w - rx - 2, lit(PAL.coat[2], 0.08, 3));
+    monitor(sd, rx + 1, 42, Math.min(14, w - rx - 4), GR, rnd);
+    out.push(sd);
+    // the red cross and the 医院 box hanging away from the door
+    const fr = new Card('clinica-cruz', w, 2, { ceil: top });
+    const doorC = ctx.door ? (ctx.door.x0 + ctx.door.x1) / 2 : w / 2;
+    const bx = doorC > w / 2 ? Math.round(w * 0.24) : Math.round(w * 0.76);
+    fr.r(bx - 17, lin - 18, 34, 16, lit(PAL.coat[0], 0.05, 3)).vl(bx - 12, lin - 2, 4, lit(M.metal[1], 0.1, 2)).vl(bx + 12, lin - 2, 4, lit(M.metal[1], 0.1, 2));
+    neonText(fr.s, '医院', fr.X(bx), fr.Y(lin - 4), { font: FONT_TALL, color: 'white', level: 4, align: 'center' });
+    const kx = doorC > w / 2 ? 4 : w - 20;
+    fr.r(kx + 5, lin - 36, 6, 16, { c: RD[1], e: RD[2], h: 4, g: GLOSS.glass }).r(kx, lin - 31, 16, 6, { c: RD[1], e: RD[2], h: 4, g: GLOSS.glass });
+    fr.r(kx + 6, lin - 35, 4, 14, { c: RD[2], e: RD[3], h: 5 }).r(kx + 1, lin - 30, 14, 4, { c: RD[2], e: RD[3], h: 5 });
     out.push(fr);
-    lights.push([bk, w * 0.5, bk.ceil - 6, { color: LIGHT.cool, intensity: 1.0, radius: 110, dz: -30, tag: 'lamp' }]);
-    lights.push([st, w * 0.5 - 12, 60, { type: 'spot', dir: [0, -1, 0.1], angle: 0.7, color: LIGHT.white, intensity: 1.8, radius: 90, dz: -4, tag: 'lamp' }]);
-    lights.push([sh, w - 18, 56, { color: LIGHT.green, intensity: 0.4, radius: 40, dz: -4, tag: 'lamp' }]);
+    ctx.spots.push({ x: 0.5, d: 30, y: 20, pose: 'tumbado' }, { x: 0.3, d: 30, pose: 'de pie' });
+    lights.push([bk, w * 0.5, top - 6, { color: LIGHT.cool, intensity: 1.0, radius: 110, dz: -30, tag: 'lamp' }]);
+    lights.push([ch, w * 0.52 - 14, 58, { type: 'spot', dir: [0, -1, 0.1], angle: 0.7, color: LIGHT.white, intensity: 1.8, radius: 90, dz: -4, tag: 'lamp' }]);
+    lights.push([fr, kx + 8, lin - 28, { color: LIGHT.red, intensity: 0.5, radius: 50, dz: -2, tag: 'lamp', flicker: 'neon' }]);
     return out;
   },
 
   // ------------------------------------------------------------------------------------------- HOTEL CÁPSULA
-  // double height: two decks of capsules with warm portholes, a steel gallery with its railing on the upper deck,
-  // the reception desk, a shoe rack and a drinks machine below, green tubes, an EXIT sign
+  // a column of capsules with its ladder at the back, the upper deck of capsules behind a steel gallery (two
+  // storeys), the reception desk and its clerk, shoe lockers and the lit drinks machine, green tubes, the green
+  // 非常口 box, an umbrella stand and a plant at the door
   capsulas(w, rnd, lights, ctx) {
-    const H = ctx.h, two = H >= 150, up = two ? 92 : 0;
+    const H = ctx.h, two = H >= 150, up = 92, top = two ? H - 6 : 86;
+    ctx.twoStorey = two;
     const wallM = lit(mix(PAL.tileWhite[1], PAL.leaf[0], 0.3), 0.1, 0, 0.3);
-    const shellM = mix(PAL.clothWhite[1], PAL.leaf[0], 0.2);
-    const pod = (c, x, y, pw, ph) => {
-      c.r(x, y, pw, ph, lit(shellM, 0.12, 2, GLOSS.plastic));
-      c.r(x + 2, y + 2, pw - 4, ph - 4, { c: mix(PAL.winWarm[1], PAL.coat[0], 0.3), e: dim(PAL.winWarm[2], 0.6), h: 3, g: GLOSS.glass });
-      c.r(x + 3, y + 3, pw - 6, 3, lit(PAL.paper[3], 0.35, 4)).p(x + Math.round(pw / 2), y + ph - 4, { c: PAL.paper[4], e: PAL.winWarm[3], h: 4 });
-      c.hl(x + 1, y + ph - 1, pw - 2, lit(PAL.clothWhite[3], 0.2, 3));
-    };
+    const pw = 20, ph = 16;
     const out = [];
-    const bk = new Card('capsulas-fondo', w, 64);
+    const bk = new Card('capsulas-fondo', w, 72, { ceil: top });
     bk.s.rect(0, 0, bk.b.w, bk.b.h, wallM);
-    const pw = 22, ph = 18, n = Math.max(2, Math.floor((w - 20) / (pw + 2)));
-    const px0 = Math.round((w - n * (pw + 2)) / 2);
-    for (let r = 0; r < (two ? 2 : 1); r++) for (let i = 0; i < n; i++) pod(bk, px0 + i * (pw + 2), up + 6 + r * (ph + 2), pw, ph);
-    if (two) for (let r = 0; r < 3; r++) for (let i = Math.floor(n / 2) - 1; i <= Math.floor(n / 2); i++) pod(bk, px0 + i * (pw + 2), 4 + r * (ph + 2) + 6, pw, ph);
-    for (let x = px0 + Math.floor(n / 2) * (pw + 2) - 2; x < px0 + Math.floor(n / 2) * (pw + 2); x++) bk.vl(x, 4, (two ? 88 : 60), lit(M.metal[2], 0.15, 3));
-    tubeLamp(bk, Math.round(w * 0.2), Math.round(w * 0.25), PAL.winGreen);
-    tubeLamp(bk, Math.round(w * 0.55), Math.round(w * 0.25), PAL.winGreen);
+    const nCol = w >= 160 ? 2 : 1, colX = Math.round(w / 2 - (nCol * (pw + 2)) / 2);
+    const lowTop = two ? up - 8 : top - 6;
+    for (let r = 0; 3 + r * (ph + 2) + ph <= lowTop; r++) for (let i = 0; i < nCol; i++) capsule(bk, colX + i * (pw + 2), 3 + r * (ph + 2), pw, ph, rnd.chance(0.7));
+    const lx = colX - 5;
+    bk.vl(lx, 0, lowTop, lit(M.metalPale[2], 0.2, 3)).vl(lx + 3, 0, lowTop, lit(M.metalPale[2], 0.2, 3));
+    for (let y = 4; y < lowTop; y += 6) bk.hl(lx, y, 4, lit(M.metalPale[3], 0.25, 3));
+    if (two) {
+      const n = Math.max(2, Math.floor((w - 16) / (pw + 2))), px0 = Math.round((w - n * (pw + 2)) / 2);
+      for (let r = 0; r < 2; r++) for (let i = 0; i < n; i++) capsule(bk, px0 + i * (pw + 2), up + 8 + r * (ph + 2), pw, ph, rnd.chance(0.75));
+    }
+    for (let k = 0; k < 4; k++) bk.r(rnd.int(2, Math.max(3, colX - 16)), rnd.int(40, 70), 7, 9, lit(rnd.pick([PAL.paper[3], PAL.plasticYellow[2], PAL.paper[2]]), 0.18, 1));
+    tubeLamp(bk, Math.round(w * 0.15), Math.round(w * 0.25), PAL.winGreen);
+    tubeLamp(bk, Math.round(w * 0.6), Math.round(w * 0.25), PAL.winGreen);
     out.push(bk);
     if (two) {
-      // the upper deck: its slab edge and railing at the front of the mezzanine
-      const gl = new Card('capsulas-galeria', w, 34);
+      // the gallery: slab edge, tubes under it, railing, a ladder up on the right
+      const gl = new Card('capsulas-galeria', w, 44, { ceil: top });
       gl.r(0, up - 6, w, 6, lit(M.metal[1], 0.12, 3, GLOSS.metal)).hl(0, up - 1, w, lit(M.metal[3], 0.25, 4));
-      gl.hl(0, up + 22, w, lit(M.metalPale[2], 0.25, 4, GLOSS.metal)).hl(0, up + 12, w, lit(M.metalPale[2], 0.2, 4));
-      for (let x = 2; x < w; x += 18) gl.vl(x, up, 22, lit(M.metalPale[2], 0.2, 4));
-      gl.r(Math.round(w * 0.45), up - 14, 30, 7, lit(PAL.paper[3], 0.3, 4)).text('HUÉSPED', Math.round(w * 0.45) + 15, up - 9, { c: PAL.coat[0], e: 0, h: 5 });
-      tubeLamp(gl, Math.round(w * 0.15), Math.round(w * 0.3), PAL.winGreen);
-      ctx.levels.push({ floorY: up, d: 34 });
-      ctx.spots.push({ x: 0.3, d: 34, y: up, pose: 'de pie' });
+      for (let x = 6; x < w - 30; x += Math.max(40, Math.round(w / 3))) gl.r(x, up - 8, 26, 2, { c: PAL.paper[4], e: PAL.winGreen[3], h: 4, g: GLOSS.glass });
+      gl.hl(0, up + 22, w - 16, lit(M.metalPale[2], 0.25, 4, GLOSS.metal)).hl(0, up + 12, w - 16, lit(M.metalPale[2], 0.2, 4));
+      for (let x = 2; x < w - 16; x += 16) gl.vl(x, up, 22, lit(M.metalPale[2], 0.2, 4));
+      const sx = Math.round(w * 0.45);
+      gl.r(sx - 14, up - 17, 28, 9, lit(PAL.paper[3], 0.3, 4)).text('ゲスト', sx, up - 9, { c: PAL.coat[0], e: 0, h: 5 });
+      gl.vl(w - 13, 0, up + 22, lit(M.metalPale[2], 0.2, 4)).vl(w - 5, 0, up + 22, lit(M.metalPale[2], 0.2, 4));
+      for (let y = 5; y < up + 20; y += 6) gl.hl(w - 13, y, 9, lit(M.metalPale[3], 0.25, 4));
+      ctx.levels.push({ floorY: up, d: 44, x0: 0, x1: w - 16 });
+      ctx.stairs.push({ x0: w - 14, x1: w - 4, fromY: 0, toY: up, d: 44 });
+      ctx.spots.push({ x: 0.3, d: 44, y: up, pose: 'de pie' });
       out.push(gl);
     }
-    const st = new Card('capsulas-recepcion', w, 22);
-    const rx = Math.round(w * 0.06), rw = Math.round(w * 0.3);
-    st.r(rx, 0, rw, 34, lit(mix(PAL.wood[1], PAL.coat[1], 0.3), 0.12, 2, GLOSS.wood)).r(rx - 2, 34, rw + 4, 3, lit(M.metal[3], 0.25, 3, GLOSS.metal));
-    st.r(rx + 8, 37, 10, 7, lit(PAL.coat[1], 0.1, 4)).r(rx + 9, 38, 8, 5, { c: PAL.winCool[1], e: PAL.winCool[2], h: 5 });
-    person(st, rx + Math.round(rw * 0.6), 0, 64, sil(PAL.winGreen[2], 0.2));
-    st.r(rx + 2, 50, 20, 7, lit(PAL.paper[3], 0.3, 2)).text('RECEP', rx + 12, 56, { c: PAL.coat[0], e: 0, h: 3 });
-    const vx = w - 28;
-    st.r(vx, 0, 20, 56, lit(PAL.leaf[0], 0.18, 2, GLOSS.plastic)).r(vx + 2, 18, 12, 32, { c: PAL.winGreen[0], e: dim(PAL.winGreen[2], 0.6), h: 3, g: GLOSS.glass });
-    for (let y = 22; y < 48; y += 6) for (let x = vx + 3; x < vx + 13; x += 3) st.r(x, y, 2, 3, lit(rnd.pick([PAL.neonRed[1], PAL.plasticYellow[1], PAL.denim[2]]), 0.4, 4));
-    st.r(vx - 30, 0, 26, 40, lit(mix(PAL.wood[1], PAL.coat[1], 0.3), 0.1, 2));
-    for (let y = 4; y < 38; y += 8) for (let x = vx - 28; x < vx - 6; x += 7) st.r(x, y, 5, 3, lit(rnd.pick([PAL.coat[2], PAL.paper[2], PAL.neonRed[0]]), 0.15, 3));
-    ctx.spots.push({ x: 0.2, d: 22, pose: 'detrás del mostrador' });
-    out.push(st);
-    const fr = new Card('capsulas-entrada', w, 4);
-    fr.r(Math.round(w * 0.42), 0, Math.round(w * 0.16), 1, lit(PAL.coat[0], 0.04, 1));
-    fr.r(w - 30, up + (two ? 50 : 48), 24, 8, { c: PAL.neonRed[0], e: PAL.neonRed[1], h: 3 }).text('SALIDA', w - 18, up + (two ? 57 : 55), { c: PAL.paper[4], e: PAL.neonRed[3], h: 4 });
+    // the reception desk and its clerk (left), the shoe lockers and the drinks machine (right)
+    const md = new Card('capsulas-recepcion', w, 26, { ceil: top });
+    const rx = 3, rw = Math.max(26, Math.round(w * 0.3));
+    person(md, rx + Math.round(rw * 0.55), 0, 64, sil(PAL.winGreen[2], 0.2), { shirt: lit(PAL.leaf[1], 0.1, 2) });
+    md.r(rx, 0, rw, 34, lit(mix(PAL.wood[1], PAL.coat[1], 0.3), 0.12, 2, GLOSS.wood)).r(rx - 1, 34, rw + 2, 3, lit(M.metal[3], 0.25, 3, GLOSS.metal));
+    md.r(rx + 4, 37, 10, 7, lit(PAL.coat[1], 0.1, 4)).r(rx + 5, 38, 8, 5, { c: PAL.winCool[1], e: PAL.winCool[2], h: 5 });
+    md.r(rx + 2, 52, 30, 9, lit(PAL.paper[3], 0.3, 2)).text('フロント', rx + 17, 59, { c: PAL.coat[0], e: 0, h: 3 }, 'center', FONT_SMALL);
+    const vx = w - 22;
+    md.r(vx, 0, 20, 58, lit(PAL.leaf[0], 0.18, 2, GLOSS.plastic)).r(vx + 2, 16, 12, 34, { c: PAL.winGreen[0], e: dim(PAL.winGreen[2], 0.6), h: 3, g: GLOSS.glass });
+    md.r(vx + 1, 52, 18, 4, { c: PAL.winGreen[1], e: PAL.winGreen[3], h: 3 });
+    for (let y = 20; y < 48; y += 6) for (let x = vx + 3; x < vx + 13; x += 3) md.r(x, y, 2, 3, lit(rnd.pick([PAL.neonRed[1], PAL.plasticYellow[1], PAL.denim[2]]), 0.4, 4));
+    if (w >= 120) {
+      const kx0 = vx - 30;
+      md.r(kx0, 0, 27, 44, lit(mix(PAL.wood[1], PAL.coat[1], 0.3), 0.1, 2));
+      for (let y = 3; y < 42; y += 8) for (let x = kx0 + 2; x < kx0 + 25; x += 6) md.r(x, y, 5, 6, lit(mix(PAL.paper[2], PAL.wood[2], 0.5), 0.14, 3)).p(x + 4, y + 3, lit(M.metalPale[3], 0.2, 4));
+    }
+    ctx.spots.push({ x: (rx + rw * 0.55) / w, d: 26, pose: 'recepcionista' }, { x: (w - 36) / w, d: 26, pose: 'de pie' });
+    out.push(md);
+    // at the door: the green exit box, an umbrella stand, a plant
+    const fr = new Card('capsulas-entrada', w, 4, { ceil: top });
+    const doorC = ctx.door ? (ctx.door.x0 + ctx.door.x1) / 2 : w / 2;
+    const ex = doorC > w / 2 ? Math.round(w * 0.2) : Math.round(w * 0.8), ey = two ? up - 10 : Math.min(top, ctx.lintel || top) - 4;
+    fr.r(ex - 20, ey - 15, 40, 15, { c: PAL.leaf[0], e: dim(PAL.neonGreen[1], 0.5), h: 3, g: GLOSS.glass });
+    fr.s.text('非常口', fr.X(ex), fr.Y(ey - 2), { font: FONT_TALL, mat: { c: PAL.paper[4], e: PAL.neonWhite[3], h: 4 }, align: 'center' });
+    const ux = doorC > w / 2 ? 3 : w - 12;
+    fr.r(ux, 0, 9, 14, lit(M.metal[2], 0.14, 3, GLOSS.metal));
+    for (let k = 0; k < 3; k++) fr.vl(ux + 2 + k * 2, 14, rnd.int(8, 14), lit(rnd.pick([PAL.denim[2], PAL.neonRed[1], PAL.coat[2]]), 0.15, 4));
+    const px = doorC > w / 2 ? 16 : w - 26;
+    fr.r(px, 0, 9, 9, lit(PAL.terracotta[1], 0.12, 3));
+    for (let k = 0; k < 9; k++) fr.ln(px + 4, 9, px + 4 + rnd.int(-8, 8), 9 + rnd.int(8, 20), lit(PAL.leaf[rnd.int(1, 3)], 0.12, 4));
     out.push(fr);
-    lights.push([bk, w * 0.5, (two ? 150 : 80), { color: LIGHT.fluor, intensity: 1.1, radius: 140, dz: -30, tag: 'lamp' }]);
-    lights.push([bk, w * 0.5, up + 20, { color: LIGHT.warm, intensity: 0.7, radius: 90, dz: -8, tag: 'lamp' }]);
+    lights.push([bk, w * 0.5, top - 4, { color: LIGHT.fluor, intensity: 1.1, radius: 140, dz: -30, tag: 'lamp' }]);
+    lights.push([bk, w * 0.5, two ? up + 24 : 34, { color: LIGHT.warm, intensity: 0.7, radius: 90, dz: -8, tag: 'lamp' }]);
+    lights.push([md, w - 12, 34, { color: LIGHT.green, intensity: 0.5, radius: 50, dz: -4, tag: 'lamp' }]);
     return out;
   },
 
   // ------------------------------------------------------------------------------------------- SALÓN DE JUEGOS
-  // wide and two storeys high: rows of slot machines with bright toppers and screens, stools, a mezzanine with
-  // more machines behind its railing, a stair on the right, purple and amber tubes in rows, smoke
+  // rows of slot machines with lit toppers, screens and button decks, stools, a big screen on the back wall, a
+  // mezzanine of machines behind a brass railing with its stair on the right (two storeys), rows of violet and
+  // amber tubes at every depth, a スロット stand sign, smoke
   salon(w, rnd, lights, ctx) {
-    const H = ctx.h, two = H >= 150, up = two ? 92 : 0;
+    const H = ctx.h, two = H >= 150, up = 92, top = two ? H - 6 : 86;
+    ctx.twoStorey = two;
     const PU = PAL.neonViolet, AM = PAL.neonAmber;
-    const wallM = lit(mix(PAL.coat[1], PU[0], 0.35), 0.08);
     const SC = [PAL.neonCyan, PAL.neonMagenta, AM, PAL.neonGreen, PAL.neonRed, PU];
-    const slot = (c, x, y, sw, sh, lvl, k) => {
-      const S = rnd.pick(SC);
-      c.r(x, y, sw, sh, lit(PAL.coat[0], 0.08, lvl)).r(x - 1, y + sh - 9, sw + 2, 9, { c: S[0], e: dim(S[2], k), h: lvl + 1, g: GLOSS.glass });
-      c.r(x + 2, y + Math.round(sh * 0.45), sw - 4, Math.round(sh * 0.3), { c: S[0], e: dim(rnd.pick(SC)[2], k * 0.9), h: lvl + 1, g: GLOSS.glass });
-      c.r(x - 1, y + Math.round(sh * 0.36), sw + 2, 3, lit(PAL.coat[2], 0.12, lvl + 2)).vl(x, y + 2, sh - 4, { e: dim(S[1], 0.6), atop: true }).vl(x + sw - 1, y + 2, sh - 4, { e: dim(S[1], 0.6), atop: true });
+    const machine = (c, x, y, mw, mh, lvl, k) => {
+      const S = rnd.pick(SC), S2 = rnd.pick(SC);
+      c.r(x, y, mw, mh, lit(PAL.coat[0], 0.08, lvl));
+      c.r(x - 1, y + mh - 9, mw + 2, 9, { c: S[0], e: dim(S[2], k), h: lvl + 1, g: GLOSS.glass }).hl(x, y + mh - 5, mw, { e: dim(S[3], k), atop: true });
+      c.r(x + 2, y + Math.round(mh * 0.45), mw - 4, Math.round(mh * 0.3), { c: S2[0], e: dim(S2[2], k * 0.9), h: lvl + 1, g: GLOSS.glass });
+      for (let i = 0; i < 3; i++) c.r(x + 3 + Math.round(i * (mw - 6) / 3), y + Math.round(mh * 0.5), Math.max(1, Math.round((mw - 8) / 3) - 1), Math.max(2, Math.round(mh * 0.18)), { e: dim(PAL.neonWhite[2], k * 0.7), atop: true });
+      c.r(x - 1, y + Math.round(mh * 0.36), mw + 2, 3, lit(PAL.coat[2], 0.12, lvl + 2)).vl(x, y + 2, mh - 4, { e: dim(S[1], 0.6), atop: true }).vl(x + mw - 1, y + 2, mh - 4, { e: dim(S[1], 0.6), atop: true });
     };
-    const tubes = (c, y, col) => { for (let x = 4; x < w - 30; x += rnd.int(50, 70)) c.r(x, y, rnd.int(26, 40), 1, { c: PAL.paper[4], e: col[2], h: 2, g: GLOSS.glass }); };
+    const tubeRow = (c, y, col) => { for (let x = rnd.int(2, 12); x < w - 20; x += rnd.int(40, 60)) c.r(x, y, rnd.int(22, 34), 1, { c: PAL.paper[4], e: col[2], h: 2, g: GLOSS.glass }); };
+    const seat = lit(PU[0], 0.2, 4), leg = lit(M.metalPale[1], 0.08, 2, GLOSS.metal), ring = lit(M.metalPale[2], 0.1, 3);
     const out = [];
-    const bk = new Card('salon-fondo', w, 64);
-    bk.s.rect(0, 0, bk.b.w, bk.b.h, wallM);
-    for (let x = 10; x < w - 20; x += 22) slot(bk, x, 0, 16, 50, 1, 0.7);
-    if (two) for (let x = 14; x < w - 24; x += 24) slot(bk, x, up + 4, 16, 46, 1, 0.65);
-    tubes(bk, two ? 84 : 80, AM);
+    // back wall: a row of machines, the big screen, tubes
+    const bk = new Card('salon-fondo', w, 76, { ceil: top });
+    bk.s.rect(0, 0, bk.b.w, bk.b.h, lit(mix(PAL.coat[1], PU[0], 0.35), 0.08));
+    for (let x = 8; x < w - 18; x += 20) machine(bk, x, 0, 14, 44, 1, 0.65);
+    const scw = Math.min(60, Math.round(w * 0.4)), scx = Math.round((w - scw) / 2), scy = two ? up + 30 : 54;
+    if (scy + 26 < top) {
+      bk.r(scx - 2, scy - 2, scw + 4, 26, lit(PAL.coat[0], 0.05, 2)).r(scx, scy, scw, 22, { c: PU[0], e: dim(PU[2], 0.6), h: 3, g: GLOSS.glass });
+      for (let i = 0; i < 3; i++) bk.r(scx + 4 + i * Math.round((scw - 8) / 3), scy + 4, Math.round((scw - 8) / 3) - 3, 14, { c: PAL.paper[3], e: dim(rnd.pick([AM[3], PAL.neonWhite[3], PAL.neonRed[2]]), 0.8), h: 4 });
+    }
+    if (two) for (let x = 14; x < w - 24; x += 22) machine(bk, x, up + 2, 14, 40, 1, 0.6);
+    tubeRow(bk, top - 2, AM);
     out.push(bk);
     if (two) {
-      const gl = new Card('salon-entreplanta', w, 40);
-      gl.r(0, up - 8, w, 8, lit(PAL.coat[1], 0.1, 3)).hl(0, up - 1, w, lit(AM[1], 0.5, 4));
-      for (let x = 8; x < w - 50; x += 30) slot(gl, x, up, 18, 54, 2, 0.8);
-      gl.hl(0, up + 20, w - 44, lit(M.brass[3], 0.3, 5, GLOSS.metal)).hl(0, up + 10, w - 44, lit(M.brass[2], 0.2, 5));
-      for (let x = 2; x < w - 44; x += 16) gl.vl(x, up, 20, lit(M.brass[2], 0.25, 5));
-      tubes(gl, H - 8, PU);
-      // the stair on the right: a flight of steps from the floor to the mezzanine
-      const sx = w - 44;
-      for (let k = 0; k < 12; k++) gl.r(sx + k * 3, Math.round(k * up / 12), 44 - k * 3, Math.round(up / 12) + 1, lit(mix(PAL.coat[1], PU[0], 0.3), 0.12, 2));
-      gl.ln(sx, 18, sx + 36, up + 18, lit(M.metalPale[3], 0.3, 4)).ln(sx, 8, sx + 36, up + 8, lit(M.metalPale[2], 0.2, 4));
-      ctx.levels.push({ floorY: up, d: 40, x0: 0, x1: w - 44 });
-      ctx.stairs.push({ x0: sx, x1: w - 4, fromY: 0, toY: up, d: 40 });
-      ctx.spots.push({ x: 0.3, d: 40, y: up, pose: 'jugando' }, { x: 0.55, d: 40, y: up, pose: 'jugando' });
+      // the mezzanine: slab with a gold lip, a row of machines on it, brass railing, the stair on the right
+      const sw = w >= 160 ? 44 : 30;
+      const gl = new Card('salon-entreplanta', w, 48, { ceil: top });
+      gl.r(0, up - 8, w - sw, 8, lit(PAL.coat[1], 0.1, 3)).hl(0, up - 1, w - sw, lit(AM[1], 0.5, 4)).hl(0, up - 8, w - sw, lit(AM[0], 0.3, 4));
+      tubeRow(gl, up - 11, PU);
+      for (let x = 8; x < w - sw - 20; x += 28) machine(gl, x, up, 16, 50, 2, 0.8);
+      gl.hl(0, up + 20, w - sw, lit(M.brass[3], 0.3, 5, GLOSS.metal)).hl(0, up + 10, w - sw, lit(M.brass[2], 0.2, 5));
+      for (let x = 2; x < w - sw; x += 16) gl.vl(x, up, 20, lit(M.brass[2], 0.25, 5));
+      const sx = w - sw, n = 12;
+      for (let k = 0; k < n; k++) gl.r(sx + Math.round(k * (sw - 6) / n), Math.round(k * up / n), sw - Math.round(k * (sw - 6) / n), Math.round(up / n) + 1, lit(mix(PAL.coat[1], PU[0], 0.3), 0.12 + 0.01 * k, 2));
+      gl.ln(sx, 18, w - 6, up + 18, lit(M.brass[3], 0.3, 4)).ln(sx, 8, w - 6, up + 8, lit(M.brass[2], 0.2, 4));
+      tubeRow(gl, top - 2, PU);
+      ctx.levels.push({ floorY: up, d: 48, x0: 0, x1: w - sw });
+      ctx.stairs.push({ x0: sx, x1: w - 4, fromY: 0, toY: up, d: 48 });
+      ctx.spots.push({ x: 0.3, d: 48, y: up, pose: 'jugando' }, { x: 0.55, d: 48, y: up, pose: 'jugando' });
       out.push(gl);
     }
-    for (const [d, k, i] of [[24, 0.75, 0], [8, 0.6, 1]]) {
-      const c = new Card('salon-fila' + i, w, d);
-      for (let x = (i ? 4 : 18); x < w - (two ? 50 : 6); x += i ? 46 : 34) {
-        slot(c, x, 0, i ? 22 : 18, i ? 66 : 58, 2, k);
-        c.r(x + 4, 22, 10, 3, lit(PAL.neonRed[0], 0.2, 3)).vl(x + 9, 0, 22, lit(M.metalPale[2], 0.15, 2));
+    // two rows of machines with their stools: the far one across, the near one at both sides of the way in
+    for (const [d, k, i] of [[30, 0.75, 0], [12, 0.6, 1]]) {
+      const c = new Card('salon-fila' + i, w, d, { ceil: top });
+      const mw = i ? 20 : 17, step = i ? 30 : 26, x1 = w - (two ? (w >= 160 ? 50 : 36) : 6);
+      for (let x = i ? 4 : 14; x + mw < x1; x += step) {
+        if (i && Math.abs(x + mw / 2 - w / 2) < w * 0.16) continue;
+        machine(c, x, 0, mw, i ? 64 : 56, 2, k);
+        stool(c, x + Math.round(mw / 2), 20, seat, leg, ring);
       }
-      if (i === 0) tubes(c, two ? up - 12 : 82, PU);
-      ctx.spots.push({ x: i ? 0.25 : 0.6, d, pose: 'jugando' });
+      tubeRow(c, i ? (two ? up - 14 : top - 3) : top - 4, i ? PU : AM);
+      ctx.spots.push({ x: i ? 0.2 : 0.62, d, pose: 'jugando' });
       out.push(c);
     }
+    // the stand sign at the side away from the door
+    const fr = new Card('salon-cartel', w, 2, { ceil: top });
+    const doorC = ctx.door ? (ctx.door.x0 + ctx.door.x1) / 2 : w / 2;
+    const tx = doorC > w / 2 ? 18 : w - 18;
+    fr.vl(tx, 0, 36, lit(M.brass[2], 0.2, 3)).r(tx - 8, 0, 17, 2, lit(M.brass[1], 0.15, 3));
+    fr.r(tx - 7, 36, 15, 34, lit(PAL.coat[0], 0.05, 3));
+    neonText(fr.s, 'スロット', fr.X(tx), fr.Y(68), { font: FONT_SMALL, color: 'amber', level: 4, align: 'center', vertical: true, spacing: 1 });
+    out.push(fr);
     ctx.fx.push({ type: 'smoke', x: 0.5, y: two ? 120 : 60, d: 30 });
-    lights.push([bk, w * 0.5, H - 10, { color: LIGHT.violet, intensity: 1.2, radius: 160, dz: -30, tag: 'lamp' }]);
-    lights.push([out[out.length - 1], w * 0.3, 60, { color: LIGHT.amber, intensity: 0.9, radius: 110, dz: -4, tag: 'lamp' }]);
-    if (two) lights.push([out[1], w * 0.5, H - 10, { color: LIGHT.magenta, intensity: 0.8, radius: 120, dz: -4, tag: 'lamp' }]);
+    lights.push([bk, w * 0.5, top - 4, { color: LIGHT.violet, intensity: 1.2, radius: 160, dz: -30, tag: 'lamp' }]);
+    lights.push([out[out.length - 2], w * 0.3, 60, { color: LIGHT.amber, intensity: 0.9, radius: 110, dz: -4, tag: 'lamp' }]);
+    if (two) lights.push([out[1], w * 0.4, up - 12, { color: LIGHT.magenta, intensity: 0.8, radius: 120, dz: -4, tag: 'lamp' }]);
     return out;
   },
 
   // ------------------------------------------------------------------------------------------- CLUB
-  // a red stairwell going down: walls plastered with posters, steps receding into red haze, a handrail, the
-  // doorman, the CLUB DE BAILE ABIERTO neon box, bass light pulsing at the bottom
+  // a landing behind the door and a red stairwell going DOWN under the street: every step is a riser card at its
+  // depth plus a tread plane one step lower, the side walls plastered with posters, a handrail, the dance floor
+  // glowing red at the bottom, the クラブ neon on the back wall, the doorman on the landing
   club(w, rnd, lights, ctx) {
-    const RD = PAL.neonRed;
-    const wallM = lit(mix(RD[0], PAL.coat[0], 0.45), 0.3);
+    const H = ctx.h, RD = PAL.neonRed, top = H >= 150 ? H - 6 : 86, drop = 40, n = 6, d0 = 14, run = 8;
+    ctx.twoStorey = true;
+    ctx.floorD = d0;
+    ctx.minY = -drop;
+    ctx.walkD = d0 - 4;
+    const below = drop + 2, dB = d0 + n * run + 10;
+    const wallM = (k) => lit(mix(RD[0], PAL.coat[0], 0.5), k);
     const out = [];
-    const bk = new Card('club-fondo', w, 64);
-    bk.s.rect(0, 0, bk.b.w, bk.b.h, lit(mix(RD[0], RD[1], 0.3), 0.6));
-    for (let k = 0; k < 6; k++) bk.r(rnd.int(0, w - 10), rnd.int(10, 70), rnd.int(6, 12), rnd.int(8, 14), { c: RD[0], e: dim(RD[1], 0.5), h: 1 });
+    const bk = new Card('club-fondo', w, dB, { ceil: top, below });
+    bk.s.rect(0, 0, bk.b.w, bk.b.h, lit(mix(RD[0], RD[1], 0.25), 0.45));
+    const gx = Math.round(w * 0.22), gw = w - 2 * gx;
+    bk.r(gx, -drop, gw, 52, { c: RD[1], e: RD[2], h: 0 });
+    for (let k = 0; k < 3; k++) person(bk, gx + 8 + rnd.int(0, Math.max(1, gw - 16)), -drop, rnd.int(40, 48), { c: PAL.coat[0], e: dim(RD[0], 0.4), h: 1 });
+    for (let k = 0; k < 6; k++) poster(bk, rnd.int(0, w - 12), rnd.int(24, Math.max(25, top - 30)), rnd.int(8, 12), rnd.int(10, 15), rnd, RD[1], 0.3);
+    bk.r(Math.round(w / 2) - 21, 18, 42, 16, lit(PAL.coat[0], 0.05, 2));
+    neonText(bk.s, 'クラブ', bk.X(Math.round(w / 2)), bk.Y(31), { font: FONT_TALL, color: 'red', level: 4, align: 'center' });
     out.push(bk);
-    // the flight of steps going DOWN from the door to the back: every step a card at its depth, each lower
-    const steps = 6;
-    for (let k = 0; k < steps; k++) {
-      const d = 12 + k * 8;
-      const c = new Card('club-escalon' + k, w, d);
-      const y = Math.max(0, 22 - k * 4);
-      c.r(Math.round(w * 0.2), 0, Math.round(w * 0.6), y + 3, lit(mix(RD[0], PAL.coat[0], 0.6), 0.18 + 0.05 * k, 2));
-      c.hl(Math.round(w * 0.2), y + 2, Math.round(w * 0.6), lit(RD[1], 0.35 + 0.05 * k, 3));
-      c.r(0, 0, Math.round(w * 0.2), 90, wallM).r(Math.round(w * 0.8), 0, Math.round(w * 0.2), 90, wallM);
-      for (let i = 0; i < 2; i++) poster(c, rnd.pick([2, Math.round(w * 0.82)]), rnd.int(30, 70), rnd.int(8, Math.max(9, Math.round(w * 0.16))), rnd.int(10, 16), rnd, RD[1], 0.25);
-      c.p(Math.round(w * 0.22), y + 22, lit(M.metalPale[2], 0.2, 4)).p(Math.round(w * 0.78), y + 22, lit(M.metalPale[2], 0.2, 4));
+    const sx0 = Math.max(6, Math.round(w * 0.12)), sx1 = w - sx0;
+    for (let k = 1; k <= n; k++) {
+      const d = d0 + (k - 1) * run, yTop = -Math.round(((k - 1) * drop) / n), yBot = -Math.round((k * drop) / n);
+      const c = new Card('club-escalon' + k, w, d, { ceil: top, below });
+      c.r(sx0, yBot, sx1 - sx0, yTop - yBot, lit(mix(RD[0], PAL.coat[0], 0.6), 0.14 + 0.05 * k, 2));
+      c.hl(sx0, yTop - 1, sx1 - sx0, lit(RD[1], 0.3 + 0.06 * k, 3));
+      c.r(0, yBot, sx0, top - yBot, wallM(0.22 + 0.04 * k)).r(sx1, yBot, w - sx1, top - yBot, wallM(0.22 + 0.04 * k));
+      if (rnd.chance(0.8)) poster(c, rnd.int(0, Math.max(0, sx0 - 8)), rnd.int(20, 60), 7, rnd.int(9, 14), rnd, RD[1], 0.25);
+      if (rnd.chance(0.8)) poster(c, sx1 + rnd.int(0, Math.max(0, w - sx1 - 8)), rnd.int(20, 60), 7, rnd.int(9, 14), rnd, RD[1], 0.25);
+      c.r(sx0 + 1, yTop + 22, 2, 1, lit(M.metalPale[2], 0.3, 4)).r(sx1 - 3, yTop + 22, 2, 1, lit(M.metalPale[2], 0.3, 4));
+      ctx.grounds.push({ x0: sx0, x1: sx1, d0: d, d1: d + run, y: yBot, tint: [0.42, 0.12, 0.12] });
       out.push(c);
     }
-    const fr = new Card('club-portero', w, 4);
-    person(fr, Math.round(w * 0.1) + 6, 0, 72, sil(RD[1], 0.25));
-    ctx.spots.push({ x: 0.15, d: 4, pose: 'portero' }, { x: 0.5, d: 40, pose: 'bajando' });
+    ctx.grounds.push({ x0: 0, x1: w, d0: d0 + n * run, d1: dB, y: -drop, tint: [0.5, 0.1, 0.1] });
+    const fr = new Card('club-portero', w, 4, { ceil: top });
+    const doorC = ctx.door ? (ctx.door.x0 + ctx.door.x1) / 2 : w / 2;
+    const px = doorC > w / 2 ? 10 : w - 10;
+    person(fr, px, 0, 72, sil(RD[1], 0.25), { shirt: lit(PAL.coat[1], 0.06, 2) });
     out.push(fr);
-    ctx.stairs.push({ x0: Math.round(w * 0.2), x1: Math.round(w * 0.8), fromY: 0, toY: -40, d: 40 });
-    ctx.fx.push({ type: 'smoke', x: 0.5, y: 30, d: 50 }, { type: 'flicker', x: 0.5, y: 40, d: 60 });
-    lights.push([bk, w * 0.5, 30, { color: LIGHT.red, intensity: 1.6, radius: 150, dz: -10, tag: 'lamp', flicker: 'buzz' }]);
-    lights.push([out[2], w * 0.5, 70, { color: LIGHT.red, intensity: 0.8, radius: 80, dz: -2, tag: 'lamp' }]);
+    ctx.spots.push({ x: px / w, d: 4, pose: 'portero' }, { x: 0.5, d: d0 + 3 * run, y: -Math.round(drop / 2), pose: 'bajando' });
+    ctx.stairs.push({ x0: sx0, x1: sx1, fromY: 0, toY: -drop, d: d0 + (n * run) / 2 });
+    ctx.fx.push({ type: 'smoke', x: 0.5, y: -10, d: dB - 6 }, { type: 'flicker', x: 0.5, y: 0, d: dB - 2 });
+    lights.push([bk, w * 0.5, -12, { color: LIGHT.red, intensity: 1.6, radius: 150, dz: -6, tag: 'lamp', flicker: 'buzz' }]);
+    lights.push([out[3], w * 0.5, 40, { color: LIGHT.red, intensity: 0.7, radius: 70, dz: -2, tag: 'lamp' }]);
     return out;
   },
 
   // ------------------------------------------------------------------------------------------- SÚPER 24 H
-  // wide: aisles of shelving running into the room, a wall of lit drinks fridges at the back, the till with its
-  // counter, a display case and the cashier, an OFERTAS 24H board, a red LED clock, white tube rows, a chair
+  // wide and deep: the wall of lit drinks fridges and the shelves at the back with the red LED clock, gondolas of
+  // stock with yellow price strips and hanging 特売 boards in rows, the till with its counter, a bun case, the till
+  // screen and a plant, the cashier behind it, a customer on a chair by the window, baskets, the 特売 24時間 board
   super(w, rnd, lights, ctx) {
-    const WH = PAL.neonWhite;
-    const wallM = lit(mix(PAL.clothWhite[1], PAL.winCool[0], 0.3), 0.12, 0, 0.3);
+    const top = 86, lin = Math.min(top, ctx.lintel || top), WH = PAL.neonWhite;
     const white = mix(PAL.clothWhite[2], PAL.winCool[1], 0.2);
     const BOX = [PAL.neonRed[1], PAL.plasticYellow[2], PAL.denim[2], PAL.leaf[1], PAL.paper[3], PAL.neonAmber[1], PAL.terracotta[2], PAL.neonMagenta[1]];
     const stock = (c, x0, x1, y0, rows, lvl, k = 0.3) => {
@@ -992,48 +1176,72 @@ const KINDS = {
         for (let x = x0 + 1; x < x1 - 3;) { const bw = rnd.int(2, 5), bh = rnd.int(4, 8); c.r(x, y + 2, bw, bh, lit(rnd.pick(BOX), k, lvl + 1, GLOSS.plastic)); x += bw + (rnd.chance(0.15) ? 1 : 0); }
       }
     };
-    const tubes = (c, y) => { for (let x = 6; x < w - 40; x += rnd.int(60, 80)) tubeLamp(c, x, rnd.int(30, 44), WH); };
+    const tubes = (c, y) => { for (let x = 6; x < w - 30; x += rnd.int(50, 70)) c.r(x - 1, y - 2, 32, 2, lit(M.metalPale[1], 0.2, 1)).r(x, y - 3, 30, 1, { c: PAL.paper[4], e: WH[3], h: 2, g: GLOSS.glass }); };
     const out = [];
-    const bk = new Card('super-fondo', w, 64);
-    bk.s.rect(0, 0, bk.b.w, bk.b.h, wallM);
-    const f0 = Math.round(w * 0.3), f1 = Math.round(w * 0.82);
-    for (let x = f0; x < f1; x += 22) {
-      bk.r(x, 0, 21, 62, lit(M.metal[1], 0.12, 1)).r(x + 2, 4, 17, 54, { c: mix(PAL.winCool[1], PAL.coat[0], 0.3), e: dim(PAL.winCool[2], 0.55), h: 2, g: GLOSS.glass });
-      for (let y = 8; y < 56; y += 8) for (let xx = x + 3; xx < x + 18; xx += 3) bk.r(xx, y, 2, 5, lit(rnd.pick(BOX), 0.5, 3, GLOSS.glass));
+    const bk = new Card('super-fondo', w, 84, { ceil: top });
+    bk.s.rect(0, 0, bk.b.w, bk.b.h, lit(mix(PAL.clothWhite[1], PAL.winCool[0], 0.3), 0.12, 0, 0.3));
+    const f0 = Math.round(w * 0.3), f1 = Math.round(w * 0.86);
+    for (let x = f0; x + 21 <= f1; x += 22) {
+      bk.r(x, 0, 21, 64, lit(M.metal[1], 0.12, 1)).r(x + 2, 4, 17, 56, { c: mix(PAL.winCool[1], PAL.coat[0], 0.3), e: dim(PAL.winCool[2], 0.55), h: 2, g: GLOSS.glass });
+      for (let y = 8; y < 58; y += 8) for (let xx = x + 3; xx < x + 18; xx += 3) bk.r(xx, y, 2, 5, lit(rnd.pick(BOX), 0.5, 3, GLOSS.glass));
+      bk.vl(x + 17, 20, 18, lit(M.metalPale[3], 0.3, 3));
     }
-    bk.r(Math.round(w * 0.62), 66, 18, 7, lit(PAL.coat[0], 0.05, 1)).text('3:17', Math.round(w * 0.62) + 9, 72, { c: PAL.neonRed[0], e: PAL.neonRed[2], h: 2 });
-    stock(bk, 4, f0 - 6, 6, 6, 1);
-    tubes(bk);
+    stock(bk, 3, f0 - 4, 6, 6, 1);
+    for (let x = f0; x < f1 - 20; x += rnd.int(24, 34)) bk.r(x, 68, rnd.int(14, 20), 10, lit(rnd.pick([PAL.plasticYellow[2], PAL.neonRed[1], PAL.paper[3]]), 0.3, 1));
+    const ckx = Math.round(w * 0.64);
+    bk.r(ckx - 10, 66, 20, 8, lit(PAL.coat[0], 0.05, 2)).text('3:17', ckx, 72, { c: PAL.neonRed[0], e: PAL.neonRed[2], h: 3 });
+    tubes(bk, top);
     out.push(bk);
-    // aisles: shelving units that run into the room are seen end-on as tall narrow stacks at several depths
-    for (const [d, i] of [[46, 0], [30, 1]]) {
-      const c = new Card('super-pasillo' + i, w, d);
-      const x0 = Math.round(w * (0.08 + i * 0.06)), x1 = Math.round(w * (0.4 + i * 0.05));
-      c.r(x0, 0, x1 - x0, 4, lit(M.metal[1], 0.1, 2));
-      stock(c, x0, x1, 4, 5 - i, 2, 0.35);
-      c.r(x0 - 2, 2, 2, 58 - i * 10, lit(M.metal[2], 0.15, 3)).r(x1, 2, 2, 58 - i * 10, lit(M.metal[2], 0.15, 3));
-      c.r(x1 - 14, 60 - i * 10, 14, 8, lit(PAL.plasticYellow[2], 0.4, 3)).text('HOY', x1 - 7, 67 - i * 10, { c: PAL.coat[0], e: 0, h: 4 });
-      if (i === 1) tubes(c);
+    // gondolas in rows on the left, with hanging sale boards
+    for (const [d, i] of [[62, 0], [44, 1]]) {
+      const c = new Card('super-pasillo' + i, w, d, { ceil: top });
+      const x0 = Math.round(w * (0.04 + i * 0.05)), x1 = Math.round(w * (0.5 + i * 0.04));
+      for (const [a, b] of [[x0, Math.round((x0 + x1) / 2) - 6], [Math.round((x0 + x1) / 2) + 6, x1]]) {
+        if (b - a < 12) continue;
+        c.r(a, 0, b - a, 4, lit(M.metal[1], 0.1, 2));
+        stock(c, a, b, 4, 5 - i, 2, 0.35);
+        c.r(a - 2, 2, 2, 56 - i * 8, lit(M.metal[2], 0.15, 3)).r(b, 2, 2, 56 - i * 8, lit(M.metal[2], 0.15, 3));
+      }
+      const hx = Math.round((x0 + x1) / 2);
+      c.vl(hx - 8, 76 - i * 4, top - 76 + i * 4, lit(M.metal[1], 0.1, 2)).vl(hx + 8, 76 - i * 4, top - 76 + i * 4, lit(M.metal[1], 0.1, 2));
+      c.r(hx - 14, 62 - i * 4, 28, 14, lit(PAL.plasticYellow[2], 0.4, 3)).text('特売', hx, 74 - i * 4, { c: PAL.neonRed[0], e: 0, h: 4 }, 'center', FONT_TALL);
+      if (i === 1) tubes(c, top - 2);
+      ctx.spots.push({ x: (x1 + 4) / w, d: d - 6, pose: 'comprando' });
       out.push(c);
     }
-    const ct = new Card('super-caja', w, 16);
-    const cx0 = Math.round(w * 0.58), cx1 = Math.round(w * 0.86);
-    person(ct, Math.round((cx0 + cx1) / 2) + 6, 0, 66, sil(WH[1], 0.2), { shirt: lit(PAL.coat[1], 0.08, 2) });
-    ct.r(cx0, 0, cx1 - cx0, 40, lit(white, 0.14, 3, GLOSS.plastic)).r(cx0 - 2, 40, cx1 - cx0 + 4, 3, lit(M.metal[3], 0.25, 4, GLOSS.metal));
-    ct.r(cx0 + 4, 43, 22, 12, lit(mix(PAL.glass[2], PAL.winWarm[1], 0.4), 0.35, 4, GLOSS.glass)).r(cx1 - 18, 43, 10, 9, lit(PAL.coat[1], 0.1, 5)).r(cx1 - 17, 44, 8, 6, { c: PAL.winCool[1], e: PAL.winCool[2], h: 6 });
-    ct.r(cx0 + 30, 43, 4, 6, lit(PAL.leaf[1], 0.3, 5));
-    ctx.spots.push({ x: 0.72, d: 16, pose: 'cajera' });
+    // the cashier and, in front of her, the till: counter, bun case, screen, register, a plant
+    const cx0 = Math.round(w * 0.58), cx1 = Math.round(w * 0.88);
+    const st = new Card('super-cajera', w, 24, { ceil: top });
+    person(st, Math.round((cx0 + cx1) / 2) + 8, 0, 66, sil(WH[1], 0.2), { shirt: lit(PAL.coat[1], 0.08, 2), rim: { e: dim(PAL.winCool[2], 0.5), atop: true } });
+    st.r(Math.round((cx0 + cx1) / 2) + 2, 64, 13, 3, lit(PAL.coat[1], 0.08, 2));
+    out.push(st);
+    const ct = new Card('super-caja', w, 16, { ceil: top });
+    ct.r(cx0, 0, cx1 - cx0, 40, lit(white, 0.14, 3, GLOSS.plastic)).r(cx0 - 2, 40, cx1 - cx0 + 4, 3, lit(M.metal[3], 0.25, 4, GLOSS.metal)).r(cx0, 0, cx1 - cx0, 4, lit(PAL.coat[1], 0.08, 3));
+    ct.r(cx0 + 4, 43, 24, 12, lit(mix(PAL.glass[2], PAL.winWarm[1], 0.4), 0.35, 4, GLOSS.glass));
+    for (let x = cx0 + 6; x < cx0 + 26; x += 5) ct.r(x, 45, 4, 3, lit(PAL.albero[2], 0.4, 5));
+    ct.r(cx1 - 18, 43, 10, 9, lit(PAL.coat[1], 0.1, 5)).r(cx1 - 17, 44, 8, 6, { c: PAL.winCool[1], e: PAL.winCool[2], h: 6 });
+    ct.r(cx0 + 32, 43, 6, 4, lit(PAL.terracotta[1], 0.2, 5));
+    for (let k = 0; k < 6; k++) ct.ln(cx0 + 35, 47, cx0 + 35 + rnd.int(-4, 4), 47 + rnd.int(3, 7), lit(PAL.leaf[2], 0.2, 5));
+    ct.r(cx1 - 34, 43, 12, 6, lit(PAL.paper[3], 0.25, 5));
+    ctx.spots.push({ x: ((cx0 + cx1) / 2 + 8) / w, d: 24, pose: 'cajera' });
     out.push(ct);
-    const fr = new Card('super-entrada', w, 4);
-    fr.r(Math.round(w * 0.02), 0, Math.round(w * 0.12), 26, lit(PAL.terracotta[1], 0.15, 2)).r(Math.round(w * 0.03), 26, Math.round(w * 0.1), 10, lit(PAL.neonRed[0], 0.15, 3));
-    const ch = Math.round(w * 0.2);
-    fr.r(ch, 16, 14, 2, lit(M.metal[2], 0.15, 3)).vl(ch, 0, 34, lit(M.metal[2], 0.15, 3)).vl(ch + 13, 0, 16, lit(M.metal[2], 0.15, 3));
-    fr.r(Math.round(w * 0.04), 50, 30, 20, lit(PAL.coat[0], 0.05, 2)).text('OFERTAS', Math.round(w * 0.04) + 15, 66, { c: PAL.plasticYellow[2], e: dim(PAL.plasticYellow[2], 0.6), h: 3 }).text('24 H', Math.round(w * 0.04) + 15, 58, { c: PAL.plasticYellow[2], e: dim(PAL.plasticYellow[2], 0.6), h: 3 });
-    ctx.spots.push({ x: 0.22, d: 4, pose: 'sentado' });
+    // by the window: the customer on his chair, a stack of baskets, the sale board
+    const fr = new Card('super-entrada', w, 4, { ceil: top });
+    const doorC = ctx.door ? (ctx.door.x0 + ctx.door.x1) / 2 : w * 0.6;
+    const chx = doorC > w * 0.4 ? Math.round(w * 0.16) : Math.round(w * 0.7);
+    fr.r(chx, 16, 14, 2, lit(M.metal[2], 0.15, 3)).vl(chx, 0, 34, lit(M.metal[2], 0.15, 3)).vl(chx + 13, 0, 16, lit(M.metal[2], 0.15, 3));
+    person(fr, chx + 6, 10, 52, sil(WH[1], 0.14, 4), { seated: true, shirt: lit(PAL.coat[1], 0.06, 4) });
+    fr.r(chx - 20, 0, 14, 18, lit(PAL.neonRed[0], 0.15, 2));
+    for (let y = 3; y < 18; y += 4) fr.hl(chx - 20, y, 14, lit(PAL.neonRed[1], 0.2, 3));
+    const bx = doorC > w * 0.4 ? Math.round(w * 0.04) : Math.round(w * 0.9) - 40;
+    fr.r(bx, lin - 34, 40, 30, lit(PAL.coat[0], 0.05, 2));
+    fr.s.text('特売', fr.X(bx + 20), fr.Y(lin - 8), { font: FONT_TALL, mat: { c: PAL.plasticYellow[2], e: dim(PAL.plasticYellow[2], 0.6), h: 3 }, align: 'center' });
+    fr.s.text('24時間', fr.X(bx + 20), fr.Y(lin - 22), { font: FONT_TALL, mat: { c: PAL.plasticYellow[2], e: dim(PAL.plasticYellow[2], 0.6), h: 3 }, align: 'center' });
+    ctx.spots.push({ x: (chx + 6) / w, d: 4, y: 10, pose: 'sentado' });
     out.push(fr);
-    lights.push([bk, w * 0.5, 82, { color: LIGHT.white, intensity: 1.4, radius: 170, dz: -30, tag: 'lamp' }]);
-    lights.push([out[2], w * 0.4, 84, { color: LIGHT.white, intensity: 1.0, radius: 120, dz: -2, tag: 'lamp' }]);
-    lights.push([bk, w * 0.55, 30, { color: LIGHT.cool, intensity: 0.6, radius: 80, dz: -6, tag: 'lamp' }]);
+    lights.push([bk, w * 0.5, top - 4, { color: LIGHT.white, intensity: 1.4, radius: 170, dz: -30, tag: 'lamp' }]);
+    lights.push([out[2], w * 0.4, top - 4, { color: LIGHT.white, intensity: 1.0, radius: 120, dz: -2, tag: 'lamp' }]);
+    lights.push([bk, w * 0.58, 30, { color: LIGHT.cool, intensity: 0.6, radius: 80, dz: -6, tag: 'lamp' }]);
     return out;
   },
 };
@@ -1126,29 +1334,38 @@ export function makeRoom(kind, slot, seed = 1) {
   const H = Math.max(60, Math.round(slot.roomH || spec.h));
   const D = Math.max(120, Math.min(260, Math.min(slot.maxDepth || 260, spec.depth)));
   const rnd = new Rng(seed);
-  const ctx = { h: H, spots: [], fx: [], levels: [], stairs: [] };
+  const dx0 = Math.round(slot.doorX - X0) - 3, dx1 = Math.round(slot.doorX + slot.doorW - X0) + 3;
+  // painters may set: twoStorey (they paint the upper storey themselves), floorD (the floor plane ends at that
+  // depth), minY (lowest y, for a stairwell), walkD (depth of the walking plane), grounds (extra floor planes)
+  // lintel: underside of the bulkhead of the opening (frameCard): signs hung lower than that stay in view
+  const oh = Math.min(H, Math.round(slot.openH || (H > 120 ? 150 : 80))), lintel = oh - Math.max(6, Math.min(12, Math.round(oh * 0.1)));
+  const ctx = { h: H, door: { x0: dx0, x1: dx1 }, lintel, spots: [], fx: [], levels: [], stairs: [], grounds: [] };
   const lights = [];
   ROOM = { h: H };
-  let cards;
+  let cards, frame;
   try {
     cards = fn(W, rnd, lights, ctx);
+    if (H >= 150 && !ctx.twoStorey) loft(kind, cards, W, H, rnd, lights, ctx);
     for (const [c, x, y, spec] of lights) c.light(x, y, spec);
+    frame = frameCard(kind, W, Math.round(slot.x0 - X0), Math.round(slot.x1 - X0), oh, ctx.door);
   } finally { ROOM = null; }
   const dMax = Math.max(...cards.map((c) => c.d));
   const zF = Math.max(8, Math.round(D * 0.08));
   const zOf = (d) => Math.round(zF + (d / dMax) * (D - zF));
-  const walkZ = Math.round(D * 0.42);
+  const walkZ = ctx.walkD === undefined ? Math.round(D * 0.42) : zOf(ctx.walkD);
   // the way in: nothing in front of the walking plane stands in the doorway
-  const dx0 = Math.round(slot.doorX - X0) - 3, dx1 = Math.round(slot.doorX + slot.doorW - X0) + 3;
   for (const c of cards) {
     if (c.d === dMax || zOf(c.d) >= walkZ) continue;
     c.s.rect(Math.max(0, dx0), c.Y(Math.min(H, 80)), Math.max(0, dx1 - Math.max(0, dx0)), c.Y(0) - c.Y(Math.min(H, 80)) + 1, { erase: true });
   }
+  // the thick frame of the opening, just behind the glass (never erased: it has no jamb over the door)
+  frame.z = Math.max(2, Math.round(zF * 0.4));
+  cards.push(frame);
   const layers = [], outLights = [];
   for (const c of cards.sort((a, b) => b.d - a.d)) {
     const piece = c.done();
     piece.gap = 1.0;
-    const zRel = zOf(c.d);
+    const zRel = c.z === undefined ? zOf(c.d) : c.z;
     for (const l of piece.lights || []) {
       const o = { ...l, x: X0 + l.dx, y: l.dy, zRel: Math.max(1, Math.min(D - 1, zRel + (l.dz || 0))) };
       delete o.dx; delete o.dy; delete o.dz;
@@ -1166,13 +1383,14 @@ export function makeRoom(kind, slot, seed = 1) {
   const [ft, ftint, wtint, gloss] = SHELLS[kind];
   const floorTex = tileTex(ft, 3), wallTex = tileTex('concrete', 7);
   const planes = {
-    grounds: [{ x0: X0, x1: X1, z0: 38.4, z1: 38.4 + D, y: 0, tex: floorTex, tileW: 32, tileD: 32, gloss, puddles: 0.15, seed: 5, tint: ftint }],
+    grounds: [{ x0: X0, x1: X1, z0: 38.4, z1: 38.4 + (ctx.floorD === undefined ? D : zOf(ctx.floorD)), y: 0, tex: floorTex, tileW: 32, tileD: 32, gloss, puddles: 0.15, seed: 5, tint: ftint }],
     walls: [
-      { x: X0, z0: 38.4, z1: 38.4 + D, y0: 0, y1: H, tex: wallTex, tileW: 64, tileH: 64, facing: 1, gloss: 0.3, tint: wtint },
-      { x: X1, z0: 38.4, z1: 38.4 + D, y0: 0, y1: H, tex: wallTex, tileW: 64, tileH: 64, facing: -1, gloss: 0.3, tint: wtint },
+      { x: X0, z0: 38.4, z1: 38.4 + D, y0: ctx.minY || 0, y1: H, tex: wallTex, tileW: 64, tileH: 64, facing: 1, gloss: 0.3, tint: wtint },
+      { x: X1, z0: 38.4, z1: 38.4 + D, y0: ctx.minY || 0, y1: H, tex: wallTex, tileW: 64, tileH: 64, facing: -1, gloss: 0.3, tint: wtint },
     ],
   };
   const levels = ctx.levels.map((l) => ({ floorY: l.floorY, x0: X0 + (l.x0 || 0), x1: X0 + (l.x1 === undefined ? W : l.x1), zRel: zOf(l.d) }));
+  for (const g of ctx.grounds) planes.grounds.push({ x0: X0 + g.x0, x1: X0 + g.x1, z0: 38.4 + zOf(g.d0), z1: 38.4 + zOf(g.d1), y: g.y, tex: floorTex, tileW: 32, tileD: 32, gloss, puddles: 0, seed: 7, tint: g.tint || ftint });
   for (const l of levels) planes.grounds.push({ x0: l.x0, x1: l.x1, z0: 38.4 + l.zRel, z1: 38.4 + D, y: l.floorY, tex: floorTex, tileW: 32, tileD: 32, gloss: gloss * 0.8, puddles: 0, seed: 6, tint: ftint });
   const spots = ctx.spots.map((p) => ({ x: Math.round(X0 + p.x * W), y: p.y || 0, zRel: zOf(p.d), pose: p.pose }));
   for (const [x, d, pose] of SPOTS[kind] || []) spots.push({ x: Math.round(X0 + x * W), y: 0, zRel: zOf(d), pose });
@@ -1181,6 +1399,7 @@ export function makeRoom(kind, slot, seed = 1) {
   return {
     layers, lights: outLights, planes, spots, fx,
     walk: { zRel: walkZ, x0: X0 + 6, x1: X1 - 6, floorY: 0 },
+    frame: { zRel: frame.z },
     levels, stairs: ctx.stairs.map((s) => ({ x0: X0 + s.x0, x1: X0 + s.x1, fromY: s.fromY, toY: s.toY, zRel: zOf(s.d) })),
     door: { x: slot.doorX, w: slot.doorW },
     info: { kind, width: W, depth: D, storeys: H >= 150 ? 2 : 1, cards: layers.map((l) => ({ name: l.piece.name, zRel: l.zRel })) },
@@ -1192,16 +1411,32 @@ export function makeRoom(kind, slot, seed = 1) {
  * one world px), its planes and its lights. The cards are drawn behind everything the facade layer carries at
  * dz <= 0, so the building's own wall around the opening covers the room.
  * @param {Object} scene  engine scene @param {Object} layer  the facade layer @param {Object} room  from makeRoom
- * @returns {{sprites: Object[], lights: Object[], grounds: Object[], walls: Object[]}}
+ * @param {{placer?: Object, tags?: Object, maxLights?: number, shadows?: number}} [o]  placer: a createPlacer()
+ *        of src/world/atlas.js (the cards go through the layer's atlas; their sprites exist after its commit());
+ *        tags: sprite tags of every card; maxLights: keep the light onto the pavement and the strongest others up
+ *        to this count; shadows: how many of the kept lights may cast shadows (default: as the room says)
+ * @returns {{sprites: Object[], lights: Object[], grounds: Object[], walls: Object[]}}  sprites: live sprites, or
+ *          the placer's handles ({ sprites } filled by commit())
  */
-export function placeRoom(scene, layer, room) {
+export function placeRoom(scene, layer, room, o = {}) {
   const p = parallax(layer.z);
   const out = { sprites: [], lights: [], grounds: [], walls: [] };
-  for (const L of room.layers) out.sprites.push(...placePiece(layer, L.piece, L.x * p, L.y * p, { dz: L.zRel - (layer.z - 38.4), scale: p, lights: false }).sprites);
+  for (const L of room.layers) {
+    const opts = { dz: L.zRel - (layer.z - 38.4), scale: p, lights: false };
+    if (o.placer) out.sprites.push(o.placer.place(layer, L.piece, L.x * p, L.y * p, { ...opts, each: o.tags ? () => ({ tags: o.tags }) : undefined }));
+    else out.sprites.push(...placePiece(layer, L.piece, L.x * p, L.y * p, { ...opts, sprite: o.tags ? { tags: o.tags } : undefined }).sprites);
+  }
   for (const g of room.planes.grounds) out.grounds.push(scene.addGround(g));
   for (const w of room.planes.walls) out.walls.push(scene.addWall(w));
-  for (const l of room.lights) {
+  let kept = room.lights;
+  if (o.maxLights !== undefined && kept.length > o.maxLights) {
+    const rest = kept.slice(1).sort((a, b) => (b.intensity || 1) * (b.radius || 80) - (a.intensity || 1) * (a.radius || 80));
+    kept = [kept[0], ...rest.slice(0, Math.max(0, o.maxLights - 1))];
+  }
+  let shadows = o.shadows === undefined ? Infinity : o.shadows;
+  for (const l of kept) {
     const spec = { ...l, z: 38.4 + l.zRel };
+    if (spec.castShadow) { if (shadows > 0) shadows--; else spec.castShadow = false; }
     delete spec.zRel;
     if (l.dir) { spec.dirX = l.dir[0]; spec.dirY = l.dir[1]; spec.dirZ = l.dir[2]; delete spec.dir; }
     const light = scene.addLight(spec);

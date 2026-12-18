@@ -4,28 +4,28 @@
 //
 // LEVELS of a sign: face of the box 2, rim / frame 3, tubes, bulbs and raised letters 4 (a sign is a thin
 // stack; hang it in front of a facade with dz = DZ_FLUSH or DZ_CLEAR, blade signs further out). All signage is
-// invented and in Spanish.
+// invented, in Japanese (katakana and the kanji of font.js) or in the invented glyphs (toGlyphs).
 
 import { mix } from '../pix.js';
 import { PAL, GLOSS, NEON } from '../palette.js';
-import { FONT_TINY, FONT_SMALL, FONT_BOLD, FONT_TALL, FONT_DISPLAY } from '../font.js';
+import { FONT_TINY, FONT_SMALL, FONT_BOLD, FONT_TALL, FONT_DISPLAY, toGlyphs } from '../font.js';
 import { M, LIGHT, GLOWS, Rng, Slab, glow, dim, led, plate, edges, neonText, tube, spill, textSize, ledMatrix, neonRamp } from './core.js';
 
 const FONTS = { tiny: FONT_TINY, small: FONT_SMALL, bold: FONT_BOLD, tall: FONT_TALL, display: FONT_DISPLAY };
 const NEON_COLORS = ['magenta', 'cyan', 'amber', 'green', 'red', 'violet', 'white', 'blue'];
 
-/** Invented names (Spanish) the generators pick from when no text is given. */
+/** Invented names (Japanese, a few in the invented glyphs) the generators pick from when no text is given. */
 export const SIGN_TEXTS = {
-  neon: ['BAR NEBLINA', 'BAR EL GALLO', 'LA GOTERA', 'RECREATIVOS', 'KARAOKE', 'BILLARES', 'TATUAJES', 'HOTEL ALBA', 'FIDEOS', 'CALDOS', 'ECLIPSE', 'EL FARO', 'SAUNA', 'EMPEÑOS'],
-  blade: ['HOTEL', 'BAR', 'FIDEOS', 'EMPEÑOS', 'KARAOKE', 'SAUNA', 'BILLAR', 'PENSIÓN', 'TATUAJES', 'FARMACIA', 'CALDOS', 'BAZAR',
-    'CLUB', 'BINGO', 'CINE', 'MASAJES', 'HOSTAL', 'ORO', 'CIBER', 'TABACOS', 'LICORES', 'BAILE', 'VIDEO', 'CAMBIO'],
-  box: ['ULTRAMARINOS', 'TABACOS', 'LOCUTORIO', 'LAVANDERÍA', 'REPARACIONES', 'FERRETERÍA', 'BAZAR LUNA', 'FRUTAS', 'PELUQUERÍA', 'COPISTERÍA', 'ZAPATERO', 'CERRAJERO'],
-  ticker: ['OFERTA HOY  CALDO + PAN 3,50', 'ABIERTO 24H   NO CERRAMOS NUNCA', 'COMPRO ORO   PAGO AL MOMENTO', 'LLUVIA ÁCIDA: NIVEL 3', 'PRÓXIMO TREN 4 MIN', 'CAMBIO DE PANTALLAS EN 1 HORA'],
-  arrow: ['ENTRADA', '24H', 'PARKING', 'BAR', 'HOTEL', 'AQUÍ'],
-  hanging: ['PENSIÓN', 'TABACOS', 'RELOJERO', 'LIBROS', 'SASTRE', 'HOSTAL', 'BODEGA'],
-  stack: ['DENTISTA', 'GESTORÍA', 'ÓPTICA', 'ACADEMIA', 'MASAJES', 'ABOGADOS', 'COPIAS', 'CLÍNICA', 'TAROT', 'DISCOS', 'RELOJES',
-    'MÓVILES', 'UÑAS', 'SASTRE', 'KARAOKE', 'PENSIÓN', 'CIBER', 'IMPLANTES', 'NOTARÍA', 'BILLAR', 'TATUAJES', 'CAMBIO', 'SAUNA', 'VIDEO'],
-  unit: ['UÑAS', 'TAROT', 'CIBER', 'BAR', 'SASTRE', 'COPIAS', 'DISCOS', 'ORO', 'FOTOS', 'LLAVES', 'CAMBIO', 'RAMEN', 'CHIPS', 'PILAS', 'TELAS', 'PAN', 'JUEGOS', 'RADIO'],
+  neon: ['バー夜光', 'スナック月', '酒場 竜', 'ゲーム', 'カラオケ', 'ビリヤード', 'タトゥー', 'ホテル星', 'ラーメン', '中華食堂', toGlyphs('NOVA'), '光', 'サウナ', '質'],
+  blade: ['ホテル', 'バー', 'ラーメン', '質屋', 'カラオケ', 'サウナ', 'ビリヤード', '宿', 'タトゥー', '薬局', '食堂', 'ザッカ',
+    'クラブ', 'ビンゴ', '映画', 'マッサージ', '空室', '金', 'ネット', 'タバコ', '酒', 'ダンス', 'ビデオ', '両替'],
+  box: ['食品', 'タバコ', 'テレフォン', 'ランドリー', '修理', 'ツール', 'ザッカ月', 'フルーツ', 'ヘアサロン', 'コピー', 'クツ', 'カギ'],
+  ticker: ['本日 ラーメン ¥380', 'オープン 24H   ノンストップ', 'ゴールド カイトリ   ゲンキン', 'サンセイウ  レベル 3', 'メトロ 4分', 'スクリーン コウカン 1H'],
+  arrow: ['入口', '24H', 'パーキング', 'バー', 'ホテル', 'ココ'],
+  hanging: ['ヤド', 'タバコ', 'トケイ', 'ホンヤ', 'テーラー', 'ホテル', 'サカヤ'],
+  stack: ['デンタル', 'オフィス', 'メガネ', 'ジュク', 'マッサージ', 'ベンゴシ', 'コピー', 'クリニック', 'タロット', 'レコード', 'トケイ',
+    'スマホ', 'ネイル', 'テーラー', 'カラオケ', 'ヤド', 'ネット', 'インプラント', toGlyphs('NEXO'), 'ビリヤード', 'タトゥー', 'リョウガエ', 'サウナ', 'ビデオ'],
+  unit: ['ネイル', 'タロット', 'ネット', 'バー', 'テーラー', 'コピー', 'レコード', 'ゴールド', 'フォト', 'カギ', toGlyphs('ZEN'), 'ラーメン', 'チップ', 'デンチ', toGlyphs('OVO'), 'パン', 'ゲーム', 'ラジオ'],
 };
 
 // ---------------------------------------------------------------------------------------------------------
@@ -501,8 +501,8 @@ const AD_PAINTERS = {
     const dp = ICONS.gota.st[0].slice(1).map((v, i) => Math.round(i & 1 ? dy + v * ds : dx + v * ds * 0.75));
     s.poly(dp, lit(C[2], 0.85)).poly(dp, lit(C[3], 0.95), true);
     s.line(dx + ds * 0.24, dy + ds * 0.62, dx + ds * 0.34, dy + ds * 0.82, lit(C[3], 1));
-    s.text('NIEBLA', x + 7, y + Math.round(h * 0.52), { font: FONT_DISPLAY, mat: lit(PAL.neonWhite[3], 0.95), shadow: lit(B[0], 0.3) });
-    s.text('AGUA DE NUBE', x + 8, y + Math.round(h * 0.52) + 19, { font: FONT_SMALL, mat: lit(C[2], 0.9) });
+    s.text('ミスト', x + 7, y + Math.round(h * 0.52), { font: FONT_DISPLAY, mat: lit(PAL.neonWhite[3], 0.95), shadow: lit(B[0], 0.3) });
+    s.text('クモノミズ', x + 8, y + Math.round(h * 0.52) + 19, { font: FONT_SMALL, mat: lit(C[2], 0.9) });
     return 'cyan';
   },
   // VÉRTIGO - energy drink
@@ -517,8 +517,8 @@ const AD_PAINTERS = {
     const bs = Math.round(ch * 0.46);
     const bp = ICONS.rayo.st[0].slice(1).map((v, i) => Math.round(i & 1 ? cy + ch * 0.27 + v * bs : cx - bs * 0.36 + v * bs * 0.72));
     s.poly(bp, lit(Mg[0], 0.5));
-    s.text('VÉRTIGO', x + 6, y + Math.round(h * 0.3), { font: FONT_DISPLAY, mat: lit(A[2], 1), shadow: lit('#3a0a2a', 0.3) });
-    s.text('ENERGÍA LÍQUIDA', x + 7, y + Math.round(h * 0.3) + 20, { font: FONT_SMALL, mat: lit(PAL.neonWhite[2], 0.9) });
+    s.text('バーティゴ', x + 6, y + Math.round(h * 0.3), { font: FONT_DISPLAY, mat: lit(A[2], 1), shadow: lit('#3a0a2a', 0.3) });
+    s.text('エナジードリンク', x + 7, y + Math.round(h * 0.3) + 20, { font: FONT_SMALL, mat: lit(PAL.neonWhite[2], 0.9) });
     return 'magenta';
   },
   // ÓRBITA - trips to the moon
@@ -532,8 +532,8 @@ const AD_PAINTERS = {
     s.clipped(cx - r, cy - r, 2 * r + 1, 2 * r + 1, () => { for (const t of [-0.35, 0.1, 0.5]) s.hline(cx - r, Math.round(cy + t * r), 2 * r, lit(V[1], 0.6)); });
     s.arc(cx, cy, r * 1.9, r * 0.5, 0, 180, lit(PAL.neonAmber[2], 0.9));
     s.line(x + w * 0.42, y + h * 0.2, x + w * 0.56, y + h * 0.1, lit(PAL.neonWhite[3], 1)).px(Math.round(x + w * 0.57), Math.round(y + h * 0.09), lit(PAL.neonRed[2], 1));
-    s.text('ÓRBITA', x + 6, y + Math.round(h * 0.4), { font: FONT_DISPLAY, mat: lit(PAL.neonWhite[3], 0.95), shadow: lit(V[0], 0.5) });
-    s.text('LA LUNA EN 9 HORAS', x + 7, y + Math.round(h * 0.4) + 20, { font: FONT_SMALL, mat: lit(PAL.neonAmber[2], 0.9) });
+    s.text('オービタ', x + 6, y + Math.round(h * 0.4), { font: FONT_DISPLAY, mat: lit(PAL.neonWhite[3], 0.95), shadow: lit(V[0], 0.5) });
+    s.text(toGlyphs('LUNA') + ' 9H', x + 7, y + Math.round(h * 0.4) + 20, { font: FONT_SMALL, mat: lit(PAL.neonAmber[2], 0.9) });
     return 'violet';
   },
   // CALDO BRAVO - instant broth
@@ -546,9 +546,9 @@ const AD_PAINTERS = {
     s.poly([sx - bw / 2, sy, sx + bw / 2, sy, sx + bw * 0.36, sy + bw * 0.36, sx - bw * 0.36, sy + bw * 0.36].map(Math.round), lit(PAL.neonWhite[2], 0.85));
     s.rect(Math.round(sx - bw / 2), sy, bw, 2, lit(A[2], 0.95)).rect(Math.round(sx - bw * 0.2), Math.round(sy + bw * 0.36), Math.round(bw * 0.4), 2, lit(PAL.neonWhite[1], 0.7));
     for (const t of [-0.22, 0, 0.22]) s.polyline([sx + t * bw, sy - 3, sx + t * bw - 2, sy - 8, sx + t * bw + 2, sy - 13, sx + t * bw, sy - 18].map(Math.round), lit(PAL.neonWhite[3], 0.9));
-    s.text('CALDO', x + 6, y + Math.round(h * 0.14), { font: FONT_DISPLAY, mat: lit(A[3], 1), shadow: lit('#3a0808', 0.4) });
-    s.text('BRAVO', x + 6, y + Math.round(h * 0.14) + 18, { font: FONT_DISPLAY, mat: lit(A[2], 1), shadow: lit('#3a0808', 0.4) });
-    s.text('CALIENTE 24H', x + 7, y + h - 12, { font: FONT_SMALL, mat: lit(PAL.neonWhite[2], 0.9) });
+    s.text('ラーメン', x + 6, y + Math.round(h * 0.14), { font: FONT_DISPLAY, mat: lit(A[3], 1), shadow: lit('#3a0808', 0.4) });
+    s.text('竜', x + 6, y + Math.round(h * 0.14) + 18, { font: FONT_DISPLAY, mat: lit(A[2], 1), shadow: lit('#3a0808', 0.4) });
+    s.text('ホット 24H', x + 7, y + h - 12, { font: FONT_SMALL, mat: lit(PAL.neonWhite[2], 0.9) });
     return 'red';
   },
   // CRÉDITO YA - loans, no questions
@@ -564,9 +564,9 @@ const AD_PAINTERS = {
     // a percent sign drawn by hand: two rings and a slash
     const pm = lit(PAL.neonWhite[3], 1);
     s.circle(cx - 5, y + 8, 3, pm, true).circle(cx + 5, y + 18, 3, pm, true).line(cx + 5, y + 5, cx - 5, y + 21, pm, 2);
-    s.text('CRÉDITO', x + 6, y + Math.round(h * 0.18), { font: FONT_DISPLAY, mat: lit(A[2], 1), shadow: lit('#06301a', 0.4) });
-    s.text('YA', x + 6, y + Math.round(h * 0.18) + 18, { font: FONT_DISPLAY, mat: lit(PAL.neonWhite[3], 1), shadow: lit('#06301a', 0.4) });
-    s.text('SIN PREGUNTAS', x + 7, y + h - 12, { font: FONT_SMALL, mat: lit(Gn[2], 0.9) });
+    s.text('ローン', x + 6, y + Math.round(h * 0.18), { font: FONT_DISPLAY, mat: lit(A[2], 1), shadow: lit('#06301a', 0.4) });
+    s.text('ゼロ', x + 6, y + Math.round(h * 0.18) + 18, { font: FONT_DISPLAY, mat: lit(PAL.neonWhite[3], 1), shadow: lit('#06301a', 0.4) });
+    s.text('ノーチェック', x + 7, y + h - 12, { font: FONT_SMALL, mat: lit(Gn[2], 0.9) });
     return 'green';
   },
   // ÓPTICA IRIS - an optician
@@ -582,8 +582,8 @@ const AD_PAINTERS = {
     s.poly(pts, lit(Wh[3], 0.85)).poly(pts, ink, true);
     s.circle(ex, ey, eh - 1, lit(B[1], 0.9)).circle(ex, ey, Math.round(eh * 0.45), ink).px(ex - 2, ey - 2, lit(Wh[3], 1));
     for (let i = 0; i < 7; i++) { const lx = ex - ew + 4 + (i * (2 * ew - 8)) / 6; s.line(lx, ey - Math.sin(((i + 0.6) * Math.PI) / 7.2) * eh - 1, lx + (i - 3), ey - Math.sin(((i + 0.6) * Math.PI) / 7.2) * eh - 5, ink); }
-    s.text('ÓPTICA IRIS', x + Math.round(w / 2), y + h - 28, { font: FONT_TALL, mat: ink, align: 'center' });
-    s.text('VER MÁS', x + Math.round(w / 2), y + h - 12, { font: FONT_SMALL, mat: { c: PAL.iron[1], e: dim(B[1], 0.7), h: 2 }, align: 'center' });
+    s.text('アイリス', x + Math.round(w / 2), y + h - 28, { font: FONT_TALL, mat: ink, align: 'center' });
+    s.text('メガネ', x + Math.round(w / 2), y + h - 12, { font: FONT_SMALL, mat: { c: PAL.iron[1], e: dim(B[1], 0.7), h: 2 }, align: 'center' });
     return 'white';
   },
 };
@@ -682,7 +682,7 @@ export function makeSmallSign(seed, o = {}) {
   const kind = o.kind || rnd.pick(SMALL_SIGNS);
   if (kind === 'abierto' || kind === 'cerrado') {
     const color = o.color || rnd.pick(['red', 'green', 'cyan', 'magenta']);
-    const text = o.text || 'ABIERTO';
+    const text = o.text || '営業中';
     const ts = textSize(text, FONT_SMALL);
     const b = new Slab(o.name || kind, ts.w + 10, 17, { ax: 'center' });
     signBox(b.s, 0, 0, b.w, b.h, rnd);
@@ -699,7 +699,7 @@ export function makeSmallSign(seed, o = {}) {
     b.s.rect(0, 0, 31, 12, { c: M.metal[1], h: 2, g: GLOSS.plastic });
     b.s.rect(1, 1, 29, 10, lit(G[1], 0.7));
     edges(b.s);
-    b.s.text('SALIDA', 2, 3, { font: FONT_TINY, mat: lit(PAL.neonWhite[3], 0.95) });
+    b.s.text(toGlyphs('EXIT'), 2, 3, { font: FONT_TINY, mat: lit(PAL.neonWhite[3], 0.95) });
     b.s.poly([24, 6, 27, 3, 27, 5, 29, 5, 29, 7, 27, 7, 27, 9], lit(PAL.neonWhite[3], 0.95));
     b.light(15, 6, { color: LIGHT.green, intensity: 0.45, radius: 36, dz: -6, tag: 'sign' });
     return b.done();
@@ -711,7 +711,7 @@ export function makeSmallSign(seed, o = {}) {
     b.s.rect(2, 2, 9, 5, { c: R[1], h: 3 });
     for (let x = 3; x < 10; x += 2) b.s.vline(x, 3, 3, R[0]);
     edges(b.s);
-    b.s.text('AL', 3, 9, { font: FONT_TINY, mat: R[0] });
+    b.s.text(toGlyphs('AL'), 3, 9, { font: FONT_TINY, mat: R[0] });
     led(b.s, 6, 1, 'red', 4);
     b.light(6.5, 1.5, { color: LIGHT.red, intensity: 0.35, radius: 26, dz: -8, flicker: 'buzz', tag: 'indicator' });
     return b.done();
@@ -739,7 +739,7 @@ export function makeSmallSign(seed, o = {}) {
     const b = new Slab(o.name || 'zona-red', 35, 13, { ax: 'center' });
     b.s.rect(0, 0, 35, 13, { c: M.paintBlue[2], h: 2, g: GLOSS.paint });
     b.s.frame(0, 0, 35, 13, M.paintBlue[4]);
-    b.s.text('ZONA RED', 3, 4, { font: FONT_TINY, mat: PAL.tileWhite[3] });
+    b.s.text(toGlyphs('ZONA NET'), 3, 4, { font: FONT_TINY, mat: PAL.tileWhite[3] });
     return b.done();
   }
   // 'cambio'
@@ -747,7 +747,7 @@ export function makeSmallSign(seed, o = {}) {
   b.s.rect(0, 0, 64, 19, { c: PAL.iron[1], h: 2, g: GLOSS.plastic });
   b.s.frame(0, 0, 64, 19, { c: PAL.iron[3], h: 3, g: GLOSS.plastic });
   edges(b.s);
-  ledMatrix(b.s, 3, 3, 29, 7, o.text || 'CAMBIO', { font: FONT_TINY, color: 'amber', row: 1 });
+  ledMatrix(b.s, 3, 3, 29, 7, o.text || toGlyphs('CAMBIO'), { font: FONT_TINY, color: 'amber', row: 1 });
   b.light(32, 9, { color: LIGHT.amber, intensity: 0.4, radius: 34, dz: -6, tag: 'sign' });
   return b.done();
 }

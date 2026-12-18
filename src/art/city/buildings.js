@@ -16,7 +16,7 @@
 
 import { valueNoise2, hash2, mix } from '../pix.js';
 import { PAL, GLOSS } from '../palette.js';
-import { FONT_TINY, FONT_TALL } from '../font.js';
+import { FONT_TINY, FONT_TALL, toGlyphs } from '../font.js';
 import { M, LV, LIGHT, GLOWS, DZ_FLUSH, DZ_CLEAR, dzOf, Rng, Slab, edges, glow, dim, led, revolve } from './core.js';
 import { grime, streaks, rustRun, crack, brickPatch, poster, posters, graffiti, sticker, drainpipe, conduit, cable, junctionBox,
   vent, fanVent, meterBox, intercom, cctv, numberPlate, wallLamp } from './fixtures.js';
@@ -685,8 +685,8 @@ function overhead(ctx) {
   }
 }
 
-const SHOP_BLADE = { bar: 'BAR', noodle: 'FIDEOS', pawn: 'EMPEÑOS', pharmacy: 'FARMACIA', arcade: 'BILLAR', food: 'CALDOS' };
-const SHOP_WORDS = { hotel: ['HOTEL', 'PENSIÓN', 'HOSTAL'], arcade: ['RECREATIVOS'], laundromat: ['LAVANDERÍA'], locutorio: ['LOCUTORIO'] };
+const SHOP_BLADE = { bar: 'バー', noodle: 'ラーメン', pawn: '質屋', pharmacy: '薬局', arcade: 'ビリヤード', food: '食堂' };
+const SHOP_WORDS = { hotel: ['ホテル', '宿', 'カプセル'], arcade: ['ゲーム'], laundromat: ['ランドリー'], locutorio: ['テレフォン'] };
 
 function signage(ctx) {
   const { g, nUp, rnd, def, W } = ctx;
@@ -762,7 +762,7 @@ function roofTop(ctx) {
   const bb = ctx.o.billboard === undefined ? r.chance(def.billboard || 0) : ctx.o.billboard;
   b.attach(makeRoofSet(r.int(1, 999999), { w: x1 - x0, density: def.roofDensity, kinds: def.roofKinds, billboard: bb }), x0, (ctx.roofY || 0) + 8, ROOF_DZ);
   if (def.roofNeon && r.chance(def.roofNeon) && !bb) {
-    const sign = makeNeonSign(r.int(1, 999999), { text: r.pick(['ECLIPSE', 'EL FARO', 'CALDOS', 'SAUNA', 'KARAOKE', 'HOTEL ALBA', 'LA GOTERA']), font: 'display', icon: null });
+    const sign = makeNeonSign(r.int(1, 999999), { text: r.pick(['エクリプス', '光', 'ラーメン', 'サウナ', 'カラオケ', 'ホテル星', toGlyphs('NOVA')]), font: 'display', icon: null });
     if (sign.w < x1 - x0 - 10) b.attach(sign, r.int(x0 + (sign.w >> 1) + 4, x1 - (sign.w >> 1) - 4), (ctx.roofY || 0) + 2, ROOF_DZ - 6);
   }
 }
@@ -889,7 +889,7 @@ const STYLES = {
       const r = ctx.rnd.fork('pd');
       const p = portalDoor(ctx, x, w, { kind: 'glass', S: ctx.A, t: 2, R: M.metalPale, glow: r.pick(['warm', 'fluor']), lamp: null, number: false });
       const cw = Math.min(w - 2, 72);
-      ctx.b.attach(makeCanopy(r.int(1, 99999), { w: cw, color: 'warm', text: 'PORTAL ' + r.int(1, 40) }), p.cx - (cw >> 1), p.dy - 22, DZ_FLUSH);
+      ctx.b.attach(makeCanopy(r.int(1, 99999), { w: cw, color: 'warm', text: toGlyphs('PORTAL ') + r.int(1, 40) }), p.cx - (cw >> 1), p.dy - 22, DZ_FLUSH);
     },
     pierPaint(ctx, x, w) { pier(ctx, x, w, ctx.G, { g: GLOSS.tile, base: M.stone, tex: (s, px, py, pw, ph, r) => texTile(s, px, py, pw, ph, ctx.G, r) }); },
     upper(ctx) {
@@ -1014,7 +1014,7 @@ const STYLES = {
       const cx = g.x + (g.w >> 1);
       s.rect(g.x - 2, sy - 8, g.w + 4, 7, { c: IR[2], h: LV.pilaster, g: GLOSS.iron }).hline(g.x - 2, sy - 8, g.w + 4, IR[4]);
       for (let x = g.x + 2; x < g.x + g.w; x += 9) s.px(x, sy - 3, IR[4]);
-      s.text('VADO ' + r.int(1, 9), cx, sy - 7, { font: FONT_TINY, mat: M.paintYellow[3], align: 'center' });
+      s.text(toGlyphs('VADO ') + r.int(1, 9), cx, sy - 7, { font: FONT_TINY, mat: M.paintYellow[3], align: 'center' });
       if (g.open) {
         const cover = Math.max(4, Math.round((sh - 6) * (1 - g.open)));
         const hy = sy + 6 + cover;
@@ -1035,11 +1035,11 @@ const STYLES = {
     },
     upper(ctx) {
       const { s, W, g, R, rnd, nUp } = ctx;
-      const name = rnd.fork('name').pick(['LA GOTERA', 'HERMANOS LUNA', 'EL RAYO', 'NEBLINA', 'DEL PUERTO', 'ORBITA']);
+      const name = rnd.fork('name').pick(['竜', '月光', '光', '星', '東', '花']);
       homeCells(ctx, {
         derelict: 0.1,
         pre(f, y) {
-          if (f === nUp) s.text('TALLERES ' + name, W >> 1, y + 5, { font: FONT_TALL, mat: { c: M.paintCream[3], a: 0.55, atop: true }, align: 'center', tracking: 2 });
+          if (f === nUp) s.text(name + ' 修理工場', W >> 1, y + 5, { font: FONT_TALL, mat: { c: M.paintCream[3], a: 0.55, atop: true }, align: 'center', tracking: 2 });
         },
         win: (c, r) => (r.chance(0.2) ? null : { kind: 'steel', w: c.bw - 18, h: 34, y: 22, work: true, sill: { R: M.metal, over: 1, t: 2 } }),
         floor(f, y) { s.hline(0, y + 72, W, { sh: -0.9, atop: true }).hline(0, y + 73, W, { sh: 0.5, atop: true }); },
@@ -1203,7 +1203,7 @@ const STYLES = {
       const r = ctx.rnd.fork('pd');
       const p = portalDoor(ctx, x, w, { kind: 'glass', S: M.frame, t: 2, R: M.metalPale, glow: 'fluor', lamp: null, number: false });
       const cw = Math.min(w - 2, 72);
-      ctx.b.attach(makeCanopy(r.int(1, 99999), { w: cw, R: M.metal, color: 'white', text: 'TORRE ' + r.pick(['ORBITA', 'NIEBLA', 'IRIS', 'ALBA']) }), p.cx - (cw >> 1), p.dy - 22, DZ_FLUSH);
+      ctx.b.attach(makeCanopy(r.int(1, 99999), { w: cw, R: M.metal, color: 'white', text: toGlyphs('TORRE ' + r.pick(['ORBITA', 'NIEBLA', 'IRIS', 'ALBA'])) }), p.cx - (cw >> 1), p.dy - 22, DZ_FLUSH);
     },
     pierPaint(ctx, x, w) {
       pier(ctx, x, w, M.concDark, { g: GLOSS.stone, base: M.metal, clean: true });
@@ -1397,7 +1397,7 @@ const STYLES = {
         let hx = r.int(6, 40);
         while (hx < h.w - 44) {
           if (r.chance(0.3)) {
-            const text = r.pick(['SE ALQUILA', 'REBAJAS', 'LIQUIDACIÓN', 'SE TRASPASA', 'ABIERTO 24H']);
+            const text = r.pick(['テナント', 'セール', toGlyphs('LIQUIDACION'), 'カシテンポ', 'オープン 24H']);
             const tw = h.s.measure(text, FONT_TINY).w + 8;
             const C = r.pick([M.canvasCream, M.paintYellow, M.canvasRed, M.cloth]);
             h.s.rect(hx, 2, tw, 12, { c: C[2], h: 1, g: GLOSS.cloth }).hline(hx, 2, tw, C[3]).hline(hx, 13, tw, C[1]);
@@ -1448,7 +1448,7 @@ function galleryUnit(ctx, f, i, y, r) {
       s.rect(gx + 2, gy + gh - 16, Math.round(gw * 0.55), 7, dk);
       if (r.chance(0.7)) { const px = gx + 6 + r.int(0, 8); s.oval(px, gy + gh - 28, 5, 6, dk).roundRect(px - 2, gy + gh - 22, 9, 7, 3, dk); }
       s.vline(gx + gw - 8, gy, 5, dk).rect(gx + gw - 9, gy + 5, 3, 3, { c: PAL.paper[3], e: G[3], h: 1, g: GLOSS.glass });
-      s.text(r.pick(['24H', 'ABIERTO', 'OFERTA', 'PASE']), gx + 3, gy + gh - 8, { font: FONT_TINY, mat: { c: M.canvasCream[4], h: 1, e: 0 } });
+      s.text(r.pick(['24H', toGlyphs('ABIERTO'), toGlyphs('OFERTA'), toGlyphs('PASE')]), gx + 3, gy + gh - 8, { font: FONT_TINY, mat: { c: M.canvasCream[4], h: 1, e: 0 } });
     } else {
       s.rect(gx, gy, gw, gh, { c: PAL.glass[0], h: 0, g: GLOSS.glass, e: 0 }).rect(gx, gy, gw, 12, PAL.glass[1]);
       s.line(gx + gw - 6, gy + 4, gx + gw - 14, gy + 12, PAL.glass[2]);
