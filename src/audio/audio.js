@@ -29,7 +29,7 @@ export { EMITTER_TYPES, ONE_SHOTS, BUS_NAMES, FOLEY };
 /** Audible radius (world px) used when addEmitter() gets none, per type. */
 export const DEFAULT_RADIUS = {
   neon: 230, bar: 430, guitar: 560, stall: 330, vending: 200, drone: 420, fountain: 400, alley: 320, ac: 240,
-  fan: 260, car: 1100, hover: 1300, flyer: 2600, fire: 900, venue: 700, rainSurface: 420, gutter: 420, crowd: 700,
+  fan: 260, car: 900, hover: 1100, flyer: 1500, fire: 900, venue: 700, rainSurface: 420, gutter: 420, crowd: 700,
   alarm: 1600, saw: 1200, magnet: 900, winch: 700, gadget: 500,
 };
 

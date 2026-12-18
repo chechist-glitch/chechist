@@ -42,6 +42,8 @@ const RUBBLE = {
   plastic: { grain: 'plasticTock', heavy: 'plasticTock', rate: [0.8, 1.3] },
   soft: { grain: 'grit', heavy: 'thud', rate: [0.6, 0.9] },
 };
+/** Overall level of the action against the bed (the ambience, the emitters, the music). */
+const FX_GAIN = 1.25;
 /** Speed of sound in world px per second (343 m/s, 42 px per metre). */
 const SOUND = 343 * 42;
 /** A rnd range [lo, hi] or a number. */
@@ -57,7 +59,7 @@ export class Foley {
     this.rub = {};
     for (const k of Object.keys(RUBBLE)) this.rub[k] = { n: 0, e: 0, x: 0, y: 0, z: 0, heavyT: -1 };
     this.drone = null;
-    this.lastStepFoot = 0;
+    this.lastDeaf = -99;
   }
 
   /**
@@ -81,7 +83,7 @@ export class Foley {
     const list = e.bank(fam);
     if (!list.length) return 0;
     let t = (o.t || t0 || e.now() + 0.012) + (o.delay ? R(rng, o.delay) : 0);
-    let level = o.gain === undefined ? 1 : R(rng, o.gain);
+    let level = (o.gain === undefined ? 1 : R(rng, o.gain)) * (o.bus === 'ui' ? 1 : FX_GAIN);
     let pan = o.pan || 0, lp = o.lp || 0, wet = o.wet === undefined ? 0.12 : o.wet;
     if (o.x !== undefined) {
       const P = e.place3(o.x, o.y, o.z, o.radius || 1600, o.room, this.P);
@@ -124,7 +126,7 @@ export class Foley {
   voice(o, t0) {
     const e = this.e, ctx = e.ctx, rng = this.rng;
     const t = (o.t || t0 || e.now() + 0.012) + (o.delay ? R(rng, o.delay) : 0);
-    let level = o.gain === undefined ? 1 : R(rng, o.gain), pan = o.pan || 0, lp = o.lp || 0, wet = o.wet === undefined ? 0.15 : o.wet;
+    let level = (o.gain === undefined ? 1 : R(rng, o.gain)) * (o.bus === 'ui' ? 1 : FX_GAIN), pan = o.pan || 0, lp = o.lp || 0, wet = o.wet === undefined ? 0.15 : o.wet;
     if (o.x !== undefined) {
       const P = e.place3(o.x, o.y, o.z, o.radius || 1800, o.room, this.P);
       level *= P.gain; pan = clamp(pan + P.pan, -1, 1); lp = lp ? Math.min(lp, P.lp) : P.lp; wet = Math.max(wet, P.wet);
@@ -302,7 +304,8 @@ export class Foley {
     // the world sinks under it; right next to the camera, the ears ring
     const near = clamp(P.gain / 1.1, 0, 1);
     e.duck(clamp(0.25 + 0.5 * near * Math.min(1, k), 0, 0.8), 0.2 + 0.4 * near, 1.2 + 1.6 * near * k, t);
-    if (P.dist < 420 && k > 0.55) e.deafen(clamp((1 - P.dist / 420) * k, 0, 1), t);
+    // (sparingly: only a big one right at the camera, and not again for a while)
+    if (P.dist < 320 && k > 0.75 && t - this.lastDeaf > 6) { this.lastDeaf = t; e.deafen(clamp((1 - P.dist / 320) * k, 0, 1), t); }
   }
 
   _break(o, t) {
@@ -520,7 +523,7 @@ export class Foley {
       }
       case '2': {                                                         // METEORITO: the rock falling out of the sky
         const dur = o.dur || 1;
-        if ((w = v(T, 0.8, { prio: 4 }))) {
+        if ((w = v(T, 1.3, { prio: 4, radius: 3200 }))) {
           const end = Math.max(this.noise(w, { f0: 2600, f1: 380, q: 1.6, dur: 0.04, attack: dur * 0.92, release: 0.08, peak: 0.9, exp: true }),
             this.noise(w, { src: 'brown', type: 'lowpass', f0: 120, f1: 320, q: -3, dur: 0.04, attack: dur * 0.92, release: 0.1, peak: 2.2, exp: true }),
             this.tone(w, { type: 'sawtooth', f0: 900, f1: 240, dur: 0.04, attack: dur * 0.92, release: 0.05, peak: 0.06, exp: true, lp: 2000 }));

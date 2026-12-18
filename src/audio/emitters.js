@@ -23,7 +23,7 @@ const DOPPLER_D = 260;
  * Per type: level = linear gain of the whole voice at distance 0; wet = least reverb send; doppler = follows em.vx.
  */
 const TYPES = {
-  neon: { level: 0.1, wet: 0.04 },
+  neon: { level: 0.04, wet: 0.04 },
   bar: { level: 0.5, wet: 0.08 },
   guitar: { level: 1.0, wet: 0.3 },
   stall: { level: 0.3, wet: 0.05 },
@@ -31,14 +31,14 @@ const TYPES = {
   drone: { level: 0.2, wet: 0.12 },
   fountain: { level: 0.42, wet: 0.1 },
   alley: { level: 0.5, wet: 0.45 },
-  ac: { level: 0.22, wet: 0.04 },
-  fan: { level: 0.2, wet: 0.05 },
-  car: { level: 0.5, wet: 0.12, doppler: true },
-  hover: { level: 0.4, wet: 0.15, doppler: true },
-  flyer: { level: 0.7, wet: 0.3, doppler: true },
+  ac: { level: 0.16, wet: 0.04 },
+  fan: { level: 0.14, wet: 0.05 },
+  car: { level: 0.25, wet: 0.12, doppler: true },
+  hover: { level: 0.3, wet: 0.15, doppler: true },
+  flyer: { level: 0.2, wet: 0.3, doppler: true },
   fire: { level: 0.55, wet: 0.12 },
-  venue: { level: 0.8, wet: 0.1 },
-  rainSurface: { level: 0.5, wet: 0.08 },
+  venue: { level: 0.22, wet: 0.1 },
+  rainSurface: { level: 1.0, wet: 0.08 },
   gutter: { level: 0.35, wet: 0.12 },
   crowd: { level: 0.35, wet: 0.15 },
   alarm: { level: 0.4, wet: 0.25 },
@@ -95,7 +95,7 @@ export class Emitters {
       if (em._want) cand.push(em);
       // Doppler: the radial speed from the lens (a vehicle passing in front of it)
       if (def.doppler) {
-        const dx = (em.x - e.state.listenerX) * (em._pl ? 1 : 1), vx = em.vx || 0;
+        const dx = em.x - e.state.listenerX, vx = em.vx || 0;
         const vr = vx * dx / Math.sqrt(dx * dx + DOPPLER_D * DOPPLER_D);
         em._dop = clamp(DOPPLER_C / (DOPPLER_C + vr), 0.8, 1.25);
       }
@@ -412,7 +412,7 @@ const BUILDERS = {
     const o1 = waveOsc(e, 'motor', base, t, rng.range(-10, 10));
     const o2 = waveOsc(e, 'motor', base * 1.502, t, rng.range(-10, 10));
     const lpE = biquadNode(ctx, 'lowpass', moto ? 1900 : heavy ? 650 : 900, 0);
-    const eng = gain(ctx, electric ? 0 : moto ? 0.55 : heavy ? 0.6 : 0.42);
+    const eng = gain(ctx, electric ? 0 : moto ? 0.34 : heavy ? 0.36 : 0.25);
     chain([o1, o2], lpE, eng, out);
     const sources = [o1, o2], nodes = [lpE, eng];
     let wh = null;
@@ -456,8 +456,8 @@ const BUILDERS = {
     const wg = gain(ctx, 0.05);
     chain([a, b], lp, wg, out);
     const hum = ctx.createOscillator();
-    hum.frequency.value = rng.range(62, 78);
-    const hg = gain(ctx, 0.45);
+    hum.frequency.value = rng.range(92, 118);
+    const hg = gain(ctx, 0.16);
     chain(hum, hg, out);
     const airBP = biquadNode(ctx, 'bandpass', 1300, 0.6);
     const air = gain(ctx, 0.4);
@@ -478,10 +478,10 @@ const BUILDERS = {
   flyer(e, em, out, rng, t) {
     const ctx = e.ctx;
     const rLP = biquadNode(ctx, 'lowpass', 280, -3);
-    const rum = gain(ctx, 1.3);
+    const rum = gain(ctx, 0.3);
     chain(e.brown, rLP, rum, out);
     const airBP = biquadNode(ctx, 'bandpass', rng.range(700, 1100), 0.5);
-    const air = gain(ctx, 0.55);
+    const air = gain(ctx, 0.4);
     chain(e.pink, airBP, air, out);
     const f = rng.range(1000, 1400);
     const w = ctx.createOscillator();
@@ -786,17 +786,24 @@ const VENUES = {
     const proc = e.addProcess(t0, (tt, now) => {
       if (tt < now) { tt = now + 0.02; }
       const k = step % 8;
-      if (k % 2 === 0) note(e, out, tt, { f0: 150, f1: 45, glide: 0.07, peak: 0.9, tau: 0.09 });
-      if (k % 4 === 2) hiss(e, out, tt, { type: 'bandpass', f: 1300, q: 1.2, peak: 0.25, tau: 0.04 });
-      if (k % 2 === 1) hiss(e, out, tt, { f: 7000, peak: 0.12, tau: 0.02 });
-      if (k % 2 === 1 || rng() < 0.2) note(e, out, tt, { type: 'sawtooth', f0: root * Math.pow(2, riff[(step >> 0) % 8] / 12), peak: 0.35, tau: 0.08, lp: 380, q: 6 });
+      if (k % 2 === 0) note(e, out, tt, { f0: 150, f1: 45, glide: 0.07, peak: 0.42, tau: 0.09 });
+      if (k % 4 === 2) hiss(e, out, tt, { type: 'bandpass', f: 1300, q: 1.2, peak: 0.12, tau: 0.04 });
+      if (k % 2 === 1) hiss(e, out, tt, { f: 7000, peak: 0.06, tau: 0.02 });
+      if (k % 2 === 1 || rng() < 0.2) note(e, out, tt, { type: 'sawtooth', f0: root * Math.pow(2, riff[(step >> 0) % 8] / 12), peak: 0.17, tau: 0.08, lp: 380, q: 6 });
       step++;
       return tt + eighth;
+    });
+    // a stab of a minor chord every bar, on the off-beat, through a resonant filter that opens and closes
+    const stabs = e.addProcess(t0 + eighth, (tt, now) => {
+      if (tt < now) tt = now + 0.02;
+      const ch = [[0, 3, 7, 10], [-2, 2, 5, 9], [-4, 0, 3, 7], [-5, -1, 2, 5]][Math.floor(step / 16) % 4];
+      for (const n of ch) note(e, out, tt, { type: 'sawtooth', f0: root * 8 * Math.pow(2, n / 12), peak: 0.035, tau: 0.12, lp: 1200 + 1800 * rng(), q: 4 });
+      return tt + spb * 4;
     });
     const crowd = loopSource(e, 'babble', rng, t, 1.05);
     const cg = gain(e.ctx, 0.25);
     chain(crowd, cg, out);
-    return { sources: [crowd], nodes: [cg], taps: [], procs: [proc] };
+    return { sources: [crowd], nodes: [cg], taps: [], procs: [proc, stabs] };
   },
 
   // a bar: the murmur, a television, glasses - and the guitar of the music leaking out
@@ -870,9 +877,9 @@ const VENUES = {
   laundry(e, em, out, rng, t) {
     const ctx = e.ctx;
     const lp = biquadNode(ctx, 'lowpass', 140, -3);
-    const g = gain(ctx, 1.2);
+    const g = gain(ctx, 0.5);
     chain(e.brown, lp, g, out);
-    const p1 = e.mover(g.gain, t, 1, 0.5, 1.4, 0.35, 0.9, rng.fork('d'));
+    const p1 = e.mover(g.gain, t, 0.5, 0.2, 0.6, 0.35, 0.9, rng.fork('d'));
     const w = ctx.createOscillator();
     w.frequency.value = rng.range(190, 260);
     const wg = gain(ctx, 0.05);

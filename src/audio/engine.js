@@ -3,7 +3,7 @@
 // and the bookkeeping of sounding voices, and it hosts the sound modules (ambience, music, emitters, one-shots,
 // foley).
 //
-//   ambience, emitters -> dry -> bed duck --\
+//   ambience, emitters -> dry -> bed duck, low shelf --\
 //   sfx                -> dry --------------+-> world -> slow-motion LP -> deafen LP -\
 //   every bus          -> wet -> space sends -> street / room / hall convolvers -> world     \
 //   music              -> dry -> music duck ------------------------------------------------+-> mix -> fade-in
@@ -135,7 +135,9 @@ export class Engine {
     chain(this.world, this.slowLP, this.deafLP, this.mix);
     this.sSlowLP = new Smooth(this.slowLP.frequency, 20000, 0.12, 20);
     this.bedDuck = gain(m, 1);
-    this.bedDuck.connect(this.world);
+    // the bed stays light in the lows (as in a film mix): the low end belongs to the blasts, the falls, the engines
+    this.bedShelf = biquadNode(m, 'lowshelf', 170, undefined, -6);
+    chain(this.bedDuck, this.bedShelf, this.world);
     this.musicDuck = gain(m, 1);
     this.musicDuck.connect(this.mix);
     this._duckUntil = -1;
@@ -341,8 +343,8 @@ export class Engine {
     if (k < 0.05) return;
     const f = this.deafLP.frequency;
     f.cancelScheduledValues(t);
-    f.setTargetAtTime(xerp(9000, 450, k), t, 0.01);
-    f.setTargetAtTime(20000, t + 0.15 + 0.35 * k, 0.5 + 1.1 * k);
+    f.setTargetAtTime(xerp(9000, 900, k), t, 0.01);
+    f.setTargetAtTime(20000, t + 0.12 + 0.25 * k, 0.3 + 0.6 * k);
     if (k > 0.45 && t > this._deafUntil) {
       this._deafUntil = t + 2;
       const ctx = this.ctx, g = gain(ctx, 0), dur = 1.4 + 2.2 * k;
@@ -586,13 +588,16 @@ export class Engine {
     const zz = z === undefined ? lz : z;
     const p = 384 / (384 + Math.max(-300, zz));
     const zoom = s.zoom || 1;
-    // on screen: horizontal offset (scaled by depth and the camera's zoom) and height
-    const dxs = (x - s.listenerX) * p * zoom;
-    const dys = ((y === undefined ? s.listenerY : y) - s.listenerY) * p * zoom * 0.6;
+    // the distance in the world (scaled by depth: a far layer's px are bigger), the height counting less; the pan
+    // by where it is on screen (the zoom spreads or gathers the stage). A wide shot does not push the sound away:
+    // the ears stay with the scene, as a film's do
+    const dxw = (x - s.listenerX) * p;
+    const dys = ((y === undefined ? s.listenerY : y) - s.listenerY) * p * 0.6;
+    const dxs = dxw * zoom;
     const dz = zz - lz;
     const behind = dz > 0 ? dz : 0;
     const front = dz < 0 ? -dz : 0;
-    const dist = Math.sqrt(dxs * dxs + dys * dys + behind * behind * 1.4);
+    const dist = Math.sqrt(dxw * dxw + dys * dys + behind * behind * 1.4);
     const u = Math.min(1, dist / Math.max(1, radius));
     const fade = u >= 1 ? 0 : 1 - u * u * u;
     // inverse distance from the reference (the camera to the plane), a little more for things in front of the lens
@@ -610,8 +615,8 @@ export class Engine {
         occ = clamp(1 - 0.55 * door * door - (v.open || 0), 0, 1);
       }
       if (inside && !room) occ = 0.85;
-      g *= 1 - 0.72 * occ;
-      lp = Math.min(lp, xerp(18000, 520, occ));
+      g *= 1 - 0.86 * occ;
+      lp = Math.min(lp, xerp(18000, 400, occ));
       wet = Math.min(1, wet + 0.2 * occ);
     }
     const sx = dxs / this.panWidth;

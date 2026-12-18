@@ -183,11 +183,14 @@ function metalBend(sr, rng) {
   const dur = 1.7, o = new Float32Array(len(sr, dur));
   const res = [rng.range(260, 420), rng.range(700, 1100), rng.range(1500, 2400)];
   const env = (t) => Math.sin(Math.PI * Math.min(1, t / dur)) * (0.6 + 0.4 * Math.sin(t * rng.range(3, 7)));
+  // the plate's modes drift as it bends (a groan, not a tone)
+  const bend = rng.range(-0.25, 0.2), wob = rng.range(1.5, 4);
   let t = 0;
   while (t < dur) {
     const rate = 25 + 90 * Math.abs(Math.sin(t * 2.3 + rng() * 0.3));
     const a = env(t) * rng.range(0.5, 1);
-    modes(o, sr, t, res.map((f) => [f * rng.range(0.98, 1.02), 0.012, a * 0.4]));
+    const k = 1 + bend * (t / dur) + 0.06 * Math.sin(t * wob * TAU);
+    modes(o, sr, t, res.map((f) => [f * k * rng.range(0.94, 1.06), 0.008, a * 0.4]));
     t += 1 / rate * rng.range(0.7, 1.3);
   }
   const g = new Float32Array(o.length);
@@ -379,7 +382,7 @@ function gunCrack(sr, rng) {
   filter(b, 'lowpass', rng.range(1300, 2200), 0.707, sr);
   for (let i = 0; i < o.length; i++) o[i] += c[i] + b[i];
   let ph = 0;
-  for (let i = 0; i < o.length; i++) { const t = i / sr; ph += TAU * (55 + 50 * Math.exp(-t / 0.02)) / sr; o[i] += 0.8 * Math.sin(ph) * Math.exp(-t / 0.05); }
+  for (let i = 0; i < o.length; i++) { const t = i / sr; ph += TAU * (70 + 60 * Math.exp(-t / 0.015)) / sr; o[i] += 0.45 * Math.sin(ph) * Math.exp(-t / 0.028); }
   drive(o, 2.2);
   const act = rng.range(0.045, 0.07);
   modes(o, sr, act, [[rng.range(2400, 3400), 0.012, 0.18], [rng.range(4800, 6500), 0.008, 0.12], [rng.range(900, 1300), 0.02, 0.1]]);

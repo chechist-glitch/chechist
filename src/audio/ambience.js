@@ -5,8 +5,8 @@ import { gain, biquadNode, panner, chain, Smooth } from './graph.js';
 import { clamp, smoothstep, xerp } from './dsp.js';
 
 /** Output level of the whole rain bed and of the city bed (linear). */
-const RAIN_GAIN = 0.36;
-const CITY_GAIN = 0.42;
+const RAIN_GAIN = 0.55;
+const CITY_GAIN = 0.34;
 
 export class Ambience {
   /** @param {import('./engine.js').Engine} engine */

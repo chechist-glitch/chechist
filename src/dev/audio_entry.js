@@ -27,6 +27,7 @@
 import { createAudio, EMITTER_TYPES } from '../audio/audio.js';
 import { CHORDS } from '../audio/music.js';
 import { wavBase64 } from '../audio/wav.js';
+import { renderLog } from '../audio/film.js';
 import { computeStats, formatStats, drawReport, estimateF0, detectOnsets, detectClicks } from '../audio/analysis.js';
 
 const params = new URLSearchParams(location.search);
@@ -204,6 +205,48 @@ function scenario(name, audio) {
       for (let k = 0; k < 12; k++) at(13 + k * 0.33, 'trigger', 'step', { x: 0, y: 0, z: 0, surface: ['concrete', 'metal', 'wood', 'tile'][k >> 2 & 3], run: k > 6, wet: 0.7 });
       at(17, 'trigger', 'explode', { x: 70, y: 20, z: 0, energy: 170, radius: 90 });
       mark(1, 'shots'); mark(3, 'grenade'); mark(6.5, 'breaks'); mark(9, 'collapse'); mark(13, 'steps'); mark(17, 'blast at the lens');
+      break;
+    }
+    case 'mayhem': {
+      seconds = num('seconds', 12);
+      title = 'MAYHEM: eight blasts in two seconds round the camera, a storey down, 900 landings, 40 breaks, carbine fire';
+      audio.setRain(1);
+      audio.setMusic(0.8);
+      for (let i = 0; i < 8; i++) at(1 + i * 0.25, 'trigger', 'explode', { x: -300 + 85 * i, y: 20, z: (i % 3) * 20, energy: 90 + 20 * (i % 4), radius: 70 });
+      at(2.2, 'trigger', 'collapse', { x: 100, y: 200, z: 60, width: 300 });
+      for (let i = 0; i < 900; i++) at(1.3 + (i / 900) * 6, 'trigger', 'land', { x: -300 + (i * 61) % 600, y: 0, z: 20, mat: ['ladrillo', 'cristal', 'metal', 'hormigon', 'madera'][i % 5], impact: 60 + (i * 53) % 400, size: i % 17 === 0 ? 400 : 20 });
+      for (let i = 0; i < 40; i++) at(1 + i * 0.1, 'trigger', 'break', { x: -200 + 10 * i, y: 60, z: 38, mat: ['cristal', 'ladrillo', 'metal', 'madera'][i % 4], count: 1 + (i % 9) });
+      for (let i = 0; i < 40; i++) at(5 + i * 0.1, 'trigger', 'shot', { x: 0, y: 34, z: 0 });
+      mark(1, 'blasts'); mark(2.2, 'collapse'); mark(5, 'carbine');
+      break;
+    }
+    case 'foley': {
+      seconds = num('seconds', 16);
+      title = 'FOLEY: jump, land, slide, grab, climb, mantle, coat, gadgets, a car crash, fire, the weapon menu, the options menu';
+      audio.setRain(0.4);
+      audio.setMusic(0);
+      const P = { x: 0, y: 0, z: 0 };
+      at(0.5, 'trigger', 'jump', { ...P, kind: 'jump' }); at(1.1, 'trigger', 'land2', { ...P, k: 0.8, wet: 0.7 });
+      at(1.6, 'trigger', 'jump', { ...P, kind: 'double' }); at(2.3, 'trigger', 'land2', { ...P, k: 1, roll: true, surface: 'metal' });
+      at(2.9, 'trigger', 'slide', { ...P, wet: 0.8 }); at(3.8, 'trigger', 'grab', { ...P, kind: 'ladder' });
+      for (let i = 0; i < 5; i++) at(4.1 + i * 0.32, 'trigger', 'climb', { ...P, kind: 'ladder' });
+      at(5.9, 'trigger', 'mantle', P);
+      for (let i = 0; i < 6; i++) at(6.4 + i * 0.15, 'trigger', 'rustle', { ...P, k: 0.2 });
+      at(7.4, 'trigger', 'gadget', { ...P, kind: 'charge' }); at(7.9, 'trigger', 'gadget', P);
+      at(8.3, 'trigger', 'crash', { x: 150, y: 10, z: -72 });
+      at(8.5, 'addEmitter', { id: 'al', type: 'alarm', x: 150, y: 10, z: -72 });
+      at(9.0, 'trigger', 'ignite', { x: -120, y: 10, z: 20 });
+      at(9.0, 'addEmitter', { id: 'fi', type: 'fire', x: -120, y: 10, z: 20, intensity: 1 });
+      at(10.5, 'removeEmitter', 'al');
+      at(11, 'trigger', 'ui2', { kind: 'wheelOpen' }); at(11, 'trigger', 'wheel', { on: true }); at(11, 'setTimeScale', 0.1);
+      for (let i = 0; i < 4; i++) at(11.4 + i * 0.25, 'trigger', 'ui2', { kind: 'wheelHover' });
+      at(12.6, 'trigger', 'ui2', { kind: 'wheelPick' }); at(12.6, 'trigger', 'ui2', { kind: 'wheelClose' });
+      at(12.6, 'trigger', 'wheel', { on: false }); at(12.6, 'setTimeScale', 1);
+      at(13.4, 'trigger', 'ui2', { kind: 'menuOpen' });
+      for (let i = 0; i < 5; i++) at(13.7 + i * 0.12, 'trigger', 'ui2', { kind: 'menuTick' });
+      at(14.6, 'trigger', 'ui2', { kind: 'menuClose' }); at(15, 'removeEmitter', 'fi');
+      ['arpon', 'iman', 'mazo', 'onda', 'sierra'].forEach((w, i) => at(3 + 0.2 * i, 'trigger', 'weapon', { id: w, phase: 'fire', ...P }));
+      mark(0.5, 'body'); mark(3.8, 'climb'); mark(8.3, 'crash'); mark(9, 'fire'); mark(11, 'wheel'); mark(13.4, 'menu');
       break;
     }
     case 'powers': {
@@ -619,7 +662,16 @@ async function live() {
   say(`LIVE disposed: ${JSON.stringify(audio.stats())}`);
 }
 
-(only === 'live' ? live() : offline()).then(
+/** only=remix: a film's log (tools/sound.cjs remix sets window.__remix = { log, from, to }) rendered with the mix as it is now. */
+async function remix() {
+  while (!window.__remix) await new Promise((r) => setTimeout(r, 50));
+  const { log, from, to } = window.__remix;
+  const r = await renderLog(log, from, to, { seed: 7 });
+  say('REMIX ' + r.report);
+  window.__wav = r.wav;
+}
+
+(only === 'live' ? live() : only === 'remix' ? remix() : offline()).then(
   () => { window.__ready = true; },
   (err) => {
     console.error('AUDIO ENTRY FAILED: ' + (err && err.stack ? err.stack : err));

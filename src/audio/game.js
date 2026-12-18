@@ -26,7 +26,7 @@
 //            facades, gutters, the market's murmur, every car and hover car on the road, the flyers in the sky.
 
 import { createAudio } from './audio.js';
-import { wavBase64 } from './wav.js';
+import { renderLog } from './film.js';
 import { MATERIAL_LIST, materialOfName } from '../destruct/materials.js';
 
 const FACADE_Z = 38.4;
@@ -110,7 +110,7 @@ export function attachGameAudio(engine, game, o = {}) {
     if (!kind) continue;
     const x = (s.x0 + s.x1) / 2, door = s.doorX !== undefined ? s.doorX + (s.doorW || 0) / 2 : x;
     audio.setVenue(s.id, { door, open: 0 });
-    venues.set(s.id, add({ type: 'venue', kind, x, y: 30, z: FACADE_Z + Math.min(60, (s.maxDepth || 80) * 0.4), room: s.id, gain: kind === 'club' ? 1.1 : 1 }));
+    venues.set(s.id, add({ type: 'venue', kind, x, y: 30, z: FACADE_Z + Math.min(60, (s.maxDepth || 80) * 0.4), room: s.id, gain: 1 }));
     // rain on its window
     add({ type: 'rainSurface', surface: 'glass', x, y: 45, z: FACADE_Z - 2, gain: 0.8 });
   }
@@ -215,7 +215,8 @@ export function attachGameAudio(engine, game, o = {}) {
   bus.on('enter', (e) => { if (e.shop) tr('door', { x: e.shop.doorX || player.x, gain: 0.7, creak: true }); });
   bus.on('exit', (e) => { if (e.shop) tr('door', { x: e.shop.doorX || player.x, gain: 0.6, creak: false }); });
   bus.on('roomWrecked', (e) => { if (e.shop && venues.has(e.shop.id)) audio.setVenue(e.shop.id, { door: e.shop.doorX || 0, open: 1 }); });
-  bus.on('pop', (e) => {
+  // (the destruction keeps 'pop' and 'ignite' to itself unless it was made with the bus: listen to it directly)
+  (D || bus).on('pop', (e) => {
     const t = e.target;
     if (!t) return;
     const x = (t.X0 + t.X1) / 2, y = (t.Y0 + t.Y1) / 2, z = (t.zFront + t.zBase) / 2;
@@ -225,7 +226,7 @@ export function attachGameAudio(engine, game, o = {}) {
   });
   // fires: a fire emitter per blaze (merged), burning down over ~10 s unless fed again
   const fires = [];
-  bus.on('ignite', (e) => {
+  (D || bus).on('ignite', (e) => {
     const now = clock();
     tr('ignite', { x: e.x, y: e.y, z: e.z, room: roomAt(e.x, e.z) });
     let f = fires.find((q) => Math.abs(q.x - e.x) < 90 && Math.abs(q.z - e.z) < 40);
@@ -339,7 +340,8 @@ export function attachGameAudio(engine, game, o = {}) {
     sawLoad *= 0.85;
   }
   let sawLoad = 0;
-  if (D) D.on('break', () => { const Dk = gear.disc; if (Dk && Dk.on && lastHit && Math.abs(lastHit.x - Dk.x) < 60) sawLoad = Math.min(1, sawLoad + 0.35); });
+  // the disc bites: a break around it loads the motor (it drops and grinds)
+  if (D) D.on('break', (e) => { const Dk = gear.disc, t = e.target; if (Dk && Dk.on && t && Dk.x > t.X0 - 30 && Dk.x < t.X1 + 30) sawLoad = Math.min(1, sawLoad + 0.35); });
   function toolEm(em, on, type, at, k) {
     if (on && !em) em = add({ type, x: at.x, y: at.y + 30, z: at.z, room: at.room, intensity: k });
     if (em) {
@@ -417,21 +419,12 @@ export function attachGameAudio(engine, game, o = {}) {
     /** (log mode) the calls, renderLog(from, to) -> { report }, then .wav (base64) */
     log: logMode ? audio.log : null,
     wav: null,
+    /** (live) what the sound costs the main thread per frame, ms (the mixing itself runs on the audio thread) */
+    cpuMs: 0,
     async renderLog(from = 0, to = 10, opts = {}) {
-      const pre = 2.5, sr = opts.sampleRate || 48000;
-      const script = [];
-      for (const e of audio.log) {
-        if (e.t < from - pre) { if (e.call[0] !== 'trigger') script.push({ t: 0, call: e.call }); }
-        else if (e.t <= to) script.push({ t: e.t - from + pre, call: e.call });
-      }
-      const fresh = createAudio({ seed });
-      const res = await fresh.renderOffline(to - from + pre, script, { sampleRate: sr, fresh: true });
-      const i0 = Math.floor(pre * sr);
-      const L = res.left.subarray(i0), R = res.right.subarray(i0);
-      let pk = 0;
-      for (let i = 0; i < L.length; i++) pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i]));
-      sound.wav = wavBase64(L, R, sr);
-      return { report: `${script.length} calls, ${(L.length / sr).toFixed(1)} s, peak ${(20 * Math.log10(pk + 1e-9)).toFixed(1)} dBFS` };
+      const r = await renderLog(audio.log, from, to, { seed, sampleRate: opts.sampleRate });
+      sound.wav = r.wav;
+      return { report: r.report };
     },
   };
   game.sound = sound;
@@ -451,7 +444,14 @@ export function attachGameAudio(engine, game, o = {}) {
     if (typeof window !== 'undefined') {
       window.addEventListener('pointerdown', wake, true);
       window.addEventListener('keydown', wake, true);
-      const frame = () => { requestAnimationFrame(frame); if (real.started) { sync(); real.update(); } };
+      const frame = () => {
+        requestAnimationFrame(frame);
+        if (!real.started) return;
+        const t0 = performance.now();
+        sync();
+        real.update();
+        sound.cpuMs += (performance.now() - t0 - sound.cpuMs) * 0.05;      // main-thread cost per frame (smoothed)
+      };
       requestAnimationFrame(frame);
       // the sound's assets are made while the street settles, so the first click is instant
       setTimeout(() => { if (!real.started) real.prepare(48000); }, 1500);
