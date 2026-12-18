@@ -87,17 +87,17 @@ export const SCRIPTS = {
   // (x=470) the PARKOUR course (src/game/course.js, player.js): sprint, slide under the scaffold, wall-jump up the gap
   // between the scaffold and the vending machine, flip, catch the fire escape in the air and climb it to the elevated
   // plaza, drop through the plaza onto the pasarela (a roll), run down its stair, skid and turn, long jump over the
-  // crates, catch the edge of the pasarela, hand over hand along it, pull up onto it (12.3 s), a burst (the recoil)
+  // crates, catch the edge of the pasarela, hand over hand along it, pull up onto it (9.9 s), a burst (the recoil)
   parkour: (t) => {
     const B = (a, b) => t > a && t < b;
     return {
-      right: B(0.5, 3.4) || B(3.72, 3.9) || B(4.1, 8.3),
-      left: B(3.45, 3.72) || B(3.9, 4.1) || B(8.6, 9.95) || B(11.2, 11.6),
-      run: B(0.5, 2.5) || B(5.3, 8.3) || B(8.6, 9.95),
-      down: B(1.5, 2.85) || B(5.6, 5.8),
-      jump: B(3.3, 3.38) || B(3.39, 3.45) || B(3.636, 3.7) || B(3.9, 3.95) || B(5.6, 5.68) || B(9.4, 9.48) || B(10.6, 10.85),
-      up: B(4.0, 5.0) || B(11.85, 12.05),
-      shoot: B(12.7, 13.3),
+      right: B(0.5, 2.92) || B(3.14, 6.75),
+      left: B(2.95, 3.14) || B(6.95, 8.1) || B(9.0, 9.35),
+      run: B(0.5, 2.0) || B(4.15, 6.75) || B(6.95, 8.1),
+      down: B(1.32, 2.45) || B(4.5, 4.7),
+      jump: B(2.8, 2.88) || B(2.89, 2.94) || B(3.1, 3.14) || B(3.34, 3.38) || B(4.5, 4.58) || B(7.67, 7.74) || B(8.5, 8.75),
+      up: B(3.4, 4.0) || B(9.6, 9.8),
+      shoot: B(10.3, 10.9),
     };
   },
   // (x=door) walk to the bar's door, go in (the door opens, the wall fades, the focus racks to the back of the

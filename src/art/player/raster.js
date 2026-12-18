@@ -99,6 +99,31 @@ export class Cel {
   disc(cx, cy, r, m) {
     this._box(cx - r, cy - r, cx + r, cy + r, (i, x, y) => { if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r) this.put(i, m); });
   }
+  /** a LAMINATED limb (the kit's way: a stack of shrinking flat shapes, one level each, lighter towards the front):
+   *  n capsules a -> b, level m.lv .. m.lv + n - 1, each narrower and a tone lighter than the one behind it */
+  stackCapsule(ax, ay, bx, by, ra, rb, m, n = 2, light = 0.13) {
+    for (let k = 0; k < n; k++) {
+      const f = 1 - k / n * 0.62;
+      this.capsule(ax, ay, bx, by, ra * f, rb * f, shade(m, 1 + light * k, { lv: m.lv + k }));
+    }
+  }
+  /** a laminated disc: n shrinking discs, a level and a tone up each */
+  stackDisc(cx, cy, r, m, n = 2, light = 0.13, ox = 0, oy = 0) {
+    for (let k = 0; k < n; k++) {
+      const f = 1 - k / n * 0.6;
+      this.disc(cx + ox * k, cy + oy * k, r * f, shade(m, 1 + light * k, { lv: m.lv + k }));
+    }
+  }
+  /** a laminated polygon: n copies shrunk towards their middle by inset px each, a level and a tone up each */
+  stackPoly(pts, m, n = 2, inset = 1.6, light = 0.12) {
+    let cx = 0, cy = 0;
+    for (const [x, y] of pts) { cx += x; cy += y; }
+    cx /= pts.length; cy /= pts.length;
+    for (let k = 0; k < n; k++) {
+      const q = k === 0 ? pts : pts.map(([x, y]) => { const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy) || 1; const t = Math.max(0, d - inset * k) / d; return [cx + dx * t, cy + dy * t]; });
+      this.poly(q, shade(m, 1 + light * k, { lv: m.lv + k }));
+    }
+  }
   /** a limb: segment a -> b with radius ra at a and rb at b (rounded ends) */
   capsule(ax, ay, bx, by, ra, rb, m, test) {
     const r = Math.max(ra, rb), dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1e-9;
@@ -152,8 +177,27 @@ export class Cel {
       if (keepLevel && m.lv === undefined) this.lv[i] = lv;
     }
   }
-  /** Selective outline: silhouette texels (4-neighbour of empty) get a darker shade of their colour and level-1. */
-  outline(k = 0.5) {
+  /** Hand-drawn edges by LEVEL (the kit's edges()): a texel whose neighbour above / left is lower (or empty) is a
+   *  lit edge of its level, one whose neighbour below / right is lower a shaded one - colour only, levels untouched. */
+  edges(top = 1.2, left = 1.1, bottom = 0.8, right = 0.9) {
+    const { w, c, lv } = this, [bx0, by0, bx1, by1] = this.bb, mul = [];
+    const lower = (i, j) => !c[j * 4 + 3] || lv[j] < lv[i];
+    for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
+      const i = y * w + x;
+      if (!c[i * 4 + 3] || this.noOl[i]) continue;
+      let k = 1;
+      if (y === 0 || lower(i, i - w)) k *= top; else if (lower(i, i + w)) k *= bottom;
+      if (x === 0 || lower(i, i - 1)) k *= left; else if (lower(i, i + 1)) k *= right;
+      if (k !== 1) mul.push(i, k);
+    }
+    for (let q = 0; q < mul.length; q += 2) {
+      const i = mul[q], k = mul[q + 1];
+      c[i * 4] = Math.min(255, c[i * 4] * k); c[i * 4 + 1] = Math.min(255, c[i * 4 + 1] * k); c[i * 4 + 2] = Math.min(255, c[i * 4 + 2] * k);
+    }
+  }
+  /** Selective outline: silhouette texels (4-neighbour of empty) get a darker shade of their colour (drop: and one
+   *  level less - the old embossed look; the laminated character keeps its levels). */
+  outline(k = 0.5, drop = false) {
     const { w, h, c } = this, edge = [], [bx0, by0, bx1, by1] = this.bb;
     for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
       const i = y * w + x;
@@ -163,7 +207,7 @@ export class Cel {
     }
     for (const i of edge) {
       c[i * 4] *= k; c[i * 4 + 1] *= k; c[i * 4 + 2] *= k;
-      this.lv[i] = Math.max(1, this.lv[i] - 1);
+      if (drop) this.lv[i] = Math.max(1, this.lv[i] - 1);
     }
   }
   /** bounding box of the painted texels, or null */
