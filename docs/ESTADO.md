@@ -389,6 +389,51 @@ ganancia por `glowDuck()` para no apagarse.
 4. La destrucción (cuerpos, cascotes de verdad, cráteres, onda de polvo con `shockDust`) no cambia.
 5. `moreShadows` o, mejor, los casters en los ficheros de Vida (arriba).
 
+### Segunda tanda: explosiones con FÍSICA (corrección del propietario, 18-12-2026)
+
+La referencia buena no eran las palomitas, sino vóxeles con física simulada que se mueven con el viento, las
+explosiones y las ondas («necesitamos mucha física en este juego»). Hecho en la misma rama, reutilizando la hoja de
+bloques, `blastLight`, `post.duck` y las herramientas de grabación:
+
+- **`src/engine/forces.js`** (nuevo, aditivo: `installForces(engine)` deja `engine.forces`; el laboratorio lo instala, el
+  juego aún no). Es el campo de fuerzas común: viento de fondo con ráfagas que corren por la calle y remolinos lentos,
+  ONDAS EXPANSIVAS (frente esférico a velocidad finita que se frena hacia su alcance; dentro de la cáscara el aire sale
+  disparado), gas caliente que se expande, y `forces.air(x, y, z)` = la velocidad del aire en un punto. Cada sistema la
+  sigue con su propia tasa de arrastre: lo ligero se va con cada ráfaga y lo pesado casi no se entera.
+  `forces.windSource(fn)` toma el viento del clima (`claude/azahar-clima` ya tiene `wind.at(X)`); `forces.waves` es
+  público para que otros reaccionen al frente.
+- **`src/destruct/booms/voxels.js`**: cada vóxel (fuego, humo, ceniza, polvo, cascote, chispa) es un cuerpo con
+  velocidad, tamaño, masa (arrastre ∝ 1/tamaño), peso, flotación por calor y temperatura. Choca con el suelo, la fachada y
+  las cornisas, balcones y pasarelas (`buildMarket().platforms`): rebota, rueda y se queda dormido hasta que lo despierta
+  una onda. Se enfría (los pequeños antes) y cambia de color y de tipo: el fuego pasa a humo si es grande y a ceniza si
+  es pequeño. El humo frío pesa un poco más que el aire: sin viento se abre de lado y baja despacio, no sube en columna.
+  Las ondas LEVANTAN POLVO del suelo por donde pasa el frente (así se ve la onda) y empujan el humo que ya había.
+- **La lluvia** se inclina con el aire que hay delante de la cámara (`scene.rain.wind`): con viento, y de golpe cuando
+  pasa una onda.
+- **Propuestas** (`src/destruct/booms/physical.js`, `?boom=<nombre>`; clips `ref/explosiones/fisica_*.mp4` y tiras):
+
+| | Física | Peor momento: vóxeles / draws / lonchas |
+|---|---|---|
+| viento | mediana, onda fuerte, VIENTO LATERAL FUERTE (170 px/s con ráfagas): el fuego se tumba y el humo se va calle abajo | 870 / +10 / +2900 |
+| pesada | vóxeles gordos y cascotes grandes, onda débil, sin viento: caen, rebotan, ruedan y se quedan. OJO: los bloques de fuego gordos aún suben demasiado (la flotación no depende del tamaño); falta un factor de peso por explosión | 640 / +10 / +2100 |
+| ligera | muchos granos pequeños y ligeros, onda muy fuerte, sin viento: la onda los lanza lejos y el humo se abre de lado y baja | 1270 / +10 / +3700 |
+| fuego | mucho fuego y poco humo, brisa: sube, se consume y apenas deja nube | 770 / +10 / +2500 |
+| humo | poca llama y mucho humo oscuro que se queda colgado; ráfagas de derecha a izquierda se lo llevan (y la lluvia se inclina a la izquierda) | 950 / +10 / +3500 |
+| cadena | cuatro explosiones seguidas a 0,45 s a lo largo de la calle: cada onda empuja el fuego y el humo de la anterior, y la lluvia se agita con cada golpe | 1840 / +9 / +6200 (1 ms de simulación por paso) |
+
+- **Coste**: la simulación va en la CPU, 0,5–0,6 ms por paso con 900–1300 vóxeles en esta máquina (el pico de 4–7 ms es el
+  paso en que nacen todos de golpe; se puede repartir en varios pasos). Con eso caben unos pocos miles sin GPU. El dibujo
+  son unas 10 llamadas más y 2–4 mil lonchas (cada vóxel, de 1 a 3 rebanadas); en la RTX hay que medirlo con
+  `tools/bench.cjs`. Si hicieran falta decenas de miles, el siguiente paso es simularlos en textura (como el humo de
+  fluido de `smoke.js`) y dibujarlos con las instancias en textura de `spritelist.js`.
+- **Ganchos apuntados, no enganchados** (son de otros frentes): `sway.js` del clima puede tomar el viento de
+  `forces.air`; la gente y los coches de Vida pueden leer `forces.waves` (un frente con k > 0,4 que pasa por una persona:
+  tambalearse o caer, si hay ragdoll); los cuerpos de `destruct/physics.js` pueden recibir el aire igual que los vóxeles
+  (arrastre muy bajo: solo los mueve una onda fuerte).
+- **Integración**: `installForces` en `createEngine` (una línea en `index.js`) y `forces.update(dt)` al principio de
+  `engine.update`; en `fx.js`, `explosion()` llama a `blast(ctx, X, Y, Z, params)` con los parámetros de la propuesta
+  elegida (escala con `R` y `E`) y `index.js` de destrucción llama a `vox.update(dt)`.
+
 ## Rendimiento y escalado (Rendimiento, 18-12-2026)
 
 **Formato fijo y escalado.** El juego arranca en 16:9 con bandas negras, dibuja a una resolución interna FIJA (900p por
