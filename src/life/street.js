@@ -3,17 +3,13 @@
 //   animals      pigeons pecking in flocks that take off and come back, cats that stroll and sit, a dog walking
 //                with its owner, rats dashing along the gutter, a pigeon and a cat out of focus in front of the lens
 //   foreground   people passing in front of the camera (z -150 .. -190: big, lit apart, disc-blurred by the lens),
-//                junk on the near pavement (bags, boxes, crates, a bin), litter blown along the ground, steam
-//                drifting right past the lens (soft plumes)
+//                litter blown along the ground, steam drifting right past the lens (soft plumes)
 //
 //   installStreet(engine, info, opts, systems) -> { set(on), stats() }
 // Uses the people system (systems.people) for the passers-by and the dog's owner. Deterministic: positions are
 // pure functions of the scene time.
 
 import { makeAnimalSheet } from '../art/people/animals.js';
-import { makeRubbishPile, makeCrates, makeBin, makeDebris } from '../art/city/props.js';
-import { makeCardboard } from '../world/clutter.js';
-import { createPlacer } from '../world/atlas.js';
 import { P as parallax } from '../world/layout.js';
 
 const FUR = { cat: [[0.95, 0.6, 0.3], [0.3, 0.3, 0.32], [0.9, 0.9, 0.88], [0.6, 0.5, 0.42]], dog: [[0.7, 0.5, 0.3], [0.25, 0.22, 0.2], [0.85, 0.8, 0.7]],
@@ -141,17 +137,7 @@ export function installStreet(engine, info, opts = {}, systems = {}) {
     });
   }
 
-  // ---- the near pavement right in front of the lens (z -190, between the market's foreground layers): rubbish
-  //      bags, boxes, crates, a bin, broken things - big, dark and out of focus, framing the bottom of the low shots.
-  //      One atlas: one draw call.
-  {
-    const pave = band('life_pave', -190), pP = parallax(pave.z), A = createPlacer();
-    const junk = [[makeRubbishPile(91, { w: 70 }), 60], [makeCardboard(92, { w: 56 }), 300], [makeCrates(93, { w: 40 }), 640],
-      [makeRubbishPile(94, { w: 60 }), 900], [makeBin(95, { kind: 'wheelie' }), 1240], [makeDebris(96, { w: 80 }), 1500], [makeCardboard(97, { w: 48 }), 1780],
-      [makeRubbishPile(98, { w: 54 }), 2050]];
-    for (const [piece, X] of junk) A.place(pave, piece, X * pP, -4 * pP, { lights: false, scale: pP * 0.6, tint: [0.85, 0.85, 0.92] });
-    A.commit();
-  }
+  // (the junk of the near pavement right in front of the lens is the ground session's: src/world, layer 'suelo-fg190')
 
   // ---- steam drifting right past the lens (soft, out-of-focus plumes, blown sideways)
   [[420, -205, 0.9], [1150, -240, 1.0], [-50, -225, 0.8], [780, -215, 0.85]].forEach(([x, z, k]) =>
