@@ -32,7 +32,7 @@ export function createAtlas(engine) {
   const tex = engine.createTexture(sd);
   // free stacks, low indices on top (consecutive pieces -> consecutive cells -> small upload rectangles)
   const smallFree = [], bigFree = [];
-  for (let i = SMALL_CELLS - 1; i >= 4; i--) smallFree.push(i);       // cells 0..3 reserved (grenade, smoke voxels)
+  for (let i = SMALL_CELLS - 1; i >= 8; i--) smallFree.push(i);       // cells 0..7 reserved (grenade, smoke and flame voxels)
   for (let i = BIG_CELLS - 1; i >= 2; i--) bigFree.push(SMALL_CELLS + i);   // 2 big cells reserved (smoke)
   // dirty cells, sent at flush as runs of neighbouring cells of one strip (32 small strips + 16 big strips)
   const touched = new Uint8Array(SMALL_CELLS + BIG_CELLS);
@@ -72,7 +72,7 @@ export function createAtlas(engine) {
       return -1;
     },
     free(cell) {
-      if (cell <= 3 || cell === SMALL_CELLS || cell === SMALL_CELLS + 1) return;
+      if (cell <= 7 || cell === SMALL_CELLS || cell === SMALL_CELLS + 1) return;
       stale[cell] = 1;
       (cell >= SMALL_CELLS ? bigFree : smallFree).push(cell);
     },
