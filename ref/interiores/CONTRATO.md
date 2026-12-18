@@ -126,10 +126,11 @@ agujero en esa planta). El kit está en `src/art/city/floors.js`.
 - Cada planta tiene el muro en capas separadas, cada una a su Z (px detrás de `zFacade`, `WALL_DZ` en
   `src/art/city/structure.js`):
   1. la piel exterior, que es la fachada de la calle, puesta al cargar;
-  2. la hoja interior (`muro-bloque-…`, `muro-ladrillo-…` o `muro-panel-…`) a 12;
-  3. la estructura, de 14 a 32;
-  4. el acabado del lado de la sala (`muro-yeso-…` o `muro-papel-…`) a 35;
-  5. la sala, de 40 hacia dentro.
+  2. la hoja interior (`muro-bloque-…`, `muro-ladrillo-…` o `muro-panel-…`) a 24, detrás de las salitas
+     pintadas de las ventanas (8 y 20 en las torres, 10 en las bases);
+  3. la estructura, de 26 a 44;
+  4. el acabado del lado de la sala (`muro-yeso-…` o `muro-papel-…`) a 47;
+  5. la sala, de 52 hacia dentro.
 - Las dos hojas vienen con la estructura de la planta (`placeFloorRoom` o `placeFloorStructure`). Sus tipos van en
   el registro de la planta: `floor.wall = { skin, inner, finish }`.
 - Mapa de juntas: cada pieza de muro lleva `piece.bonds` (la regla del aparejo de cada zona pintada) y
