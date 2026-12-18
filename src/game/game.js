@@ -24,6 +24,7 @@ import { createDirector } from './director.js';
 import { createRooms } from './rooms.js';
 import { createFeel } from './feel.js';
 import { createOccluders } from './occluders.js';
+import { createArsenal } from './arsenal.js';
 
 /**
  * @param {Object} engine
@@ -38,6 +39,7 @@ import { createOccluders } from './occluders.js';
  * @param {Object[]} [o.pois]     points of interest for the focus { x, z, r, weight }
  * @param {Function} [o.roomFloor] (builtRoom) => void, floor / wall planes for rooms that bring none
  * @param {Object} [o.roomTune]   rooms.js tuning (enterTime, dimStreet, zoomIn, streetLights, streetShadows)
+ * @param {boolean} [o.hud]       false = no arsenal HUD
  * @param {Object} [o.input]      an input (default: keyboard + gamepad on window)
  * @param {{camera?:Object, player?:Object, weapon?:Object}} [o.tune]  overrides of DIRECTOR_TUNING / PLAYER_TUNING /
  *                                WEAPON_TUNING (given here, not changed later: springs and the lens reserve read them once)
@@ -70,6 +72,8 @@ export function createGame(engine, o = {}) {
 
   const game = {
     engine, bus, input, player, avatar, weapon, director, rooms, world, feel, occluders,
+    /** the weapons and powers (arsenal.js): game.arsenal.register({ id, key, name, fire, hold, release, update }) */
+    arsenal: null,
     /** extra systems: { update(dt, game) } (abilities, powers ... see the header) */
     abilities: [],
     /**
@@ -93,7 +97,9 @@ export function createGame(engine, o = {}) {
       for (const a of game.abilities) a.update(dt, game);
       avatar.z = rooms.z;
       avatar.update(player, t);
-      weapon.update(dt, player, avatar, input, !busy && rooms.phase !== 'entering');
+      const free = !busy && rooms.phase !== 'entering';
+      game.arsenal.update(dt, t, free);
+      weapon.update(dt, player, avatar, input, free && game.arsenal.active.carbine);
       director.update(dt, t, { x: player.x, y: player.y, vx: player.vx, vy: player.vy, facing: player.facing,
         grounded: player.grounded, running: player.running, still: player.aim < 0.8 ? 0 : player.still, aiming: player.aim < player.tune.aimHold, z: rooms.z });
       director.pose(pose1);
@@ -134,6 +140,7 @@ export function createGame(engine, o = {}) {
     game.draw(alpha);
   } });
   game.loop = loop;
+  game.arsenal = createArsenal(game, { hud: o.hud });
   director.snap({ x: player.x, y: player.y, facing: player.facing, z: 0 });
   director.update(0, 0, { x: player.x, y: player.y, vx: 0, vy: 0, facing: player.facing, grounded: true, running: false, still: 0, z: 0 });
   director.pose(pose1); Object.assign(pose0, pose1);
