@@ -17,8 +17,10 @@
 //   5 縮 IMPLOSIÓN  a point ahead swallows debris, signs, stalls and cars, then bursts
 //   6 突 EMBESTIDA  the player shoots off like a projectile and smashes through everything in the way
 //
-// CAMERA: every power kicks the director (trauma, zoom punch), flashes the exposure, and the big ones slow the game
-// down for an instant (the game loop runs slower: game.loop.advance is wrapped).
+// CAMERA: every power hits the camera (game.cameraHit: trauma, zoom punch, a moment of slow motion in real time) and
+// flashes the exposure (director.apply is wrapped).
+// ARSENAL: when the game has one (game.arsenal.register, the gameplay session's common weapon slots), the powers are
+// registered there with keys 1..6 and the arsenal does the picking, the trigger and the HUD; else this module does.
 // BUDGET: the destruction keeps its own (cell work, pieces, chunks, lights per frame); above ~1000 bodies or ~2200
 // particles the powers stop adding extras (thrown pieces, particles).
 
@@ -41,13 +43,21 @@ export function attachPowers(engine, game, bridge, o = {}) {
   // ---------------------------------------------------------------------------------------------- camera kicks
   let flash = 0, slowUntil = -1, timeScale = 1;
   const baseExposure = engine.post.exposure;
-  /** shake: trauma 0..1.5, punch: zoom kick (1 = a jump), flash: exposure added (negative darkens), slow: time scale
-   *  for `slowFor` seconds of game time */
+  /**
+   * shake: trauma 0..1.5, punch: zoom kick (1 ~ 2 % of the zoom; negative kicks out), flash: exposure added (negative
+   * darkens), slow: time scale for `slowFor` seconds. Through the game's camera hit (game.cameraHit: slow motion in
+   * real time) when there is one, else the director and a slowed loop of our own.
+   */
   function kick(k) {
+    if (k.flash && Math.abs(k.flash) > Math.abs(flash)) flash = k.flash;
+    // (the slow motion starts just after the flash: a slowed flash would be a long white frame)
+    if (game.cameraHit) {
+      if (k.shake || k.punch) game.cameraHit({ shake: Math.min(1, k.shake || 0), zoom: 0.02 * (k.punch || 0) });
+      if (k.slow) later(0.1, () => game.cameraHit({ slow: k.slow, slowTime: k.slowFor || 0.3 }));
+      return;
+    }
     if (k.shake) game.director.shake(Math.min(1, k.shake));
     if (k.punch) game.director.punch('jump', k.punch);
-    if (k.flash && Math.abs(k.flash) > Math.abs(flash)) flash = k.flash;
-    // the slow motion starts just after the flash (a slowed flash would be a long white frame)
     if (k.slow) later(0.1, () => { timeScale = k.slow; slowUntil = game.time + (k.slowFor || 0.3) * k.slow; });
   }
   const apply = game.director.apply.bind(game.director);
@@ -57,11 +67,13 @@ export function attachPowers(engine, game, bridge, o = {}) {
     engine.post.exposure = baseExposure * Math.max(0.35, 1 + flash);
     flash = Math.abs(flash) < 0.01 ? 0 : flash * 0.72;
   };
-  const loop = game.loop, advance = loop.advance.bind(loop);
-  loop.advance = (s) => {
-    if (timeScale !== 1 && game.time >= slowUntil) timeScale = 1;
-    return advance(s * timeScale);
-  };
+  if (!game.cameraHit) {
+    const loop = game.loop, advance = loop.advance.bind(loop);
+    loop.advance = (s) => {
+      if (timeScale !== 1 && game.time >= slowUntil) timeScale = 1;
+      return advance(s * timeScale);
+    };
+  }
 
   // ---------------------------------------------------------------------------------------------- beam sprites
   // a bright bar (white core, cyan rim, soft ends) drawn additive on a forward layer: beams and lightning
@@ -318,7 +330,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
           let cell = -1;
           for (let q = 0; q < t.nc; q++) if (t.cAlive[q] && (t.cMat[q] === MATERIALS.neon.id || t.cMat[q] === MATERIALS.pantalla.id)) { cell = q; break; }
           const w = cell >= 0 ? t.cellWorld(cell, { x: 0, y: 0, z: 0 }) : { x: c[0], y: c[1], z: c[2] };
-          D.impact({ x: w.x, y: w.y, z: w.z, dir: [0, 0, 1], energy: 90, radius: 14 });
+          D.impact({ x: w.x, y: w.y, z: w.z, dir: [0, 0, 1], energy: 90, radius: 14, target: t });
           blackout(c[0], c[1], 150, 0.05);
           kick({ flash: 0.35, shake: 0.35 });
         });
@@ -413,6 +425,10 @@ export function attachPowers(engine, game, bridge, o = {}) {
   let active = 0;                   // 0 = the carbine, 1..6 a power
   const cool = new Array(list.length + 1).fill(0);
 
+  // the game's arsenal, when there is one, does the picking, the trigger and the HUD (see the header)
+  const arsenal = game.arsenal && typeof game.arsenal.register === 'function' ? game.arsenal : null;
+  if (arsenal) for (const p of list) arsenal.register({ id: 'poder-' + p.key, key: p.key, name: p.glyph + ' ' + p.name, fire: () => use(p.key) });
+
   // ---------------------------------------------------------------------------------------------- HUD
   let hud = null;
   function drawHud() {
@@ -422,7 +438,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
       return `<span style="padding:2px 6px;margin-right:4px;border:1px solid ${on ? '#7ff' : 'transparent'};color:${on ? '#dff' : '#7a9'};${on ? 'text-shadow:0 0 6px #4ff;' : ''}">${p.key} ${p.glyph} ${p.name}</span>`;
     }).join('');
   }
-  if (o.hud !== false && typeof document !== 'undefined') {
+  if (!arsenal && o.hud !== false && typeof document !== 'undefined') {
     hud = document.createElement('div');
     hud.style.cssText = 'position:fixed;left:8px;bottom:8px;font:11px monospace;letter-spacing:1px;pointer-events:none;'
       + 'background:rgba(0,4,8,0.45);padding:4px 6px;border-radius:2px;z-index:5;';
@@ -441,7 +457,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
 
   // ---------------------------------------------------------------------------------------------- input + update
   let padPrev = [false, false];
-  if (o.keys !== false && typeof window !== 'undefined') {
+  if (!arsenal && o.keys !== false && typeof window !== 'undefined') {
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       const m = /^(Digit|Numpad)([0-9])$/.exec(e.code);
@@ -453,7 +469,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
     name: 'poderes',
     update(dt) {
       for (let i = 0; i < cool.length; i++) cool[i] -= dt;
-      const pads = o.keys !== false && typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : null;
+      const pads = !arsenal && o.keys !== false && typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : null;
       const pad = pads && [...pads].find((q) => q && q.connected);
       if (pad) {
         const lb = !!(pad.buttons[4] && pad.buttons[4].pressed), rb = !!(pad.buttons[5] && pad.buttons[5].pressed);
@@ -463,7 +479,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
       }
       // with a power picked the trigger is the power's (the carbine, updated after the abilities, does not fire)
       const sh = game.input.a.shoot;
-      if (active > 0) {
+      if (active > 0 && !arsenal) {
         if (sh.pressed && P.control) use(active);
         sh.held = false; sh.pressed = false;
       }
