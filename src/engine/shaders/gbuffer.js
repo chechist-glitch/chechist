@@ -128,6 +128,7 @@ uniform sampler2D u_emissive;
 uniform sampler2D u_relief;
 uniform vec4 u_layer;
 uniform vec4 u_side;       // sideTint r, g, b, sideGlow
+uniform float u_cut;       // gain of the light on the CUT EDGE of flat cards (0 = off; see the flat path of SPRITE_FS)
 in vec2 v_t;
 flat in vec4 v_frame;
 flat in vec4 v_tint;
@@ -326,7 +327,24 @@ void main() {
   vec4 nrm = textureLod(u_normal, uv, 0.0);
   vec3 n = nrm.rgb / max(nrm.a, 1e-4);
   vec3 em = v_misc.x > 0.0 ? textureLod(u_emissive, uv, 0.0).rgb * edge : vec3(0.0);
-  finish(alb, em, (n.xy * 255.0 - 128.0) / 127.0 * v_vol.w, n.b, 0.0);
+  vec2 nxy = (n.xy * 255.0 - 128.0) / 127.0 * v_vol.w;
+  // THE CUT EDGE of a flat card: a card has a thickness, and the texels along its outline are that cut, facing out
+  // sideways. Their normal turns to the outline (4 alpha reads of the frame's own texels, outside the frame = air),
+  // so a light behind or beside the card draws its outline (back light, claroscuro), and a flag in RT3.b carries the
+  // gain of that rim to the light pass (0.02 + gain / 40: still a FACE for every other reader of the flags).
+  float cutF = 0.0;
+  if (u_cut > 0.0) {
+    ivec2 c = ivec2(floor(tf)), lo = ivec2(v_frame.xy), hi = lo + ivec2(v_frame.zw) - 1;
+    float aL = c.x > lo.x ? texelFetch(u_albedo, c + ivec2(-1, 0), 0).a : 0.0;
+    float aR = c.x < hi.x ? texelFetch(u_albedo, c + ivec2(1, 0), 0).a : 0.0;
+    float aU = c.y > lo.y ? texelFetch(u_albedo, c + ivec2(0, -1), 0).a : 0.0;    // texture -y = up on screen
+    float aD = c.y < hi.y ? texelFetch(u_albedo, c + ivec2(0, 1), 0).a : 0.0;
+    vec2 ed = vec2(aL - aR, aD - aU);
+    float el = length(ed);
+    if (el > 0.5) { nxy = ed / el * 0.93; cutF = 0.02 + min(u_cut, 4.0) / 40.0; }
+  }
+  finish(alb, em, nxy, n.b, 0.0);
+  if (cutF > 0.0) o_depth.b = cutF * o_depth.a;
 #endif
 }`;
 
