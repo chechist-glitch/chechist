@@ -42,6 +42,11 @@ const drawsBefore = (a, b) => {
   if (pa !== pb) return pa;            // planes before layers of equal depth
   return a._id < b._id;
 };
+/** the look of the light (atmos.js POST_DEFAULTS: lightReach / spotReach / lightFalloff / lightGain); a light with
+ *  lookFree (the player's fill, the flash of a shot) keeps its own reach, falloff and intensity */
+export const lookReach = (L, post) => (L.lookFree ? 1 : (L.type === 'spot' ? post.spotReach : post.lightReach) || 1);
+export const lookFalloff = (L, post) => (L.lookFree ? 1 : post.lightFalloff || 1);
+
 function sortDrawables(arr) {          // insertion sort: one comparison per element when already sorted
   for (let i = 1; i < arr.length; i++) {
     const v = arr[i];
@@ -471,7 +476,7 @@ export function createRenderer(engine) {
       if (!L.enabled || !(L.radius > 0)) continue;
       const k = L.driver ? L.intensity * L.driver.value : L.intensity;
       if (!(k > 0)) continue;
-      let cx = L.x, cy = L.y, cz = L.z, R = L.radius;
+      let cx = L.x, cy = L.y, cz = L.z, R = L.radius * lookReach(L, engine.post);
       if (L.type === 'tube') {
         const dx = L.x2 - L.x, dy = L.y2 - L.y, dz = L.z2 - L.z;
         cx += dx * 0.5; cy += dy * 0.5; cz += dz * 0.5;
@@ -508,8 +513,10 @@ export function createRenderer(engine) {
     const b = prog('base').use();
     r.setFrameUniforms(b);
     r.setSkyUniforms(b);
-    b.v3('u_ambSky', scene.ambient.sky);
-    b.v3('u_ambGround', scene.ambient.ground);
+    // (engine.post.ambient: the look 3 of the light in atmos.js, POST_DEFAULTS)
+    const ak = engine.post.ambient === undefined ? 1 : engine.post.ambient, as = scene.ambient.sky, ag = scene.ambient.ground;
+    b.f3('u_ambSky', as[0] * ak, as[1] * ak, as[2] * ak);
+    b.f3('u_ambGround', ag[0] * ak, ag[1] * ak, ag[2] * ak);
     b.f1('u_lightOnly', F.lightOnly);
     glx.drawFullscreen();
 
@@ -530,13 +537,14 @@ export function createRenderer(engine) {
     const rects = r.lightRects;
     for (let i = 0; i < vis.length; i++) {
       const L = vis[i];
-      const k = L.driver ? L.intensity * L.driver.value : L.intensity;
+      const k = (L.driver ? L.intensity * L.driver.value : L.intensity) * (L.lookFree ? 1 : post.lightGain || 1);
       const type = L.type === 'spot' ? 1 : (L.type === 'tube' ? 2 : 0);
-      lp.f4('u_lpos', L.x, L.y, L.z, L.radius);
+      const reach = lookReach(L, post);
+      lp.f4('u_lpos', L.x, L.y, L.z, L.radius * reach);
       lp.f4('u_lpos2', L.x2, L.y2, L.z2, type);
       lp.f4('u_lcolor', L.color[0] * k, L.color[1] * k, L.color[2] * k, Math.max(L.size, 0.01));
       const dl = Math.sqrt(L.dirX * L.dirX + L.dirY * L.dirY + L.dirZ * L.dirZ) || 1;
-      lp.f4('u_ldir', L.dirX / dl, L.dirY / dl, L.dirZ / dl, Math.max(L.size, L.falloff * L.radius, 1));
+      lp.f4('u_ldir', L.dirX / dl, L.dirY / dl, L.dirZ / dl, Math.max(L.size, L.falloff * lookFalloff(L, post) * L.radius * reach, 1));
       const outer = Math.cos(Math.min(L.angle, 3.1));
       const inner = Math.cos(Math.min(L.angle, 3.1) * (1 - Math.min(Math.max(L.softness, 0.02), 1)));
       lp.f4('u_lcone', outer, Math.max(inner, outer + 1e-4), L.castShadow && shadows ? 1 : 0, L.rim * post.rim);

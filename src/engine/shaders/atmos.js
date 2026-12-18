@@ -955,7 +955,10 @@ void main() {
 /**
  * Bloom, exposure, filmic curve, grade -> the 'graded' target (display space, internal size; LENS_FS takes it to
  * the canvas).
- *   u_tone = (exposure, bloom strength, -, -)     u_lens = (-, saturation, contrast, -)
+ *   u_tone = (exposure, bloom strength, tonemap 0 ACES fit / 1 filmic, desaturation of the top)
+ *   u_curve = filmic curve (toe contrast a, shoulder d, white point, mid grey out) - Lottes' four-parameter curve,
+ *             applied to the brightest channel so the colour keeps its hue (a neon tube stays its colour)
+ *   u_lens = (-, saturation, contrast, -)
  *   u_shadowTint / u_highTint = split toning (added in display space)
  *   u_lift = colour of the lifted blacks
  */
@@ -965,6 +968,7 @@ uniform sampler2D u_bloom;
 uniform sampler2D u_lut;      // 32^3 grading LUT as 32 tiles of 32 x 32 side by side (atmos.js buildLut)
 uniform float u_lutMix;
 uniform vec4 u_tone;
+uniform vec4 u_curve;
 uniform vec4 u_lens;
 uniform vec3 u_shadowTint;
 uniform vec3 u_highTint;
@@ -972,11 +976,29 @@ uniform vec3 u_lift;
 in vec2 v_uv;
 out vec4 o_color;
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+// Lottes' curve: x^a / (x^(a d) b + c), through (midIn, midOut) and (white, 1); a > 1 is a toe (deep blacks), d < 1 a
+// long shoulder (the highlights roll off instead of clipping flat)
+float filmic(float x, vec4 k) {
+  float a = k.x, d = k.y, hm = k.z, mi = 0.18, mo = k.w;
+  float ha = pow(hm, a), had = pow(hm, a * d), ma = pow(mi, a), mad = pow(mi, a * d);
+  float b = (-ma + ha * mo) / ((had - mad) * mo), c = (had * ma - ha * mad * mo) / ((had - mad) * mo);
+  x = max(x, 0.0);
+  return clamp(pow(x, a) / (pow(x, a * d) * b + c), 0.0, 1.0);
+}
+vec3 tonemap(vec3 col) {
+  if (u_tone.z < 0.5) return aces(col);
+  float peak = max(max(col.r, col.g), max(col.b, 1e-5));
+  vec3 hue = col * (filmic(peak, u_curve) / peak);                        // the brightest channel on the curve
+  vec3 per = vec3(filmic(col.r, u_curve), filmic(col.g, u_curve), filmic(col.b, u_curve));
+  // near white the light washes out a little (film): mix in the per-channel curve where the picture is brightest
+  float top = smoothstep(0.55, 1.0, max(max(hue.r, hue.g), hue.b));
+  return mix(hue, per, top * u_tone.w);
+}
 void main() {
   vec3 col = textureLod(u_scene, v_uv, 0.0).rgb;
   col += textureLod(u_bloom, v_uv, 0.0).rgb * u_tone.y;
   col *= u_tone.x;
-  col = aces(col);
+  col = tonemap(col);
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = max(mix(vec3(l), col, u_lens.y), 0.0);
   col = pow(col, vec3(1.0 / 2.2));
