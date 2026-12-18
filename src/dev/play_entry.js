@@ -3,6 +3,11 @@
 // ref/interiores/CONTRATO.md).
 //
 // Controls (H shows / hides a help panel): A / D or arrows walk, Shift runs, Space / K jumps, S / down crouches.
+//           MOVEMENT (src/game/player.js): S / down while sprinting slides; Space again in the air = a flip (double
+//           jump), against a wall = a wall jump; edges are grabbed by themselves (W / up: over them, S / down: let
+//           go, along them A / D); W / up at a ladder or a pipe climbs it, held at the foot of a stair walks up it.
+//           The parkour course (src/game/course.js) stands at x 660 .. 980 (in place of the crates at 760), the
+//           pasarelas over the street next to it.
 //           MOUSE AIMS (src/game/aim.js): the sight follows it, the player turns to it, the left button fires the
 //           active weapon or power at it (held: charge), the right button throws a grenade to the point under it.
 //           E (or W / up) at a shop door goes in, E (or S / down) at the door comes out.
@@ -17,10 +22,12 @@
 // URL parameters
 //   x=<world x>|door|door:<shop id>   start position (default 620; door = a little left of the bar's door)
 //   q=low|medium|high  quality preset
-//   script=<name>      drive the input with a recorded script (tour | cine | enter | armas), deterministic
+//   script=<name>      drive the input with a recorded script (tour | cine | enter | armas | parkour), deterministic
 //   manual=1           do not start the real-time loop (captures: window.__azahar.at(t) advances and draws)
 //   hud=1              stats line
 //   cam=k:v,..  pl=k:v,..  gun=k:v,..   tuning overrides (DIRECTOR_TUNING / PLAYER_TUNING / WEAPON_TUNING)
+//   course=0|1         the parkour course (default: on, except with the recorded scripts made before it: tour, cine,
+//                      enter, armas keep the street they were timed on)
 //   warm=0             skip the warm-up sweep of the street at load (game.warm)
 //   ui=0               no arsenal HUD, no sight, no help panel (films)
 //   rooms=0            keep the street's placeholder rooms (no walk-in rooms; to compare costs)
@@ -41,6 +48,7 @@ import { attachDestruction } from '../destruct/game.js';
 import { attachPowers } from '../destruct/powers.js';
 import { attachPhysicalWeapons } from '../game/physical.js';
 import { attachDress } from '../life/dress.js';
+import { buildCourse } from '../game/course.js';
 
 /** Weapon picks of the recorded scripts: [time, arsenal id]. */
 export const PICKS = {
@@ -71,6 +79,21 @@ export const SCRIPTS = {
     up: t > 1.5 && t < 1.75,
     right: t > 2.0 && t < 2.6,
   }),
+  // (x=470) the PARKOUR course (src/game/course.js, player.js): sprint, slide under the scaffold, wall-jump up the gap
+  // between the scaffold and the bus shelter, run over its roof, jump and flip onto the pasarela (a roll), run down
+  // the fire-escape stair, skid and turn, long jump over the crates, catch the edge of the pasarela, hand over hand
+  // along it, pull up onto the second level
+  parkour: (t) => {
+    const B = (a, b) => t > a && t < b;
+    return {
+      right: B(0.5, 2.62) || B(3.1, 6.55),
+      left: B(2.75, 3.1) || B(6.9, 8.75) || B(9.75, 10.15),
+      run: B(0.5, 2.6) || B(3.3, 6.55) || B(6.9, 8.75),
+      down: B(1.35, 2.3),
+      jump: B(2.62, 2.68) || B(2.71, 2.75) || B(2.92, 2.98) || B(3.64, 3.8) || B(3.98, 4.05) || B(8.2, 8.3) || B(9.15, 9.4),
+      up: B(10.4, 10.6),
+    };
+  },
   // (x=door) walk to the bar's door, go in (the door opens, the wall fades, the focus racks to the back of the
   // room), walk along the bar and back to the door, come out
   enter: (t) => ({
@@ -108,7 +131,9 @@ function main() {
     const x0 = X - (piece.ax || 0), top = piece.h - 6;
     solids.push({ x0: x0 + 2, x1: x0 + piece.w - 2, y0: 0, y1: top });
   };
-  obstacle(makeCrates(31, { w: 40 }), 760);
+  const sc = params.get('script'), withCourse = params.has('course') ? params.get('course') !== '0' : !sc || sc === 'parkour';
+  if (!withCourse) obstacle(makeCrates(31, { w: 40 }), 760);
+  const course = withCourse ? buildCourse(play) : { solids: [], ledges: [], climbs: [] };   // scaffold, bus shelter, ladder
   obstacle(makePallet(8, { load: 'empty' }), 1010);
   obstacle(makeCrates(44, { w: 52 }), 1240);
 
@@ -131,7 +156,7 @@ function main() {
   const game = createGame(engine, {
     tune: { camera: tuneOf('cam'), player: tuneOf('pl'), weapon: tuneOf('gun') },
     hud: params.get('ui') === '0' ? false : undefined,
-    world: { solids, x0, x1 },
+    world: { solids: [...solids, ...course.solids], ledges: course.ledges, climbs: [...(info.climb || []), ...course.climbs], platforms: info.platforms || [], x0, x1 },
     start: { x: startX },
     shops: params.get('rooms') === '0' ? [] : shops, makeRoom, cutaways: info.cutaways, doors: info.doors, placeholders: info.rooms, pois,
     roomTune: { streetLights: num('roomLights', 2), streetShadows: params.get('roomShadows') === '1' },
