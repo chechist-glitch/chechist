@@ -47,10 +47,14 @@ export function installPeople(engine, info, opts = {}) {
   // (37 = the counter carts of the market's stalls, 46 = a bar / shop counter of the interiors kit)
   const CUTS = [37, 46];
   const cutTab = new Map();
-  for (const cut of CUTS) OUTFITS.forEach((O, oi) => { for (const pose of ['cook', 'serve', 'idleF']) for (let f = 0; f < POSES[pose].n; f++) for (const m of [1, 2, 3, 4]) {
-    cutTab.set(`${cut}|${oi}|${m}|${pose}|${f}`, atlas.cutFrame(atlas.frame(oi, m, pose, f), cut));
-  } });
-  const frameOf = (per, m, pose, f) => (per.cut ? cutTab.get(`${per.cut}|${per.outfit}|${m}|${pose}|${f}`) ?? -1 : atlas.frame(per.outfit, m, pose, f));
+  const SIZES = atlas.SIZES;
+  for (const cut of CUTS) SIZES.forEach((S, sz) => OUTFITS.forEach((O, oi) => {
+    if (S.outfits && !S.outfits.includes(oi)) return;
+    for (const pose of ['cook', 'serve', 'idleF']) for (let f = 0; f < POSES[pose].n; f++) for (const m of [1, 2, 3, 4]) {
+      cutTab.set(`${cut}|${sz}|${oi}|${m}|${pose}|${f}`, atlas.cutFrame(atlas.frame(oi, m, pose, f, sz), cut));
+    }
+  }));
+  const frameOf = (per, m, pose, f) => (per.cut ? cutTab.get(`${per.cut}|${per.size}|${per.outfit}|${m}|${pose}|${f}`) ?? -1 : atlas.frame(per.outfit, m, pose, f, per.size));
   const tex = scene._resolveTex(sd);
   const genMs = performance.now() - t0;
   const rnd = makeRng(opts.seed || 1717);
@@ -63,20 +67,25 @@ export function installPeople(engine, info, opts = {}) {
   // ------------------------------------------------------------------------------------------- a person
   /**
    * @param {Object} o  layer, X (world), dz0, mode 'walk' | 'idle' | 'talk' | 'phone' | 'smoke' | 'eat' | 'sit' |
-   *                    'cook' | 'serve' | 'idleF', dir (+1 right / -1 left), speed (px/s), x0 / x1 (walk range),
-   *                    umbrella, scale, lod
+   *                    'cook' | 'serve' | 'idleF', dir (+1 right / -1 left), speed (px/s for a 74 px person: it goes
+   *                    with the height), x0 / x1 (walk range), umbrella, lod, size (index of atlas.SIZES; default:
+   *                    one in 14 a child, the adults spread over the three heights)
+   * Every person is drawn at its NATIVE size (atlas.SIZES: 53, 57, 61 px adults, 42 px children): the sprites are
+   * never scaled beyond the depth of their layer.
    */
   function addPerson(o) {
     const layer = o.layer, p = parallax(layer.z);
     const r = makeRng(o.seed || Math.floor(rnd() * 1e9));
-    const kid = r() < 0.07;
-    let outfit = o.outfit === undefined ? Math.floor(r() * OUTFITS.length) : o.outfit;
+    const kidRoll = r(), hRoll = r();
+    const size = o.size !== undefined ? o.size : kidRoll < 0.07 ? 3 : hRoll < 0.3 ? 0 : hRoll < 0.7 ? 1 : 2;
+    const SZ = SIZES[size], kid = !!SZ.kid, k = SZ.h / 74;
+    let outfit = o.outfit === undefined ? (SZ.outfits ? r.pick(SZ.outfits) : Math.floor(r() * OUTFITS.length)) : o.outfit;
+    if (SZ.outfits && !SZ.outfits.includes(outfit)) outfit = SZ.outfits[outfit % SZ.outfits.length];
     const O = OUTFITS[outfit];
-    const s = (o.scale || (kid ? r.range(0.6, 0.72) : r.range(0.93, 1.05)));
     const per = {
-      layer, X: o.X, dir: o.dir || (r() < 0.5 ? -1 : 1), speed: o.speed || r.range(34, 52) * (kid ? 0.85 : 1),
+      layer, X: o.X, dir: o.dir || (r() < 0.5 ? -1 : 1), speed: (o.speed || r.range(34, 52) * (kid ? 0.85 : 1)) * k,
       mode: o.mode || 'walk', x0: o.x0 === undefined ? -400 : o.x0, x1: o.x1 === undefined ? 2000 : o.x1,
-      dist: r() * 400, phase: r() * 10, rate: r.range(0.8, 1.3), s, p, outfit, parts: [], lod: !!o.lod, umbrella: !!o.umbrella,
+      dist: r() * 400, phase: r() * 10, rate: r.range(0.8, 1.3), k, size, p, outfit, parts: [], lod: !!o.lod, umbrella: !!o.umbrella,
       pause: 0, nextStop: r.range(6, 30), seedR: r, smokeT: r() * 3, Y: o.Y || 0, cut: o.cut === true ? 37 : (o.cut || 0),
       bounce: !!o.bounce,
     };
@@ -84,27 +93,27 @@ export function installPeople(engine, info, opts = {}) {
     if (per.lod) {
       const v = Math.floor(r() * 8);
       per.lodV = v;
-      per.parts.push(layer.add(tex, { x: 0, y: 0, dz: dz0, scale: s * p * 2, tint: [0.9, 0.9, 0.95] }));
+      per.parts.push(layer.add(tex, { x: 0, y: 0, dz: dz0, scale: p * 2, tint: [0.9, 0.9, 0.95] }));
     } else {
       const skin = r.pick(SKIN), coat = r() < 0.3 ? r.pick(BRIGHT) : r.pick(DARK);
       const upper = r() < 0.45 ? r.pick(BRIGHT) : r.pick(DARK), lower = r() < 0.2 ? r.pick(BRIGHT) : r.pick(DARK);
-      const add = (k, tint, dz, extra = {}) => { const sp = layer.add(tex, { x: 0, y: 0, dz: dz0 + dz, scale: s * p, tint, ...extra }); sp._k = k; per.parts.push(sp); return sp; };
+      const add = (kind, tint, dz, extra = {}) => { const sp = layer.add(tex, { x: 0, y: 0, dz: dz0 + dz, scale: p, tint, ...extra }); sp._k = kind; per.parts.push(sp); return sp; };
       per.skin = add('skin', skin, 0);
       per.lower = add('lower', lower, -0.3);
       per.upper = add('upper', upper, -0.6);
       if (O.outer) per.outer = add('outer', coat, -0.9);
       if (O.upper !== 'hoodie' && !(kid && r() < 0.3)) {
         const style = o.hair || weighted(r, HAIR_W);
-        per.hairF = { side: atlas.hair(style, 'side'), front: atlas.hair(style, 'front') };
+        per.hairF = { side: atlas.hair(style, 'side', size), front: atlas.hair(style, 'front', size) };
         per.hair = add('hair', r() < 0.12 ? r.pick(BRIGHT) : r.pick(HAIRC), -1.2);
       }
       // cyberpunk extras: a visor or an implant, a bag or a pack with LEDs, a phone, an umbrella
       if (r() < 0.12) per.visor = add('acc', [1, 1, 1], -1.4, { frame: atlas.acc(r() < 0.6 ? 'visorCyan' : 'visorRed'), emissive: 0.8 });
       else if (r() < 0.12) per.implant = add('acc', [1, 1, 1], -1.4, { frame: atlas.acc('implant'), emissive: 0.7 });
-      if (r() < 0.25) per.bag = add('acc', r.pick(DARK).map((c) => c * 1.4), -1.0, { frame: atlas.acc(r() < 0.5 ? 'bag' : (r() < 0.5 ? 'backpack' : 'pack')), emissive: 0.6 });
+      if (r() < 0.25) per.bag = add('acc', r.pick(DARK).map((c) => c * 1.4), -1.0, { frame: atlas.acc(r() < 0.5 ? 'bag' : (r() < 0.5 ? 'backpack' : 'pack'), size), emissive: 0.6 });
       if (per.umbrella) {
         const led = r();
-        per.umb = add('acc', r.pick(DARK).map((c) => c * 1.3), -1.6, { frame: atlas.acc(led < 0.35 ? 'umbPlain' : led < 0.6 ? 'umbCyan' : led < 0.8 ? 'umbMagenta' : 'umbAmber'), emissive: 0.9 });
+        per.umb = add('acc', r.pick(DARK).map((c) => c * 1.3), -1.6, { frame: atlas.acc(led < 0.35 ? 'umbPlain' : led < 0.6 ? 'umbCyan' : led < 0.8 ? 'umbMagenta' : 'umbAmber', size), emissive: 0.9 });
       }
       if (per.mode === 'phone') per.phone = add('acc', [1, 1, 1], -1.5, { frame: atlas.acc('phone'), emissive: 0.55 });
       if (per.mode === 'smoke') per.ember = add('acc', [1, 1, 1], -1.5, { frame: atlas.acc('ember'), emissive: 1.2 });
@@ -121,7 +130,7 @@ export function installPeople(engine, info, opts = {}) {
     t = Math.max(0, t);         // the first frame of a real GPU can come a hair BEFORE t = 0 (rAF time stamp)
     const m = per.mode;
     if (m === 'walk') return per.pause > 0 ? [per.umbrella ? 'umbIdle' : 'idle', Math.floor(t * 0.8 + per.phase) & 1]
-      : [per.umbrella ? 'umb' : 'walk', Math.floor(per.dist / (58 * per.s) * 8) & 7];
+      : [per.umbrella ? 'umb' : 'walk', Math.floor(per.dist / (58 * per.k) * 8) & 7];
     const rate = per.rate;
     switch (m) {
       case 'talk': return ['talk', Math.floor(t * 2.6 * rate + per.phase) % 4];
@@ -141,7 +150,7 @@ export function installPeople(engine, info, opts = {}) {
   function place(per, t) {
     if (per.hidden) { for (const sp of per.parts) sp.visible = false; return; }
     const [pose, f] = poseOf(per, t);
-    const p = per.p, sc = per.s * p, flip = per.dir < 0;
+    const p = per.p, sc = p, flip = per.dir < 0;
     const x = per.X * p, y = per.Y * p;
     if (per.lod) {
       const lp = pose === 'umb' || pose === 'walk' ? pose : 'idle';
@@ -151,7 +160,7 @@ export function installPeople(engine, info, opts = {}) {
       sp.x = x; sp.y = y; sp.flipX = flip;
       return;
     }
-    const an = atlas.anchor(per.outfit, pose, f);
+    const an = atlas.anchor(per.outfit, pose, f, per.size);
     if (!an) return;
     const view = POSES[pose].view;
     const fl = flip && view === 'side';
@@ -218,7 +227,7 @@ export function installPeople(engine, info, opts = {}) {
   function buildStreet() {
   // facade side, behind the stalls (z 9): walkers and people at the shop doors
   const back = band('ppl_back', 9);
-  for (let i = 0; i < N(22); i++) addPerson({ layer: back, X: -300 + rnd() * 2200, dz0: -(i % 7) * 1.7, umbrella: rnd() < 0.15 });
+  for (let i = 0; i < N(26); i++) addPerson({ layer: back, X: -300 + rnd() * 2200, dz0: -(i % 7) * 1.7, umbrella: rnd() < 0.15 });
   // at the shop doors (info.shops of the street): someone on the phone, smoking, a pair talking; a doorman at the club
   const DOOR = ['phone', 'smoke', 'talk', 'idle', 'phone', 'talk', 'smoke', 'idle'];
   ((info && info.shops) || []).forEach((sh, i) => {
@@ -241,7 +250,7 @@ export function installPeople(engine, info, opts = {}) {
   });
   // the sidewalk in front of the stalls (z -9): the main crowd, customers, groups
   const front = band('ppl_front', -9);
-  for (let i = 0; i < N(30); i++) addPerson({ layer: front, X: -300 + rnd() * 2200, dz0: -(i % 9) * 1.7, umbrella: rnd() < (scene.rain.intensity > 0 ? 0.45 : 0.05) });
+  for (let i = 0; i < N(34); i++) addPerson({ layer: front, X: -300 + rnd() * 2200, dz0: -(i % 9) * 1.7, umbrella: rnd() < (scene.rain.intensity > 0 ? 0.45 : 0.05) });
   const groups = [];
   M.stalls.forEach(({ X, kind }, i) => {
     if (kind !== 'fruit') groups.push([X - 22, 'eat', 1], [X + 26, 'eat', -1]);

@@ -1,5 +1,7 @@
-// AZAHAR art - PEOPLE. An original generator of pedestrians in fine pixel art: 74 texels tall (1.75 m), real
-// proportions (legs ~ half the height, head ~ 1/7), drawn from a 2D skeleton per pose.
+// AZAHAR art - PEOPLE. An original generator of pedestrians in fine pixel art, real proportions (legs ~ half the
+// height, head ~ 1/7), drawn from a 2D skeleton per pose. HEIGHTS: four classes drawn NATIVELY (the skeleton is
+// rasterised at that size, never a scaled sprite): adults of 53, 57 and 61 texels and children of 42 (a bigger
+// head for their size); they fit the doors of the street (68 px) like people of 1.60 .. 1.85 m.
 //
 // LONCHAS: a person is NOT one picture. Every pose of every outfit is rasterised once with a material per texel
 // (skin, lower garment, upper garment, outer garment); each material then becomes its own frame holding only the
@@ -10,10 +12,11 @@
 //   makePeopleAtlas(opts) -> atlas
 //     atlas.sd                 SpriteData of the whole sheet (albedo grey values to be tinted, flat normals,
 //                              emissive only on the accessories)
-//     atlas.frame(outfit, material, pose, f)   frame index or -1 (no visible texel of that material)
-//     atlas.anchor(outfit, pose, f)            { head:[x,y], eye, handN, handF, hip, back } texels from the feet anchor
-//     atlas.hair(style, view)  atlas.acc(name) frame indices (anchored on the head centre / hand / eye ...)
-//     atlas.lod(variant, pose, f)              far silhouettes (half resolution, one colour-baked frame)
+//     atlas.frame(outfit, material, pose, f, size)   frame index or -1 (no visible texel of that material)
+//     atlas.anchor(outfit, pose, f, size)            { head:[x,y], eye, handN, handF, hip, back } texels from the feet
+//     atlas.hair(style, view, size)  atlas.acc(name, size)  frame indices (anchored on the head centre / hand / eye ...)
+//     atlas.lod(variant, pose, f)                    far silhouettes (half resolution of the middle size, colour-baked)
+//     atlas.SIZES  [{ h, kid, outfits }]             size = index in SIZES (default 1, the middle adult)
 //     atlas.POSES, atlas.OUTFITS, atlas.HAIR, atlas.ACCS
 //
 // Deterministic. Grey values: cloth ~200, shoes ~70; the scene multiplies them by the person's tint (sRGB).
@@ -26,6 +29,14 @@ const MATS = [MAT.SKIN, MAT.LOWER, MAT.UPPER, MAT.OUTER];
 export const MAT_NAMES = ['', 'skin', 'lower', 'upper', 'outer'];
 
 const FW = 48, FH = 90, OX = 24, OY = 2;     // working canvas of one pose; feet anchor at (OX, OY), y up
+
+/** The height classes (texels from the soles to the top of the head). The skeleton below is laid out for 74 and
+ *  rasterised at h / 74 (SC); children get a bigger head for their size (HK). */
+export const SIZES = [
+  { h: 53, kid: false }, { h: 57, kid: false }, { h: 61, kid: false },
+  { h: 42, kid: true, head: 1.25, outfits: [0, 1, 6, 7, 8] },
+];
+let SC = 1, HK = 1;     // raster scale of the skeleton and head scale, set per size class while drawing
 
 /** Poses: name -> { n frames, view 'side' | 'front' }. */
 export const POSES = {
@@ -71,6 +82,7 @@ function put(c, x, y, m, v) {
 }
 /** Tapered capsule from A (radius ra) to B (radius rb). */
 function capsule(c, ax, ay, bx, by, ra, rb, m, v) {
+  ax *= SC; ay *= SC; bx *= SC; by *= SC; ra = Math.max(0.72, ra * SC); rb = Math.max(0.72, rb * SC);
   const x0 = Math.floor(Math.min(ax - ra, bx - rb)), x1 = Math.ceil(Math.max(ax + ra, bx + rb));
   const y0 = Math.floor(Math.min(ay - ra, by - rb)), y1 = Math.ceil(Math.max(ay + ra, by + rb));
   const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1e-6;
@@ -83,6 +95,7 @@ function capsule(c, ax, ay, bx, by, ra, rb, m, v) {
   }
 }
 function ellipse(c, cx, cy, rx, ry, m, v) {
+  cx *= SC; cy *= SC; rx = Math.max(0.6, rx * SC); ry = Math.max(0.6, ry * SC);
   for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) for (let x = Math.floor(cx - rx + OX); x <= Math.ceil(cx + rx + OX); x++) {
     const qx = (x + 0.5 - OX - cx) / rx, qy = (y + 0.5 - cy) / ry;
     if (qx * qx + qy * qy <= 1) put(c, x, y, m, v);
@@ -90,6 +103,7 @@ function ellipse(c, cx, cy, rx, ry, m, v) {
 }
 /** Filled polygon (even-odd, texel centres). pts = [x, y, x, y, ...] in skeleton coordinates. */
 function poly(c, pts, m, v) {
+  pts = pts.map((q) => q * SC);
   let y0 = Infinity, y1 = -Infinity;
   for (let i = 1; i < pts.length; i += 2) { y0 = Math.min(y0, pts[i]); y1 = Math.max(y1, pts[i]); }
   const n = pts.length / 2;
@@ -105,7 +119,7 @@ function poly(c, pts, m, v) {
     }
   }
 }
-const pt = (c, x, y, m, v) => put(c, x + OX, y, m, v);
+const pt = (c, x, y, m, v) => put(c, x * SC + OX, y * SC, m, v);
 
 // ------------------------------------------------------------------------------------------------ skeleton
 const LEN = { foot: 3, shin: 17, thigh: 19, torso: 21, neck: 3, upper: 13.5, fore: 11.5 };
@@ -208,7 +222,7 @@ function sideJoints(P, B) {
   const sh = [J.hip[0] + Math.sin(tl) * LEN.torso, J.hip[1] + Math.cos(tl) * LEN.torso + (P.breath ? 0.6 : 0)];
   J.sh = sh;
   J.neck = [sh[0] + Math.sin(tl) * 2.5 + 0.6, sh[1] + 2.5];
-  J.head = [J.neck[0] + 0.8 + Math.sin(P.tilt) * 4, J.neck[1] + 5.5 - Math.abs(Math.sin(P.tilt)) * 1.2];
+  J.head = [J.neck[0] + 0.8 * HK + Math.sin(P.tilt) * 4 * HK, J.neck[1] + 5.5 * HK - Math.abs(Math.sin(P.tilt)) * 1.2];
   for (const k of ['N', 'F']) {
     const [a, bend] = P['arm' + k];
     const s0 = [sh[0] + (k === 'N' ? 0.5 : -0.5), sh[1] - 1.5];
@@ -294,17 +308,17 @@ function drawSide(c, P, O) {
   // neck + head (profile, facing +x)
   const hc = J.head;
   capsule(c, sh[0], sh[1] - 1, J.neck[0], J.neck[1], 1.9, 1.8, SK, 214);
-  ellipse(c, hc[0], hc[1], 4.4, 5.4, SK, 235);
-  pt(c, hc[0] + 4.6, hc[1] - 0.3, SK, 228);                   // nose
-  pt(c, hc[0] + 4.2, hc[1] + 0.2, SK, 228);
-  pt(c, hc[0] + 3.4, hc[1] - 4.3, SK, 214);                   // chin shadow line
-  pt(c, hc[0] + 2.4, hc[1] + 0.9, SK, 40);                    // eye
-  pt(c, hc[0] + 3.0, hc[1] - 2.4, SK, 172);                   // mouth
-  pt(c, hc[0] - 0.8, hc[1] + 0.2, SK, 200);                   // ear
+  const hq = (x, y) => [hc[0] + x * HK, hc[1] + y * HK];
+  ellipse(c, hc[0], hc[1], 4.4 * HK, 5.4 * HK, SK, 235);
+  pt(c, ...hq(4.6, -0.3), SK, 228);                           // nose
+  pt(c, ...hq(4.2, 0.2), SK, 228);
+  pt(c, ...hq(3.4, -4.3), SK, 214);                           // chin shadow line
+  pt(c, ...hq(2.4, 0.9), SK, 40);                             // eye
+  pt(c, ...hq(3.0, -2.4), SK, 172);                           // mouth
+  pt(c, ...hq(-0.8, 0.2), SK, 200);                           // ear
   if (O.upper === 'hoodie') {
     // hood up: around the back and the top of the head, the face stays open
-    poly(c, [hc[0] - 5.6, hc[1] - 5.5, hc[0] - 5.4, hc[1] + 3, hc[0] - 2.5, hc[1] + 6.4, hc[0] + 2.4, hc[1] + 6.2, hc[0] + 4.6, hc[1] + 3.2,
-      hc[0] + 1.6, hc[1] + 2.4, hc[0] + 0.6, hc[1] - 3.5, hc[0] - 1, hc[1] - 6.5], UP, 190);
+    poly(c, [[-5.6, -5.5], [-5.4, 3], [-2.5, 6.4], [2.4, 6.2], [4.6, 3.2], [1.6, 2.4], [0.6, -3.5], [-1, -6.5]].flatMap(([x, y]) => hq(x, y)), UP, 190);
   }
   arm('N', cloth, 235);
   return J;
@@ -350,16 +364,16 @@ function drawFront(c, P, O) {
     ellipse(c, hd[0], hd[1], 1.7, 1.8, SK, 235);
     J[i ? 'handN' : 'handF'] = hd;
   }
-  const hc = [0, shY + 8.6 - Math.sin(P.tilt) * 1.5];
+  const hc = [0, shY + 3 + 5.6 * HK - Math.sin(P.tilt) * 1.5];
   capsule(c, 0, shY, 0, shY + 3, 2.1, 2.0, SK, 212);
-  ellipse(c, hc[0], hc[1], 4.4, 5.4, SK, 235);
-  if (P.tilt > 0.1) { pt(c, -1.8, hc[1] - 0.2, SK, 70); pt(c, 1.8, hc[1] - 0.2, SK, 70); }
-  else { pt(c, -1.8, hc[1] + 0.5, SK, 40); pt(c, 1.8, hc[1] + 0.5, SK, 40); }
-  pt(c, 0, hc[1] - 1.4, SK, 214);
-  pt(c, 0, hc[1] - 3, SK, 172);
+  ellipse(c, hc[0], hc[1], 4.4 * HK, 5.4 * HK, SK, 235);
+  const eyeY = (P.tilt > 0.1 ? -0.2 : 0.5) * HK, eyeV = P.tilt > 0.1 ? 70 : 40;
+  pt(c, -1.8 * HK, hc[1] + eyeY, SK, eyeV); pt(c, 1.8 * HK, hc[1] + eyeY, SK, eyeV);
+  pt(c, 0, hc[1] - 1.4 * HK, SK, 214);
+  pt(c, 0, hc[1] - 3 * HK, SK, 172);
   if (O.upper === 'hoodie') {
-    poly(c, [-5.8, hc[1] - 5, -5.6, hc[1] + 3.5, -3, hc[1] + 6.6, 3, hc[1] + 6.6, 5.6, hc[1] + 3.5, 5.8, hc[1] - 5,
-      4.3, hc[1] - 4.8, 4.2, hc[1] + 3.6, 0, hc[1] + 5.0, -4.2, hc[1] + 3.6, -4.3, hc[1] - 4.8], UP, 190);
+    poly(c, [[-5.8, -5], [-5.6, 3.5], [-3, 6.6], [3, 6.6], [5.6, 3.5], [5.8, -5], [4.3, -4.8], [4.2, 3.6], [0, 5.0], [-4.2, 3.6], [-4.3, -4.8]]
+      .flatMap(([x, y]) => [x * HK, hc[1] + y * HK]), UP, 190);
   }
   J.head = hc; J.neck = [0, shY + 2];
   return J;
@@ -370,8 +384,8 @@ function drawFront(c, P, O) {
 function drawHair(c, style, view, cx, cy) {
   const H = 3, v = 200, vd = 165;   // material id is irrelevant here (one sprite)
   const side = view === 'side';
-  const e = (x, y, rx, ry, vv = v) => ellipse(c, cx + x, cy + y, rx, ry, H, vv);
-  const p = (pts, vv = v) => poly(c, pts.map((q, i) => q + (i & 1 ? cy : cx)), H, vv);
+  const e = (x, y, rx, ry, vv = v) => ellipse(c, cx + x * HK, cy + y * HK, rx * HK, ry * HK, H, vv);
+  const p = (pts, vv = v) => poly(c, pts.map((q, i) => q * HK + (i & 1 ? cy : cx)), H, vv);
   switch (style) {
     case 'short':
       if (side) { p([-4.9, -0.5, -4.6, 3.6, -2, 5.9, 2.5, 5.8, 4.7, 3.2, 4.2, 2.2, 1, 3.2, -0.6, 2.2, -2.4, 1.2, -3, -1.8]); }
@@ -398,8 +412,8 @@ function drawHair(c, style, view, cx, cy) {
       else { p([-4.9, 2.2, -4.6, 4.8, -2, 6.4, 2, 6.4, 4.6, 4.8, 4.9, 2.2]); p([-4.8, 1.2, 4.8, 1.2, 4.2, 2.6, -4.2, 2.6], vd); }
       break;
     case 'beanie':
-      if (side) { p([-5.0, 0.6, -4.8, 5.0, -2, 7.2, 2.2, 7.0, 4.6, 4.6, 4.7, 1.8]); for (let x = -4; x <= 4; x++) pt(c, cx + x, cy + 1.4, H, vd); }
-      else { p([-5.0, 1, -4.8, 5, -2, 7.4, 2, 7.4, 4.8, 5, 5.0, 1]); for (let x = -4; x <= 4; x++) pt(c, cx + x, cy + 1.6, H, vd); }
+      if (side) { p([-5.0, 0.6, -4.8, 5.0, -2, 7.2, 2.2, 7.0, 4.6, 4.6, 4.7, 1.8]); for (let x = -4; x <= 4; x++) pt(c, cx + x * HK, cy + 1.4 * HK, H, vd); }
+      else { p([-5.0, 1, -4.8, 5, -2, 7.4, 2, 7.4, 4.8, 5, 5.0, 1]); for (let x = -4; x <= 4; x++) pt(c, cx + x * HK, cy + 1.6 * HK, H, vd); }
       break;
     case 'shaved':
     default:
@@ -447,7 +461,7 @@ const LOD_PAL = [
  * @param {{width?: number, lodPoses?: string[]}} [opts]
  */
 export function makePeopleAtlas(opts = {}) {
-  const AW = opts.width || 1024;
+  const AW = opts.width || 2048;
   const items = [];      // { w, h, data: {alb, emi} as arrays of w*h*4, ax, ay, key }
   const index = new Map();
   const anchors = new Map();
@@ -472,28 +486,32 @@ export function makePeopleAtlas(opts = {}) {
   };
   const grey = (c) => (i) => [c.val[i], c.val[i], c.val[i]];
 
-  // ---- figures
-  OUTFITS.forEach((O, oi) => {
+  // ---- figures, for every size class (rasterised at its scale: native pixel art)
+  const sizeOf = (sz) => { SC = SIZES[sz].h / 74; HK = SIZES[sz].head || 1; };
+  SIZES.forEach((S, sz) => OUTFITS.forEach((O, oi) => {
+    if (S.outfits && !S.outfits.includes(oi)) return;
+    sizeOf(sz);
     for (const pose in POSES) {
       const { n, view } = POSES[pose];
       for (let f = 0; f < n; f++) {
         const c = makeCanvas();
         const P = poseParams(pose, f, n);
         const J = view === 'side' ? drawSide(c, P, O) : drawFront(c, P, O);
-        for (const m of MATS) cut(`${oi}|${m}|${pose}|${f}`, c, (i) => c.mat[i] === m, grey(c));
-        const a = (q) => (q ? [q[0], q[1]] : [0, 50]);
-        anchors.set(`${oi}|${pose}|${f}`, {
+        for (const m of MATS) cut(`${sz}|${oi}|${m}|${pose}|${f}`, c, (i) => c.mat[i] === m, grey(c));
+        // anchors in texels from the feet (the skeleton's units times the size's scale)
+        const a = (q) => (q ? [q[0] * SC, q[1] * SC] : [0, 50 * SC]);
+        anchors.set(`${sz}|${oi}|${pose}|${f}`, {
           head: a(J.head), handN: a(J.handN), handF: a(J.handF), hip: a(J.hip), back: a(J.sh), tilt: P.tilt, view,
-          eye: J.head ? [J.head[0] + (view === 'side' ? 2.6 : 0), J.head[1] + 0.9] : [0, 68],
+          eye: J.head ? a([J.head[0] + (view === 'side' ? 2.6 : 0) * HK, J.head[1] + 0.9 * HK]) : [0, 68 * SC],
         });
-        // far silhouette (LOD): only a few poses, every palette, half resolution
-        if (oi < 8 && (pose === 'walk' || pose === 'idle' || pose === 'umb')) {
+        // far silhouette (LOD): the middle size only, a few poses, every palette, half resolution
+        if (sz === 1 && oi < 8 && (pose === 'walk' || pose === 'idle' || pose === 'umb')) {
           const pal = LOD_PAL[oi % LOD_PAL.length];
           lodCut(`lod|${oi}|${pose}|${f}`, c, pal);
         }
       }
     }
-  });
+  }));
 
   function lodCut(key, c, pal) {
     // 2x2 box down-sample of the composited colour figure (majority coverage)
@@ -527,14 +545,17 @@ export function makePeopleAtlas(opts = {}) {
     addItem(key, w, h, alb, emi, OX / 2 - x0, OY / 2 - y0);
   }
 
-  // ---- hair (head centre at the canvas point (OX, 50))
-  for (const style of HAIR) for (const view of ['side', 'front']) {
-    const c = makeCanvas();
-    drawHair(c, style, view, 0, 50);
-    cut(`hair|${style}|${view}`, c, (i) => c.mat[i] !== 0, grey(c));
-    const it = items[index.get(`hair|${style}|${view}`)];
-    if (it) it.ay += 50;   // anchor on the head centre
-  }
+  // ---- hair, per size (head centre at the canvas point (OX, 50))
+  SIZES.forEach((S, sz) => {
+    sizeOf(sz);
+    for (const style of HAIR) for (const view of ['side', 'front']) {
+      const c = makeCanvas();
+      drawHair(c, style, view, 0, 50 / SC);
+      cut(`hair|${sz}|${style}|${view}`, c, (i) => c.mat[i] !== 0, grey(c));
+      const it = items[index.get(`hair|${sz}|${style}|${view}`)];
+      if (it) it.ay += 50;   // anchor on the head centre
+    }
+  });
 
   // ---- accessories (anchors: umbrella = hand on the handle, visor = eye, phone / ember / bowl = hand, bag = hip,
   //      backpack = shoulder)
@@ -544,7 +565,7 @@ export function makePeopleAtlas(opts = {}) {
     cut(key, c, (i) => c.mat[i] !== 0, (i) => (c.mat[i] === 2 ? emiCol || [255, 255, 255] : [c.val[i], c.val[i], c.val[i]]),
       (i) => (c.mat[i] === 2 ? emiCol : null));
     const it = items[index.get(key)];
-    if (it) { it.ax -= ax; it.ay += ay; }
+    if (it) { it.ax -= ax * SC; it.ay += ay * SC; }
   };
   const umb = (key, led) => accCanvas((c) => {
     const cy = 37, r = 21;
@@ -563,10 +584,17 @@ export function makePeopleAtlas(opts = {}) {
     for (let y = 0; y < cy + 3 - 22; y++) pt(c, 0, 22 + y, 1, 90);    // shaft, from the hand (y 22) up
     pt(c, 1, 21, 1, 80); pt(c, 1, 20, 1, 80); pt(c, 0, 20, 1, 80);
   }, 0, 22, key, led);
-  umb('acc|umbPlain', null);
-  umb('acc|umbCyan', [60, 230, 255]);
-  umb('acc|umbMagenta', [255, 60, 200]);
-  umb('acc|umbAmber', [255, 170, 40]);
+  // the things that go with the size of the body (umbrellas, bags) are drawn per size; the small ones (visor,
+  // implant, phone, ember, bowl) once, at their real size
+  SIZES.forEach((S, sz) => {
+    sizeOf(sz);
+    umb(`acc|${sz}|umbPlain`, null);
+    umb(`acc|${sz}|umbCyan`, [60, 230, 255]);
+    umb(`acc|${sz}|umbMagenta`, [255, 60, 200]);
+    umb(`acc|${sz}|umbAmber`, [255, 170, 40]);
+    bags(sz);
+  });
+  SC = 1; HK = 1;
   const visor = (key, col) => accCanvas((c) => {
     for (let x = -1; x <= 3; x++) pt(c, x, 50, x >= 0 ? 2 : 1, 60);
     pt(c, -2, 50, 1, 60); pt(c, -3, 50.6, 1, 60);
@@ -577,17 +605,19 @@ export function makePeopleAtlas(opts = {}) {
   accCanvas((c) => { for (let y = 0; y < 3; y++) { pt(c, 0, 50 + y, 2, 0); pt(c, 1, 50 + y, 1, 50); } }, 0, 51, 'acc|phone', [150, 210, 255]);
   accCanvas((c) => { pt(c, 0, 50, 1, 230); pt(c, 1, 50, 1, 230); pt(c, 2, 50, 2, 0); }, 0, 50, 'acc|ember', [255, 120, 40]);
   accCanvas((c) => { for (let x = -3; x <= 3; x++) for (let y = 0; y < 3; y++) if (Math.abs(x) <= 3 - (y === 0 ? 1 : 0)) pt(c, x, 50 + y, 1, y === 2 ? 220 : 180); }, 0, 51, 'acc|bowl');
-  accCanvas((c) => {
-    for (let x = -3; x <= 3; x++) for (let y = 0; y < 6; y++) pt(c, x, 44 + y, 1, y === 5 ? 120 : 140);
-    for (let k = 0; k < 14; k++) pt(c, -2 + k * 0.45, 50 + k * 1.2, 1, 90);
-  }, 0, 50, 'acc|bag');
-  accCanvas((c) => {
-    for (let x = -6; x <= -1; x++) for (let y = 0; y < 13; y++) if (!(x === -6 && (y === 0 || y === 12))) pt(c, x, 40 + y, 1, x === -1 ? 120 : 150);
-    for (let y = 2; y < 11; y++) pt(c, -6, 40 + y, (y % 3 === 0) ? 2 : 1, 110);   // a strip of LEDs on the back
-  }, 0, 52, 'acc|backpack', [255, 60, 180]);
-  accCanvas((c) => {
-    for (let x = -5; x <= -1; x++) for (let y = 0; y < 10; y++) pt(c, x, 42 + y, 1, 130);
-  }, 0, 52, 'acc|pack');
+  function bags(sz) {
+    accCanvas((c) => {
+      for (let x = -3; x <= 3; x++) for (let y = 0; y < 6; y++) pt(c, x, 44 + y, 1, y === 5 ? 120 : 140);
+      for (let k = 0; k < 14; k++) pt(c, -2 + k * 0.45, 50 + k * 1.2, 1, 90);
+    }, 0, 50, `acc|${sz}|bag`);
+    accCanvas((c) => {
+      for (let x = -6; x <= -1; x++) for (let y = 0; y < 13; y++) if (!(x === -6 && (y === 0 || y === 12))) pt(c, x, 40 + y, 1, x === -1 ? 120 : 150);
+      for (let y = 2; y < 11; y++) pt(c, -6, 40 + y, (y % 3 === 0) ? 2 : 1, 110);   // a strip of LEDs on the back
+    }, 0, 52, `acc|${sz}|backpack`, [255, 60, 180]);
+    accCanvas((c) => {
+      for (let x = -5; x <= -1; x++) for (let y = 0; y < 10; y++) pt(c, x, 42 + y, 1, 130);
+    }, 0, 52, `acc|${sz}|pack`);
+  }
 
   // ---- pack the items into one sheet (shelves, tallest first)
   const order = items.map((_, i) => i).sort((a, b) => items[b].h - items[a].h || items[b].w - items[a].w);
@@ -628,14 +658,15 @@ export function makePeopleAtlas(opts = {}) {
     cutCache.set(key, out);
     return out;
   };
+  const BODY = new Set(['umbPlain', 'umbCyan', 'umbMagenta', 'umbAmber', 'bag', 'backpack', 'pack']);
   return {
-    sd, POSES, OUTFITS, HAIR, ACCS, MAT,
-    frame: (outfit, mat, pose, f) => get(`${outfit}|${mat}|${pose}|${f}`),
+    sd, POSES, OUTFITS, HAIR, ACCS, MAT, SIZES,
+    frame: (outfit, mat, pose, f, size = 1) => get(`${size}|${outfit}|${mat}|${pose}|${f}`),
     /** a frame cut at `cut` texels above the feet; must be called BEFORE the texture is created */
     cutFrame,
-    anchor: (outfit, pose, f) => anchors.get(`${outfit}|${pose}|${f}`),
-    hair: (style, view) => get(`hair|${style}|${view}`),
-    acc: (name) => get(`acc|${name}`),
+    anchor: (outfit, pose, f, size = 1) => anchors.get(`${size}|${outfit}|${pose}|${f}`),
+    hair: (style, view, size = 1) => get(`hair|${size}|${style}|${view}`),
+    acc: (name, size = 1) => get(BODY.has(name) ? `acc|${size}|${name}` : `acc|${name}`),
     lod: (variant, pose, f) => get(`lod|${variant}|${pose}|${f}`),
     LOD_VARIANTS: 8,
     size: [AW, AH],

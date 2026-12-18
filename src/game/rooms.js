@@ -170,12 +170,12 @@ function standingZRel(b, p) {
  *                                  stand-in boxes { id, sprites, planes, light } (removed)
  * @param {Object} [o.bus] @param {Object} [o.director]
  * @param {Function} [o.floor]      (builtRoom) => void: extra planes for rooms without their own (test rooms)
- * @param {Object} [o.tune]         { enterTime, dimStreet, zoomIn, streetLights, streetShadows, insideExposure,
+ * @param {Object} [o.tune]         { enterTime, dimStreet, roomZoom, streetLights, streetShadows, insideExposure,
  *                                  insideLight, insideFill, insideZone, adapt }
  */
 export function createRooms(engine, o) {
   const T = {
-    enterTime: 0.6, dimStreet: 0.55, zoomIn: 1.25, streetLights: 2, streetShadows: false,
+    enterTime: 0.6, dimStreet: 0.55, roomZoom: 1.95, streetLights: 2, streetShadows: false,   // roomZoom: the shot of a room (the street's is far wider)
     insideExposure: 0.8,    // exposure inside a shop (x the street's): the rooms are small and bright
     insideLight: 0.8,       // the room's lights x this while the player is inside
     insideFill: 4,          // the player's fill light x this inside, and closer to the player (insideFillDz): the
@@ -316,7 +316,7 @@ export function createRooms(engine, o) {
       const zIn = FACADE_Z + b.room.walk.zRel;
       const cx = (b.slot.roomX0 + b.slot.roomX1) / 2;
       const tall = b.slot.roomH > 120;
-      const f = { x: cx, y: (tall ? 100 : 74) + Math.max(0, py) * 0.6, zoom: (o.director ? o.director.tune.zoom : 1) * T.zoomIn * (tall ? 0.9 : 1), follow: 0.45, pitch: 3.5 };
+      const f = { x: cx, y: (tall ? 100 : 74) + Math.max(0, py) * 0.6, zoom: T.roomZoom * (tall ? 0.9 : 1), follow: 0.45, pitch: 3.5 };
       const moving = phase === 'entering' || phase === 'leaving';
       // the focus: the middle of the room, the zone from the glass to the back wall (director: focusNear 26 x zone)
       const mid = FACADE_Z + b.room.info.depth / 2, zone = Math.max(T.insideZone, (mid - FACADE_Z + 4) / 26);

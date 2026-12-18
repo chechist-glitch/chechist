@@ -8,7 +8,9 @@
 //   dust       LIT puffs in the colour of what broke: they hang in the air and catch every light around (the
 //              volumetric look of a dusty blast), fading over seconds
 //   fires      burning spots (wood, cloth, plastic, plants, a car): flame voxels that turn to smoke voxels + a
-//              flickering light, for seconds
+//              flickering light, for seconds (index.js spreads them to what burns round them)
+//   streaks    things that fly and leave a TRAIL: embers (a line of fading sparks behind them) and smoking bits of
+//              debris (a dark chunk drawing a wisp of smoke, still smoking a while where it lands)
 // Particle budget: lot(n) thins out the lit puffs once there are many particles about.
 // Light budget: at most `maxLights` dynamic lights at once (createFx option, default 8; the oldest is dropped). Every
 // one is a deferred light pass over its screen rectangle, so a blast (flash, fireball, two bounces) costs four.
@@ -18,6 +20,8 @@ export function createFx(sys, o = {}) {
   const engine = sys.engine, scene = engine.scene, rnd = sys.rnd;
   const lights = [];   // { light, t, life, kind, i0, color, fire }
   const fires = [];    // { x, y, z, t, life, size, acc, light }
+  const streaks = [];  // { x, y, z, vx, vy, t, life, kind, acc, landed }
+  const MAX_STREAKS = 48;
 
   function addLight(spec, life, kind) {
     if (lights.length >= MAX_LIGHTS) { const old = lights.shift(); scene.removeLight(old.light); if (old.fire) old.fire.light = null; }
@@ -45,6 +49,59 @@ export function createFx(sys, o = {}) {
       P.life = 0.25 + 0.7 * rnd(); P.size = [1.4, 0.6]; P.color = color; P.alpha = [1, 0];
       P.gravity = 520; P.drag = 1.2; P.turbulence = 0; P.shape = 'pixel'; P.lit = false; P.blend = 'add';
       spawn(P);
+    }
+  }
+
+  /**
+   * Something flying that leaves a trail: kind 'ember' (a hot spark, its trail a line of fading sparks) or 'smoke'
+   * (a dark bit of debris drawing a wisp of smoke; where it lands it smokes on for a while).
+   */
+  function streak(X, Y, Z, vx, vy, kind, life) {
+    if (streaks.length >= MAX_STREAKS) return;
+    streaks.push({ x: X, y: Y, z: Z, vx, vy, t: 0, life, kind, acc: 0, landed: false });
+  }
+  function updateStreaks(dt) {
+    for (let i = streaks.length - 1; i >= 0; i--) {
+      const s = streaks[i];
+      s.t += dt;
+      if (s.t >= s.life) { streaks.splice(i, 1); continue; }
+      const q = s.t / s.life, ember = s.kind === 'ember';
+      if (!s.landed) {
+        s.vy -= (ember ? 300 : 520) * dt;
+        const dr = Math.exp(-(ember ? 1.4 : 0.6) * dt);
+        s.vx *= dr; s.vy *= dr;
+        s.x += s.vx * dt; s.y += s.vy * dt;
+        const gy = sys.groundAt(s.x, s.z);
+        if (s.y <= gy) {
+          s.y = gy;
+          if (ember || Math.abs(s.vy) < 90) { s.landed = true; if (ember) s.life = Math.min(s.life, s.t + 0.4); }
+          else { s.vy *= -0.3; s.vx *= 0.5; }
+        }
+      }
+      // the head: a hot pixel / a dark chunk (a particle of one frame)
+      P.x = s.x; P.y = s.y; P.z = s.z; P.vx = 0; P.vy = 0; P.gravity = 0; P.drag = 0; P.turbulence = 0;
+      P.life = dt * 1.6; P.alpha = [1, 1];
+      if (ember) { P.size = [1.6, 1.6]; P.color = [5.0, 2.2 - q, 0.5]; P.shape = 'pixel'; P.lit = false; P.blend = 'add'; }
+      else { P.size = [3, 3]; P.color = [0.05, 0.045, 0.04]; P.shape = 'pixel'; P.lit = true; P.blend = 'alpha'; }
+      spawn(P);
+      // the trail
+      s.acc += dt * (ember ? 90 : s.landed ? 8 : 40) * (1 - q * 0.6);
+      while (s.acc >= 1) {
+        s.acc -= 1;
+        if (ember) {
+          if (s.landed) break;
+          P.x = s.x - s.vx * dt * rnd(); P.y = s.y - s.vy * dt * rnd(); P.z = s.z;
+          P.vx = 0; P.vy = 0; P.life = 0.12 + 0.12 * rnd(); P.size = [1.2, 0.6]; P.color = [3.2, 1.1, 0.25]; P.alpha = [0.9, 0];
+          P.gravity = 0; P.drag = 0; P.turbulence = 0; P.shape = 'pixel'; P.lit = false; P.blend = 'add';
+        } else {
+          if (lot(1) === 0) continue;
+          P.x = s.x + (rnd() - 0.5) * 2; P.y = s.y + 2; P.z = s.z - 1;
+          P.vx = -s.vx * 0.05 + (rnd() - 0.5) * 6; P.vy = 8 + 10 * rnd(); P.life = 0.9 + 0.8 * rnd();
+          P.size = [3, 12 + 8 * rnd()]; const g = 0.07 + 0.04 * rnd(); P.color = [g, g * 0.95, g * 0.9]; P.alpha = [0.7 * (1 - q), 0];
+          P.gravity = -18; P.drag = 1.6; P.turbulence = 14; P.shape = 'soft'; P.lit = true; P.blend = 'alpha';
+        }
+        spawn(P);
+      }
     }
   }
 
@@ -115,13 +172,35 @@ export function createFx(sys, o = {}) {
       P.gravity = -14; P.drag = 1.4; P.turbulence = 26; P.shape = 'soft'; P.lit = true; P.blend = 'alpha';
       spawn(P);
     }
-    // sparks and embers
+    // sparks and embers; embers with trails and smoking bits of debris thrown far
     sparks(X, Y + 4, Z - 2, Math.round(40 * k + 20), [5.0, 2.6, 0.8], R * 5, 0.8);
+    for (let i = 0; i < Math.round(8 + 8 * k); i++) {
+      const a = Math.PI * (0.1 + 0.8 * rnd()), sp = R * (3 + 5 * rnd());
+      streak(X, Y + 6, Z - 3 - rnd() * 6, Math.cos(a) * sp, Math.sin(a) * sp, 'ember', 0.8 + 1.2 * rnd());
+    }
+    for (let i = 0; i < Math.round(3 + 3 * k); i++) {
+      const a = Math.PI * (0.15 + 0.7 * rnd()), sp = R * (2.5 + 3.5 * rnd());
+      streak(X, Y + 6, Z - 3 - rnd() * 8, Math.cos(a) * sp, Math.sin(a) * sp, 'smoke', 3 + 3 * rnd());
+    }
     for (let i = 0; i < Math.round(14 * k); i++) {
       P.x = X + (rnd() - 0.5) * R; P.y = Y + rnd() * R * 0.6; P.z = Z - 3;
       P.vx = (rnd() - 0.5) * 80; P.vy = 30 + rnd() * 60;
       P.life = 1.8 + rnd() * 2.2; P.size = [1.3, 0.8]; P.color = [4.0, 1.6, 0.4]; P.alpha = [1, 0];
       P.gravity = 8; P.drag = 1.0; P.turbulence = 40; P.shape = 'pixel'; P.lit = false; P.blend = 'add';
+      spawn(P);
+    }
+  }
+
+  /** The pressure wave of a blast: a ring of dust lifted off the ground, running out fast and slowing down. */
+  function shockDust(X, Y, Z, R, E) {
+    const n = lot(Math.round(14 + 10 * Math.min(2, E / 100)));
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + rnd() * 0.3, sp = R * (2.5 + 1.5 * rnd());
+      P.x = X + Math.cos(a) * R * 0.3; P.y = Y + 2; P.z = Z + Math.sin(a) * 10;
+      P.vx = Math.cos(a) * sp; P.vy = 6 + 18 * rnd();
+      P.life = 1.2 + 1.2 * rnd(); P.size = [8, 26 + 16 * rnd()];
+      const g = 0.16 + 0.06 * rnd(); P.color = [g * 1.1, g, g * 0.9]; P.alpha = [0.55, 0];
+      P.gravity = 4; P.drag = 3.2; P.turbulence = 10; P.shape = 'soft'; P.lit = true; P.blend = 'alpha';
       spawn(P);
     }
   }
@@ -159,6 +238,7 @@ export function createFx(sys, o = {}) {
   }
 
   function update(dt) {
+    updateStreaks(dt);
     for (let i = lights.length - 1; i >= 0; i--) {
       const L = lights[i];
       L.t += dt;
@@ -177,6 +257,7 @@ export function createFx(sys, o = {}) {
       f.t += dt;
       if (f.t >= f.life) { fires.splice(i, 1); continue; }
       const fade = Math.min(1, (f.life - f.t) / 1.5);
+      if (sys.smoke && (f.smokeT = (f.smokeT || 0) - dt) <= 0) { f.smokeT = 0.25; sys.smoke.emit({ x: f.x, y: f.y + 10 * f.size, z: f.z - 2, r: 12 + 8 * f.size, soot: 5 * f.size * fade, heat: 4 * f.size * fade, up: 20, dur: 0.3 }); }
       // a fire is made of FLAME VOXELS (opaque, glowing, cooling to smoke voxels) and a few soft sparks of glow
       f.acc += dt * (sys.flame ? 16 : 40) * f.size * fade;
       while (f.acc >= 1) {
@@ -203,5 +284,6 @@ export function createFx(sys, o = {}) {
     }
   }
 
-  return { explosion, puff, glowLight, sparks, dust, glitter, zap, fire, update, get fires() { return fires.length; }, get lights() { return lights.length; } };
+  return { explosion, shockDust, puff, glowLight, sparks, dust, glitter, zap, fire, streak, update, fireList: fires,
+    get fires() { return fires.length; }, get lights() { return lights.length; }, get streaks() { return streaks.length; } };
 }

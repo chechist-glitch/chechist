@@ -107,7 +107,7 @@ export function installStreet(engine, info, opts = {}, systems = {}) {
       const dogL = band('ani_dog', -10);
       const p = parallax(dogL.z), s = sprite(dogL, A.dog.walk[0], FUR.dog[0]);
       updates.push((t) => {
-        const X = owner.X + owner.dir * 34;
+        const X = owner.X + owner.dir * 26;          // a short lead (people of ~57 px, the dog ~34)
         s.frame = A.dog.walk[Math.floor(owner.dist / 9) & 3];
         s.x = X * p; s.flipX = owner.dir < 0;
       });

@@ -13,8 +13,10 @@
 //           E (or W / up) at a shop door goes in, E (or S / down) at the door comes out.
 //           ARSENAL (src/game/arsenal.js): 0 the carbine, 1..6 the POWERS (src/destruct/powers.js), 7 8 9 the
 //           physical weapons (src/game/physical.js), the wave and the saw on the wheel; the same digit again = the
-//           carbine; mouse wheel, Tab / Q walk the list. Keys only: UP aims up, DOWN in the air aims down.
-//           Gamepad: left stick, A jump, X / RT fire, B / LT run, right stick aims, RB / LB weapons, Y grenade.
+//           carbine; mouse wheel, Q walk the list. WEAPON MENU (src/game/wheel.js): hold Tab or the middle button
+//           (gamepad LB): slow motion, a ring of everything, let go to pick; a tap of Tab = next weapon.
+//           Keys only: UP aims up, DOWN in the air aims down.
+//           Gamepad: left stick, A jump, X / RT fire, B / LT run, right stick aims, RB next weapon, LB menu, Y grenade.
 //           G throws a grenade at the shop in front (src/destruct/game.js). (dev) T = test explosion.
 //
 // URL parameters
@@ -27,6 +29,7 @@
 //   course=0|1         the parkour course (default: on, except with the recorded scripts made before it: tour, cine,
 //                      enter, armas keep the street they were timed on)
 //   warm=0             skip the warm-up sweep of the street at load (game.warm)
+//   ui=0               no arsenal HUD, no sight, no help panel (films)
 //   rooms=0            keep the street's placeholder rooms (no walk-in rooms; to compare costs)
 //   roomLights=<n>     lights of a room that stay on seen from the street (default 2); roomShadows=1: with shadows
 //
@@ -44,6 +47,7 @@ import { makeCrates, makePallet } from '../art/city/props.js';
 import { attachDestruction } from '../destruct/game.js';
 import { attachPowers } from '../destruct/powers.js';
 import { attachPhysicalWeapons } from '../game/physical.js';
+import { attachDress } from '../life/dress.js';
 import { buildCourse } from '../game/course.js';
 
 /** Weapon picks of the recorded scripts: [time, arsenal id]. */
@@ -151,6 +155,7 @@ function main() {
   };
   const game = createGame(engine, {
     tune: { camera: tuneOf('cam'), player: tuneOf('pl'), weapon: tuneOf('gun') },
+    hud: params.get('ui') === '0' ? false : undefined,
     world: { solids: [...solids, ...course.solids], ledges: course.ledges, climbs: [...(info.climb || []), ...course.climbs], platforms: info.platforms || [], x0, x1 },
     start: { x: startX },
     shops: params.get('rooms') === '0' ? [] : shops, makeRoom, cutaways: info.cutaways, doors: info.doors, placeholders: info.rooms, pois,
@@ -164,6 +169,16 @@ function main() {
   const gear = attachPhysicalWeapons(engine, game, destruct);   // 7 harpoon, 8 magnet, 9 hammer; wave and saw on the wheel
   // the sight finds what is under it at its own depth (the nearest destructible texel along the view ray)
   game.aim.pick = (cx, cy) => destruct.destruct.pick(cx, cy);
+  // the storm's sight brackets the neon nearest the point under it (what the storm strikes first)
+  if (game.aim.sights) game.aim.sights.find = (x, y, z) => {
+    let best = null, bd = 260;
+    for (const t of destruct.destruct.targets) {
+      if ((t.kind !== 'sign' && t.kind !== 'screen') || t.popped || (t.group && t.group.popped)) continue;
+      const d = Math.hypot((t.X0 + t.X1) / 2 - x, (t.Y0 + t.Y1) / 2 - y);
+      if (d < bd) { bd = d; best = t; }
+    }
+    return best && { X0: best.X0, X1: best.X1, Y0: best.Y0, Y1: best.Y1, z: (best.zFront + best.zBase) / 2 };
+  };
   // right button: a grenade lobbed to the point under the sight, going off where it lands
   game.secondary = (c) => {
     const T = c.target, hx = c.x, hy = c.y, hz = c.z - 2;
@@ -172,6 +187,7 @@ function main() {
       fuse: tf + 0.6, contact: true, energy: destruct.grenade.energy, radius: destruct.grenade.radius });
     game.cameraHit({ shake: 0.06, zoom: 0.01 });
   };
+  const dress = attachDress(engine, game);      // the rooms dressed: things, life, light (src/life/dress.js)
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
   if (script && PICKS[script]) {
@@ -195,7 +211,7 @@ function main() {
   window.addEventListener('resize', layout);
 
   window.__azahar = {
-    engine, game, info, destruct, powers, gear,
+    engine, game, info, destruct, powers, gear, dress,
     /** draw calls / lonchas / CPU ms the player (puppet + shots + fill light) adds to the current frame */
     cost() {
       game.draw();
