@@ -102,7 +102,7 @@ export function createGame(engine, o = {}) {
       avatar.update(player, t);
       const free = !busy && rooms.phase !== 'entering';
       game.arsenal.update(dt, t, free);
-      weapon.update(dt, player, avatar, input, free && game.arsenal.active.carbine);
+      weapon.update(dt, player, avatar, input, free && !!game.arsenal.active.carbine);
       director.update(dt, t, { x: player.x, y: player.y, vx: player.vx, vy: player.vy, facing: player.facing,
         grounded: player.grounded, running: player.running, still: player.aim < 0.8 ? 0 : player.still, aiming: player.aim < player.tune.aimHold, z: rooms.z });
       director.pose(pose1);

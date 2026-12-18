@@ -5,9 +5,10 @@
 // Controls: A / D or arrows walk, Shift runs, Space / K jumps, J / X / mouse shoots, S / down crouches,
 //           W / up at a shop door goes in, S / down at the door comes out. Gamepad: stick, A, X / RT, B / LT.
 //           (dev) E = test explosion in front of the player. G / gamepad Y throws a grenade (src/destruct/game.js).
-//           ARSENAL (src/game/arsenal.js): 1..6 the POWERS (src/destruct/powers.js), 7 8 9 0 the physical weapons,
-//           the same digit again = the carbine; mouse wheel, Tab / Q, gamepad RB / LB walk the list; the trigger
-//           fires the active one. UP aims up, DOWN in the air aims down.
+//           ARSENAL (src/game/arsenal.js): 0 the carbine, 1..6 the POWERS (src/destruct/powers.js), 7 8 9 the
+//           physical weapons (src/game/physical.js), the wave and the saw on the wheel; the same digit again = the
+//           carbine; mouse wheel, Tab / Q, gamepad RB / LB walk the list; the trigger fires the active one. UP aims
+//           up, DOWN in the air aims down.
 //
 // URL parameters
 //   x=<world x>|door|door:<shop id>   start position (default 620; door = a little left of the bar's door)
@@ -130,10 +131,10 @@ function main() {
     bounds: { x0: x0 + 200, x1: x1 - 200 },
   });
   const destruct = attachDestruction(engine, game);     // the street breaks (bullets, grenades, explosions)
-  // the powers go into the arsenal (their own keys and HUD off: the arsenal picks and fires them)
-  const powers = attachPowers(engine, game, destruct, { keys: false, hud: false });
-  powers.list.forEach((pw, i) => game.arsenal.register({ id: 'poder' + (i + 1), key: pw.key, name: pw.name, glyph: pw.glyph, fire: () => powers.use(i + 1) }));
-  const gear = attachPhysicalWeapons(engine, game, destruct);   // 7 harpoon, 8 magnet, 9 hammer, 0 wave, (wheel) saw
+  // the powers register themselves in the arsenal (1..6; their own picker, keys and HUD stay off)
+  if (!game.arsenal) throw new Error('play: the game has no arsenal');
+  const powers = attachPowers(engine, game, destruct, { arsenal: true });
+  const gear = attachPhysicalWeapons(engine, game, destruct);   // 7 harpoon, 8 magnet, 9 hammer; wave and saw on the wheel
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
   if (script && PICKS[script]) {

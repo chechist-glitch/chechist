@@ -13,8 +13,8 @@
 //   game.arsenal.select('arpon' | index)   game.arsenal.next(+1 | -1)   game.arsenal.active   game.arsenal.list
 //
 // CONTROLS: the digit of an entry picks it (the same digit again goes back to the carbine); the mouse wheel, Tab
-// (next) and Q (previous), gamepad RB / LB walk the list. Keys agreed between the sessions: 1..6 the powers of
-// src/destruct/powers.js, 7 8 9 0 the physical weapons; more entries are reached with the wheel.
+// (next) and Q (previous), gamepad RB / LB walk the list. Keys agreed between the sessions: 0 the carbine, 1..6 the
+// powers of src/destruct/powers.js, 7 8 9 the physical weapons; more entries are reached with the wheel.
 // AIM: horizontal towards the facing; holding UP aims 55 degrees up, holding DOWN in the air 45 degrees down.
 // HUD: one line at the bottom left, the active entry lit (DOM, pointer-events none; hud: false hides it).
 
@@ -25,7 +25,7 @@ const AIM_UP = 55 * Math.PI / 180, AIM_DOWN = -45 * Math.PI / 180;
  * @param {{hud?: boolean}} [o]
  */
 export function createArsenal(game, o = {}) {
-  const list = [{ id: 'carabina', key: null, name: 'CARABINA', glyph: '銃', carbine: true }];
+  const list = [{ id: 'carabina', key: '0', name: 'CARABINA', glyph: '銃', carbine: true }];
   let active = 0, hud = null;
   const ctx = { game, aim: [1, 0], x: 0, y: 0, z: 0, facing: 1, t: 0 };
 
@@ -33,8 +33,8 @@ export function createArsenal(game, o = {}) {
     if (!hud) return;
     hud.innerHTML = list.map((w, i) => {
       const on = i === active;
-      const key = w.key === null || w.key === undefined ? '' : w.key + ' ';
-      return `<span style="padding:2px 6px;margin-right:3px;border:1px solid ${on ? '#ffd27a' : 'transparent'};color:${on ? '#fff3d6' : '#8a9a8a'};${on ? 'text-shadow:0 0 6px #ffb347;' : ''}">${key}${w.glyph || ''} ${w.name}</span>`;
+      const label = [w.key, w.glyph, w.name].filter((s) => s !== null && s !== undefined && s !== '').join(' ');
+      return `<span style="padding:2px 6px;margin-right:3px;border:1px solid ${on ? '#ffd27a' : 'transparent'};color:${on ? '#fff3d6' : '#8a9a8a'};${on ? 'text-shadow:0 0 6px #ffb347;' : ''}">${label}</span>`;
     }).join('');
   }
   if (o.hud !== false && typeof document !== 'undefined') {

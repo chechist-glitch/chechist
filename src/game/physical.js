@@ -13,8 +13,8 @@
 //                the scrap circles you as a ball; let go: the whole ball is thrown where you aim.
 //   9 槌 MAZO    hold to charge, let go to strike: what stands in front flies away in an arc, a charged blow goes
 //                through the wall behind.
-//   0 波 ONDA    a cone of air: stalls, bins and signs are swept down the street, the rubble is pushed, the rain is
-//                blown sideways and the windows burst one after the other along the facade.
+//     波 ONDA    (mouse wheel) a cone of air: stalls, bins and signs are swept down the street, the rubble is
+//                pushed, the rain is blown sideways and the windows burst one after the other along the facade.
 //     鋸 SIERRA  (mouse wheel) a spinning disc that bounces along the street, between the pavement and the facades,
 //                cutting everything it touches for three seconds.
 // Aim (arsenal.js): horizontal, UP = 55 degrees up, DOWN in the air = 45 degrees down.
@@ -276,7 +276,7 @@ export function attachPhysicalWeapons(engine, game, bridge) {
   const baseWind = scene.rain ? scene.rain.wind || 0 : 0;
   let gust = 0;
   const wave = {
-    id: 'onda', key: '0', name: 'ONDA', glyph: '波',
+    id: 'onda', key: null, name: 'ONDA', glyph: '波',
     fire(c) {
       if (waveCool > 0) return;
       waveCool = 0.8;
