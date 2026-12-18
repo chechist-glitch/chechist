@@ -58,7 +58,12 @@ export class Emitters {
       const em = list[i];
       const def = TYPES[em.type];
       if (!def) continue;
-      const pl = e.place(em.x, em.radius);
+      // (emitters of the game carry y and z: placed in depth, panned by their X on the screen)
+      let pl;
+      if (em.z !== undefined) {
+        const q = e.place3(em.x, em.y || 0, em.z, em.radius, 30);
+        pl = { gain: q.gain, pan: q.pan, u: Math.min(1, q.d / Math.max(1, em.radius)) };
+      } else pl = e.place(em.x, em.radius);
       const wanted = !em._removed && em.enabled !== false && em.gain > 0 && pl.u < 1;
       let v = em._voice;
       if (v && v.engine !== e) v = em._voice = null; // voice of another engine (cannot happen in practice)

@@ -35,6 +35,91 @@ git merge --no-edit claude/azahar-vida-1cc89d
 node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html --out dist/play.html --minify
 ```
 
+## Sonido (rama `claude/azahar-sonido`, 18-12-2026)
+
+El juego ya suena. Todo está sintetizado al cargar (sin ficheros de audio): unos 2 s de cálculo repartidos durante la
+pantalla de carga, y el HTML minificado crece unos 70 KB (de 1288 a 1356 KB). Arranca con el primer clic o tecla (también el de la pantalla de
+carga); con `audio=0` no hay sonido, y con `manual=1` tampoco salvo que se pida `audio=1`.
+
+**Qué suena:**
+- **Música propia y adaptativa** (`src/audio/score.js`): synthwave oscuro en re menor a 96 BPM. Tiene tres estados que
+  cambian siempre a compás: explorar (pad cálido, sub, arpegio con eco y el tema cada dos frases), tensión (pedal en re,
+  bajo en corcheas, hi-hats y golpes de hierro) y combate industrial (bajo en semicorcheas, bombo distorsionado y el pad
+  bombeando) sobre la cadencia andaluza Re–Do–Si♭–La. Si el combate llega a mitad de compás, mete un redoble de toms.
+  Las explosiones grandes llevan un golpe musical, y la música se aparta (ducking) debajo de ellas. Dentro de un local,
+  la música se filtra y baja para que mande la radio del local.
+- **Ambiente del cañón** (`canyon.js`): tráfico con efecto Doppler (exagerado para que se oiga a las velocidades de la calle),
+  motor, zumbido eléctrico o rotor según el modelo y siseo de ruedas en mojado, como mucho 4 coches a la vez. Además:
+  - coches voladores que cruzan por arriba;
+  - sirenas y megafonía lejanas con eco entre las torres;
+  - viento en los huecos (más fuerte en alto);
+  - zumbido de la ciudad;
+  - los neones, pantallas, aires acondicionados y máquinas expendedoras que hay de verdad cerca (los objetivos de
+    Destrucción). Se reutiliza un grupo fijo de emisores, y un neón reventado deja de sonar.
+  La lluvia y la ciudad lejana son las de antes (`ambience.js`).
+- **Locales** (`shops.js` y `radio.js`): cada local tiene su cama de sonido y su radio original:
+  - el bar: jazz, charla y vasos;
+  - los fideos: city pop, chisporroteo y vapor;
+  - los recreativos y el salón: chiptune, pitidos y monedas;
+  - la lavandería: tambores y radio;
+  - el club: techno; desde la calle solo retumba el bombo, y al entrar se abre;
+  - el súper: hilo musical y el pitido de la caja;
+  - el taller: rock y herramientas;
+  - las cápsulas, la clínica y la farmacia: ambient y monitores.
+  Desde la calle se oyen tapados y más fuerte en la puerta. Al entrar, la calle se tapa (paso bajo) y la sala suena con su
+  propia reverb según su tamaño. Las salas de las plantas tapan la calle igual.
+- **Efectos** (`bank.js`, unos 80 sonidos con variaciones):
+  - pasos según el suelo: asfalto mojado, charco, metal, azulejo, madera e interior;
+  - saltos, voltereta, aterrizaje, rodada, deslizamiento, derrape, rebote en pared, agarrarse, escalar y subir a pulso;
+  - la carabina (con casquillos y eco de las torres), arpón, imán, mazo, onda y sierra;
+  - los 13 poderes;
+  - granada: lanzamiento, botes y explosión, cerca o lejos y con retardo por la distancia;
+  - escombros que caen;
+  - golpes y roturas por material: ladrillo, hormigón, madera, cristal, metal, chapa, neón (estalla y sisea el gas),
+    tela, cables con chispas, hielo, y fuego que crepita;
+  - interfaz: menú radial (el mundo se frena), opciones y selección de arma.
+
+**Cómo se engancha** (`src/audio/bridge.js`, solo escucha; no cambia nada del juego):
+- los eventos del bus (`step`, `jump`, `land`, `slide`, `grab`, `mantle`, `shoot`, `impact`, `explode`, `enter` y `exit`);
+- los de Destrucción (`break`, `pop`, `ignite` y `bounce`);
+- las armas del arsenal, envolviendo su `fire`, `hold` y `release`.
+
+Cada fotograma lee:
+- el oyente: el jugador, con su altura y la profundidad del plano por el que anda;
+- la X de la cámara (para el panorama);
+- si está dentro de un local;
+- la cámara lenta (`game.loop.timeScale`): el mundo baja de tono y se filtra, la música no;
+- el REVEAL, que abre la mezcla;
+- la lluvia y el viento: de `engine.weather` o `game.weather` si existen (la futura rama de clima), y si no de `scene.rain`;
+- un medidor de peligro que decide el estado de la música.
+
+Espacio: panorama por la X en pantalla, atenuación por distancia, y lo más hondo sale más filtrado y con más reverb. Como
+mucho 36 voces de efectos, con tope por sonido; se roban las más flojas y el mismo sonido dos veces en 20 ms se funde.
+La pestaña oculta silencia (el contexto se suspende).
+
+**Opciones:** en la pestaña Sonido hay volumen, música, efectos, ambiente y silencio.
+
+**Medidas:**
+- en el juego de verdad (Chromium sin pantalla): carga y suena sin errores, y el puente cuesta 0,05 ms por fotograma;
+- todo el audio renderizado sin tarjeta cuesta un 30–40 % de un núcleo de esta máquina en la nube (las reverbs de
+  convolución eran casi la mitad: se quitó la sala propia de la música). En un PC de sobremesa debería costar bastante
+  menos, pero falta medirlo allí;
+- pico de las mezclas entre −6 y −7 dBFS, sin saturar.
+
+**Ficheros de otros frentes tocados (aditivo):**
+- `src/ui/options.js`: acepta `o.audio`, y suma los deslizadores Efectos y Ambiente;
+- `src/dev/play_entry.js`: crea el audio antes de la carga, lo arranca al primer gesto y engancha el puente.
+
+**Pruebas:** `node src/dev/audio_mix.cjs [calle locales combate musica]` deja en `out/sonido/` el WAV, el MP3 y el
+espectrograma de cada escena (escenas guionizadas con los mismos eventos que el juego).
+
+**Pendiente:**
+- que el propietario lo escuche y diga qué cambiar;
+- el menú radial y la carabina tienen además su propio Web Audio (`wheel.js` y `weapon.js`: zumbido y silbido de balas),
+  que se podría pasar a este motor;
+- el murmullo de la gente va por locales y puestos, no sigue a los grupos uno a uno;
+- medir la CPU en un PC de verdad.
+
 ## Qué hay unido en la principal (18-12-2026)
 
 - **Calle y ciudad:**

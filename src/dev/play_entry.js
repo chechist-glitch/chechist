@@ -39,6 +39,7 @@
 //   formato=16:9|2.39:1|16:10|libre   res=540|720|900|1080|1440|0 (0 = native)   escalado=fsr|bicubic   nitidez=0..1
 //                      the display (src/engine/display.js; default 16:9, 900p, FSR 1; manual=1: libre and native)
 //   auto=0             no autoQuality (the internal resolution never drops by itself)
+//   audio=0            no sound (src/audio: it starts at the first click or key, the loading screen's included)
 //
 // window.__azahar = { engine, game, info, at(t) } ; at(t) advances the simulation to time t (never backwards),
 // draws that frame and returns engine.stats. window.__ready = true after the first frame (and once the loading screen
@@ -62,6 +63,8 @@ import { installGameLife } from '../life/game.js';
 import { buildCourse } from '../game/course.js';
 import { createLoader, IN_LOADER_WORKER, runLoaderScene } from '../ui/loader.js';
 import { createOptions } from '../ui/options.js';
+import { createAudio } from '../audio/audio.js';
+import { attachGameAudio } from '../audio/bridge.js';
 
 /** Weapon picks of the recorded scripts: [time, arsenal id]. */
 export const PICKS = {
@@ -130,10 +133,21 @@ async function main() {
   const stamps = params.get('loaderDebug') === '1' ? (window.__steps = []) : null;    // [ms, p, step] of every step
   const at = async (p, step) => { if (stamps) stamps.push([performance.now(), p, step]); if (loader) { loader.progress(p, step); await loader.breathe(); } };
   if (loader) await loader.ready;
-  try { await load(params, num, loader, at); } catch (e) { if (loader) loader.remove(); throw e; }
+  // the sound (src/audio): its assets are computed during the load, it starts at the first click or key (the loading
+  // screen's too: browsers only allow sound after a gesture); the game bridge is attached once the game exists
+  const audio = params.get('audio') === '0' || (params.get('manual') === '1' && params.get('audio') !== '1') ? null : createAudio({ seed: 7, game: true });
+  if (audio) {
+    audio.prepare().catch(() => {});
+    const wake = () => {
+      audio.start().then((ok) => { if (ok && !window.__azahar) audio.play('uiPick', { gain: 0.4, prio: 3 }); });
+      for (const t of ['pointerdown', 'keydown', 'touchend']) window.removeEventListener(t, wake, true);
+    };
+    for (const t of ['pointerdown', 'keydown', 'touchend']) window.addEventListener(t, wake, true);
+  }
+  try { await load(params, num, loader, at, audio); } catch (e) { if (loader) loader.remove(); throw e; }
 }
 
-async function load(params, num, loader, at) {
+async function load(params, num, loader, at, audio) {
   await at(0, 'engine');
   const app = document.getElementById('app') || document.body;
   const canvas = document.createElement('canvas');
@@ -279,7 +293,9 @@ async function load(params, num, loader, at) {
   });
   // the options menu (src/ui/options.js): the saved settings apply now, before the GPU warm-up; Esc once the game runs
   // (options=0: none; manual=1: the saved settings are not read, the captures stay the same)
-  const options = params.get('options') === '0' ? null : createOptions(engine, game, { storage: params.get('manual') !== '1', display });
+  const options = params.get('options') === '0' ? null : createOptions(engine, game, { storage: params.get('manual') !== '1', display, audio: audio || undefined });
+  // the sound of the game (src/audio/bridge.js): it listens to the bus, the destruction and the arsenal
+  const sound = audio ? attachGameAudio(audio, { engine, game, destruct, info, options }) : null;
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
   if (script && PICKS[script]) {
@@ -291,7 +307,7 @@ async function load(params, num, loader, at) {
   });
 
   window.__azahar = {
-    engine, game, info, destruct, powers, gear, dress, life, options, display,
+    engine, game, info, destruct, powers, gear, dress, life, options, display, audio, sound,
     /** draw calls / lonchas / CPU ms the player (puppet + shots + fill light) adds to the current frame */
     cost() {
       game.draw();

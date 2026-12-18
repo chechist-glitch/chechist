@@ -6,7 +6,7 @@ import { clamp, smoothstep, xerp } from './dsp.js';
 
 /** Output level of the whole rain bed and of the city bed (linear). */
 const RAIN_GAIN = 0.36;
-const CITY_GAIN = 0.42;
+const CITY_GAIN = 0.3;
 
 export class Ambience {
   /** @param {import('./engine.js').Engine} engine */

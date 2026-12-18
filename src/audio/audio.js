@@ -22,6 +22,7 @@ import { Engine, BUS_NAMES } from './engine.js';
 import { EMITTER_TYPES } from './emitters.js';
 import { ONE_SHOTS } from './sfx.js';
 import { DEFAULT_BPM } from './music.js';
+import { Score } from './score.js';
 
 export { EMITTER_TYPES, ONE_SHOTS, BUS_NAMES };
 
@@ -34,7 +35,8 @@ export const DEFAULT_RADIUS = {
 export const TRIM_NAMES = ['ambience', 'emitters', 'sfx', 'music', 'rain', 'city', 'pad', 'sub', 'keys', 'bed'];
 
 /** Methods a renderOffline() script may call. */
-const SCRIPTABLE = ['setListener', 'setMuted', 'setVolume', 'setRain', 'setShelter', 'setMusic', 'setBusVolume', 'trigger'];
+const SCRIPTABLE = ['setListener', 'setMuted', 'setVolume', 'setRain', 'setShelter', 'setMusic', 'setBusVolume', 'trigger',
+  'setListener3', 'setView', 'setSpace', 'play', 'hit', 'setShops', 'setInsideShop', 'setWorld'];
 
 /**
  * A positional sound source in the street. The fields below are live: assign to them at any time (every frame
@@ -160,7 +162,10 @@ const clamp01 = (v) => (v > 0 ? (v < 1 ? +v : 1) : 0);
 
 /** @returns {AudioState} */
 function makeState() {
-  return { rain: 0.7, shelter: 0, music: 0.8, muted: false, volume: 1, listenerX: 0, emitters: [], bus: {} };
+  return { rain: 0.7, shelter: 0, music: 0.8, muted: false, volume: 1, listenerX: 0, emitters: [], bus: {},
+    // the game (bridge.js): the listener in depth, the camera, the space, the music's state
+    listenerY: 0, listenerZ: 0, camX: undefined, viewHalfW: 700, inside: 0, slow: 0, reveal: 0, duck: 0, combat: 0, tension: 0, wind: 0,
+    shops: null, insideShop: null, world: null };
 }
 
 /**
@@ -191,6 +196,8 @@ function makeEmitter(state, o) {
     },
   };
   if (o.muffle !== undefined) em.muffle = +o.muffle;
+  if (o.y !== undefined) em.y = +o.y;
+  if (o.z !== undefined) em.z = +o.z;
   if (known) state.emitters.push(em);
   return em;
 }
@@ -217,6 +224,22 @@ function makeControls(state, engine) {
       if (!e || !e.started || state.muted || !e.canSchedule()) return false;
       return e.sfx.trigger(name, opts);
     },
+    // ---- the game (bridge.js)
+    setListener3(x, y, z) { if (Number.isFinite(+x)) state.listenerX = +x; state.listenerY = +y || 0; state.listenerZ = +z || 0; },
+    setView(camX, halfW) { state.camX = +camX; if (halfW > 0) state.viewHalfW = +halfW; },
+    setSpace(o) { for (const k of ['inside', 'slow', 'reveal', 'duck', 'combat', 'tension', 'wind']) if (o && o[k] !== undefined) state[k] = clamp01(o[k]); },
+    setShops(slots) { state.shops = slots || null; },
+    setInsideShop(id, k) { state.insideShop = id ? { id, k: clamp01(k) } : null; },
+    setWorld(w) { state.world = w || null; },
+    play(name, o) {
+      const e = engine();
+      return !!(e && e.started && e.fxPlayer && e.fxPlayer.play(name, o || {}));
+    },
+    loop(name, o) {
+      const e = engine();
+      return e && e.started && e.fxPlayer ? e.fxPlayer.loop(name, o || {}) : { set() {}, stop() {}, alive: false };
+    },
+    hit(k) { const e = engine(); if (e && e.started && e.music && e.music.hit) e.music.hit(k); },
   };
 }
 
@@ -235,6 +258,9 @@ export function createAudio(opts = {}) {
   const seed = (Number.isFinite(+opts.seed) ? +opts.seed : 1) >>> 0;
   const panWidth = opts.panWidth > 0 ? +opts.panWidth : 180;
   const bpm = opts.bpm > 0 ? Math.max(40, Math.min(120, +opts.bpm)) : DEFAULT_BPM;
+  // opts.game: the game's sound (the score, the canyon, the shops, the sample bank); otherwise the first street's
+  const eng = (o) => Object.assign({ seed, panWidth, bpm }, opts.game ? { game: true, Score, bpm: opts.bpm } : {}, o);
+  const assetOpts = opts.game ? undefined : { bank: false };
   const state = makeState();
   const hasDoc = typeof document !== 'undefined';
   const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -336,10 +362,10 @@ export function createAudio(opts = {}) {
     }
     const context = ctx;
     startPromise = (async () => {
-      const assets = await buildAssets(context.sampleRate, seed, pause);
+      const assets = await buildAssets(context.sampleRate, seed, pause, assetOpts);
       if (disposed) return false;
       assetsMs = assets.buildMs;
-      engine = new Engine(context, assets, state, { seed, panWidth, bpm });
+      engine = new Engine(context, assets, state, eng({}));
       engine.start(context.currentTime + 0.06);
       started = true;
       listen(true);
@@ -358,7 +384,7 @@ export function createAudio(opts = {}) {
   function prepare(sampleRate) {
     const rate = sampleRate > 0 ? +sampleRate : 48000;
     if (!ctx) preparedRate = rate;
-    return buildAssets(rate, seed, pause).then(() => {});
+    return buildAssets(rate, seed, pause, assetOpts).then(() => {});
   }
 
   function musicInfo() {
@@ -386,23 +412,22 @@ export function createAudio(opts = {}) {
     const dur = Math.max(0.1, +seconds || 1);
     const octx = new OAC(2, Math.ceil(dur * sampleRate), sampleRate);
     const t0 = clock();
-    const assets = await buildAssets(sampleRate, seed);
+    const assets = await buildAssets(sampleRate, seed, undefined, assetOpts);
     const spent = clock() - t0 > 2 ? assets.buildMs : 0;
 
     // a private copy of the current settings and emitters
     /** @type {AudioState} */
-    const st = {
-      rain: state.rain, shelter: state.shelter, music: state.music, muted: state.muted, volume: state.volume,
-      listenerX: state.listenerX, emitters: [], bus: Object.assign({}, state.bus),
-    };
+    const st = Object.assign(makeState(), state, { emitters: [], bus: Object.assign({}, state.bus) });
     for (const em of state.emitters) if (!em._removed) makeEmitter(st, em);
     /** @type {Engine | null} */
     let off = null;
     const api = makeControls(st, () => off);
-    off = new Engine(octx, assets, st, { seed, offline: true, debug: !!o.debug, panWidth, bpm });
+    off = new Engine(octx, assets, st, eng({ offline: true, debug: !!o.debug }));
 
     const named = new Map();
     const apply = (call) => {
+      // a function: (controls, engine) => ... (the tests drive the engine directly)
+      if (typeof call === 'function') { call(api, off); return; }
       if (!Array.isArray(call)) return;
       const name = call[0];
       const a = call[1];
@@ -420,7 +445,7 @@ export function createAudio(opts = {}) {
       } else if (SCRIPTABLE.indexOf(name) >= 0) api[name](a, call[2]);
       else if (typeof console !== 'undefined') console.warn('[audio] renderOffline: unknown call ' + name);
     };
-    const entries = (script || []).map((e, i) => ({ t: Math.max(0, +e.t || 0), call: e.call, i }));
+    const entries = (script || []).map((e, i) => ({ t: Math.max(0, +e.t || 0), call: e.fn || e.call, i }));
     entries.sort((p, q) => p.t - q.t || p.i - q.i);
 
     // virtual time: the engine is ticked 30 times per (virtual) second, exactly as update() does live, and
@@ -492,6 +517,17 @@ export function createAudio(opts = {}) {
     setBusVolume: controls.setBusVolume,
     addEmitter: controls.addEmitter,
     trigger: controls.trigger,
+    setListener3: controls.setListener3,
+    setView: controls.setView,
+    setSpace: controls.setSpace,
+    setShops: controls.setShops,
+    setInsideShop: controls.setInsideShop,
+    setWorld: controls.setWorld,
+    play: controls.play,
+    loop: controls.loop,
+    hit: controls.hit,
+    /** the live engine (null before start): for the game bridge and the tests */
+    get engine() { return engine; },
     musicInfo,
     stats,
     renderOffline,

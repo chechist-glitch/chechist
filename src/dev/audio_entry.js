@@ -549,7 +549,217 @@ async function live() {
   say(`LIVE disposed: ${JSON.stringify(audio.stats())}`);
 }
 
-(only === 'live' ? live() : offline()).then(
+// ================================================================================================ THE GAME'S SOUND
+// only=game:<scene>  (calle | locales | combate | musica): the game's engine (createAudio({ game: true }): the score, the
+// canyon, the shops, the sample bank) rendered offline along a scripted minute of play. The scripts stand in for the
+// game: the same events and the same danger meter as src/audio/bridge.js. window.__wav = base64 WAV of the render.
+// Extra parameters: seconds, music, rain, busmute=sfx,ambience,... (trims to 0), trace=1 (nodes made, by maker).
+// All four scenes to WAV + MP3 + report in out/sonido/:  node src/dev/audio_mix.cjs [scene ...]
+
+/** fake road vehicles on the loop of life/traffic.js (positions are pure functions of time, as there) */
+function fakeCars(t) {
+  const L = [-1100, 2800], span = L[1] - L[0];
+  const lanes = [
+    { model: 'sedan', z: -72, dir: 1, speed: 155, phase: 1500 },
+    { model: 'truck', z: -72, dir: 1, speed: 155, phase: 300 },
+    { model: 'coupe', z: -72, dir: 1, speed: 155, phase: 3300, o: { neon: true } },
+    { model: 'kei', z: -40, dir: -1, speed: 140, phase: 2600 },
+    { model: 'van', z: -40, dir: -1, speed: 140, phase: 900 },
+    { model: 'hover', z: -56, dir: 1, speed: 230, phase: 200 },
+  ];
+  return lanes.map((v) => {
+    const d = (v.speed * t + v.phase) % span;
+    return { ...v, name: v.model + v.phase, layer: { z: v.z }, X: v.dir > 0 ? L[0] + d : L[0] + span - d };
+  });
+}
+/** fake humming things of the street (destruction targets) */
+const FAKE_TARGETS = [
+  { kind: 'sign', name: 'rotulo-bar', X0: 1330, X1: 1420, Y0: 110, Y1: 140, zBase: 36, zFront: 30 },
+  { kind: 'sign', name: 'neon-fideos', X0: 1100, X1: 1180, Y0: 100, Y1: 130, zBase: 36, zFront: 30 },
+  { kind: 'sign', name: 'neon-club', X0: 1540, X1: 1600, Y0: 120, Y1: 170, zBase: 36, zFront: 30 },
+  { kind: 'sign', name: 'luminoso', X0: 640, X1: 700, Y0: 140, Y1: 220, zBase: 30, zFront: 24 },
+  { kind: 'screen', name: 'pantalla-anuncio', X0: 820, X1: 980, Y0: 200, Y1: 300, zBase: 60, zFront: 56 },
+  { kind: 'prop', name: 'aire-acondicionado', X0: 760, X1: 790, Y0: 160, Y1: 180, zBase: 34, zFront: 30 },
+  { kind: 'prop', name: 'aire-acondicionado', X0: 1250, X1: 1280, Y0: 180, Y1: 200, zBase: 34, zFront: 30 },
+  { kind: 'prop', name: 'expendedora', X0: 880, X1: 910, Y0: 0, Y1: 60, zBase: 20, zFront: 10 },
+];
+const FAKE_SHOPS = [
+  { id: 'shop4', kind: 'fideos', x0: 1060, x1: 1270, doorX: 1180, doorW: 40, size: 'mediano' },
+  { id: 'shop6', kind: 'bar', x0: 1300, x1: 1510, doorX: 1320, doorW: 40, size: 'mediano' },
+  { id: 'shop7', kind: 'club', x0: 1520, x1: 1612, doorX: 1550, doorW: 30, size: 'pequeno' },
+  { id: 'shop8', kind: 'recreativos', x0: 1700, x1: 2080, doorX: 1880, doorW: 50, size: 'ancho' },
+];
+
+/** a scripted minute of play: events on a timeline, the listener's path, the danger meter of bridge.js */
+function gameScene(name) {
+  const ev = [], marks = [];
+  const at = (t, fn) => ev.push({ t, fn });
+  const mark = (t, label) => marks.push({ t, label });
+  let seconds = 30, title = name, path = (t) => 700, inside = () => [null, 0], music = 0.6, rain = 0.7;
+  const kicks = [];          // [t, danger, duck]
+  const shoot = (t, x, y, z, mat, hx) => {
+    at(t, (a) => { a.play('gun', { x, y: y + 30, z, gain: 0.85, pitch: 0.04, prio: 3, echo: 0.45, wet: 0.35, near: 300 });
+      a.play('casing', { x: x - 10, y, z, gain: 0.25, delay: 0.32 + 0.1 * Math.random(), prio: 0, near: 200 }); });
+    at(t + 0.03, (a) => a.play(mat, { x: hx, y: y + 40, z: z + 10, gain: 0.45, prio: 1 }));
+    kicks.push([t, 0.08, 0]);
+  };
+  const burst = (t0, n, x, mats, hx) => { for (let i = 0; i < n; i++) shoot(t0 + i * 0.11, x, 0, 0, mats[i % mats.length], hx + 8 * (i % 3)); };
+  const boom = (t, x, y, z, E, lx) => {
+    const d = Math.abs(x - lx), big = Math.min(1.3, E / 110), near = Math.max(0, 1 - d / 1600);
+    const q = { x, y, z, radius: 4200, near: 310, travel: true, prio: 3 };
+    at(t, (a) => {
+      if (d < 1400) a.play('boom', { ...q, gain: 0.95 * big, rate: 1.06 - 0.18 * Math.min(1, E / 200), echo: 0.55, wet: 0.5 });
+      a.play('boomFar', { ...q, gain: (d < 1400 ? 0.45 : 0.9) * big, rate: 0.95, echo: 0.8, wet: 0.8, radius: 9000 });
+      if (E >= 60) a.play('debris', { ...q, gain: 0.55 * big, delay: 0.2, prio: 1 });
+      if (E >= 120) a.play('debris', { ...q, gain: 0.4 * big, delay: 0.7, prio: 0, x: x + 40 });
+      if (E >= 90 && d < 1500) a.hit(Math.min(1, big * (0.5 + 0.5 * near)));
+    });
+    kicks.push([t, 0.25 + 0.35 * big * near, Math.min(1, 0.4 + 0.6 * big) * (0.4 + 0.6 * near)]);
+  };
+  const brk = (t, name, x, y, z, g = 0.6) => at(t, (a) => a.play(name, { x, y, z, gain: g, prio: 1, pitch: 0.08 }));
+  const steps = (t0, t1, every, surface, run) => { for (let t = t0; t < t1; t += every) at(t, (a, e) => a.play(typeof surface === 'function' ? surface(t) : surface, { x: e.state.listenerX, y: 0, z: e.state.listenerZ, gain: run ? 0.55 : 0.38, rate: run ? 1.04 : 1, pitch: 0.06, prio: 1, near: 200, room: !!e.state.insideShop && e.state.insideShop.k > 0.5 })); };
+  const wet = (t) => (Math.sin(path(t) * 0.031) + Math.sin(path(t) * 0.0123 + 1.7) > 1.25 ? 'stepPuddle' : 'stepWet');
+
+  if (name === 'calle') {
+    title = 'la calle con lluvia y tráfico (caminando de x 560 a 900)';
+    seconds = 32; rain = 0.75; music = 0.5;
+    path = (t) => 560 + Math.min(340, Math.max(0, t - 2) * 13);
+    steps(2.2, 28, 0.52, wet, false);
+    at(6, (a, e) => e.canyon.flyover(e.now() + 0.05)); mark(6, 'coche volador');
+    at(13, (a, e) => e.canyon.siren(e.now() + 0.05)); mark(13, 'sirena');
+    at(19, (a, e) => e.canyon.announce(e.now() + 0.05)); mark(19, 'megafonía');
+    at(24, (a, e) => e.canyon.flyover(e.now() + 0.05));
+    at(26, (a) => a.trigger('thunder', { distance: 0.45 })); mark(26, 'trueno');
+  } else if (name === 'locales') {
+    title = 'entrar en el bar y en el club';
+    seconds = 40; rain = 0.6; music = 0.5;
+    path = (t) => (t < 4 ? 1220 + t * 25 : t < 5 ? 1320 : t < 15 ? 1320 + Math.sin((t - 5) * 0.4) * 30 : t < 16 ? 1320
+      : t < 20 ? 1320 + (t - 16) * 57 : t < 33 ? 1548 + Math.sin((t - 20) * 0.5) * 12 : 1548 + (t - 33) * 30);
+    inside = (t) => (t >= 5 && t < 15.6 ? ['shop6', Math.min(1, (t - 5) / 0.7, (15.6 - t) / 0.6)] : t >= 21 && t < 33.6 ? ['shop7', Math.min(1, (t - 21) / 0.8, (33.6 - t) / 0.6)] : [null, 0]);
+    steps(0.2, 4, 0.5, wet); steps(5.6, 14.5, 0.7, 'stepWood'); steps(16.2, 20, 0.5, wet); steps(21.8, 32.5, 0.8, 'stepIn'); steps(34, 40, 0.5, wet);
+    at(4.8, (a) => a.trigger('door', { x: 1320, gain: 0.5, creak: false })); mark(5, 'entra al bar');
+    at(15.5, (a) => a.trigger('door', { x: 1320, gain: 0.4, creak: false })); mark(15.6, 'sale');
+    mark(17, 'el club desde la calle');
+    at(20.8, (a) => a.trigger('door', { x: 1550, gain: 0.5, creak: false })); mark(21, 'entra al club');
+    mark(33.6, 'sale');
+  } else if (name === 'combate') {
+    title = 'tiroteo, granada, meteorito y destrucción';
+    seconds = 36; rain = 0.5; music = 0.6;
+    path = () => 700;
+    burst(1.0, 6, 700, ['hitConcrete', 'hitBrick', 'hitConcrete'], 860); mark(1, 'ráfaga');
+    burst(2.6, 5, 700, ['hitMetal', 'hitSheet'], 820);
+    burst(3.9, 4, 700, ['hitGlass'], 900);
+    brk(4.2, 'shatter', 900, 60, 20); brk(4.25, 'clatter', 905, 40, 20, 0.3);
+    brk(5.0, 'pop', 670, 180, 26, 0.7); at(5.05, (a) => a.play('hiss', { x: 670, y: 180, z: 26, gain: 0.35 })); mark(5, 'neón');
+    at(6.0, (a) => a.play('throw', { x: 700, y: 40, z: 0, gain: 0.35, rate: 1.2 })); mark(6, 'granada');
+    at(6.6, (a) => a.play('bounce', { x: 860, y: 10, z: 20, gain: 0.55 })); at(6.95, (a) => a.play('bounce', { x: 880, y: 10, z: 22, gain: 0.45 }));
+    boom(7.5, 890, 10, 20, 100, 700); brk(7.6, 'crumble', 900, 40, 30, 0.7); brk(7.7, 'shatter', 860, 90, 30, 0.6); brk(7.8, 'splinter', 930, 30, 25, 0.5); brk(8.0, 'clatter', 870, 20, 25, 0.5);
+    burst(9.5, 8, 700, ['hitConcrete', 'hitWood'], 760);
+    at(11.5, (a) => a.play('harpoon', { x: 700, y: 40, z: 0, gain: 1 })); at(11.8, (a) => a.play('clank', { x: 820, y: 90, z: 20, gain: 0.7 })); mark(11.5, 'arpón');
+    at(13.0, (a) => a.play('fall', { x: 980, y: 300, z: 60, gain: 0.9, prio: 2, radius: 2600 })); mark(13, 'meteorito');
+    boom(15.2, 980, 0, 60, 170, 700); brk(15.3, 'crumble', 980, 40, 60, 0.9); brk(15.4, 'shatter', 940, 120, 40, 0.8); brk(15.5, 'pop', 1000, 160, 36, 0.6); brk(15.6, 'snap', 960, 220, 40, 0.5); brk(15.9, 'rip', 1010, 80, 40, 0.5);
+    at(15.2, (a) => a.setSpace({ reveal: 0.8 })); at(17.4, (a) => a.setSpace({ reveal: 0 })); mark(15.2, 'reveal');
+    at(18.5, (a) => a.play('stomp', { x: 700, y: 0, z: 0, gain: 1, prio: 2 })); mark(18.5, 'pisotón');
+    brk(18.8, 'shatter', 760, 70, 30, 0.6); brk(19, 'shatter', 640, 80, 30, 0.5);
+    at(20.5, (a) => a.play('zap', { x: 780, y: 180, z: 30, gain: 0.8 })); at(20.75, (a) => a.play('zap', { x: 850, y: 160, z: 30, gain: 0.7 }));
+    at(20.95, (a) => a.play('strike', { x: 820, y: 200, z: 30, gain: 0.9 })); brk(21.1, 'pop', 820, 200, 30, 0.7); mark(20.5, 'tormenta');
+    at(23, (a, e) => { a.loopFire = a.loop('fire', { x: 880, y: 10, z: 20, gain: 0.9, radius: 900 }); }); mark(23, 'fuego');
+    boom(24.5, 2600, 0, 200, 140, 700); mark(24.5, 'explosión lejana');
+    burst(26, 6, 700, ['hitConcrete'], 840);
+    at(31, (a) => { if (a.loopFire) a.loopFire.stop(2); });
+  } else if (name === 'musica') {
+    title = 'la música: explorar, tensión, combate y vuelta a la calma';
+    seconds = 44; rain = 0.5; music = 0.85;
+    path = () => 700;
+    burst(13, 4, 700, ['hitConcrete'], 860); mark(13, 'tiros');
+    burst(15, 6, 700, ['hitConcrete', 'hitMetal'], 860);
+    boom(17.4, 900, 10, 20, 120, 700); mark(17.4, 'explosión');
+    burst(19, 8, 700, ['hitConcrete'], 860); burst(21.5, 8, 700, ['hitBrick'], 860); boom(24, 980, 0, 60, 150, 700); burst(26, 6, 700, ['hitConcrete'], 840);
+    mark(30, 'calma');
+  }
+  // the timeline of the bridge, every 1/30 s: listener, inside, danger meter -> combat / tension, duck
+  const script = [];
+  script.push({ t: 0, fn: (a, e) => {
+    a.setRain(num('rain', rain)); a.setMusic(num('music', music)); a.setVolume(0.7);
+    if (params.has('busmute')) for (const b of params.get('busmute').split(',')) a.setBusVolume(b, 0);
+    a.setWorld({ vehicles: () => fakeCars(e.now()), targets: () => FAKE_TARGETS, addEmitter: (q) => a.addEmitter(q) });
+    a.setShops(FAKE_SHOPS);
+  } });
+  for (const x of ev) script.push({ t: x.t, fn: x.fn });
+  kicks.sort((p, q) => p[0] - q[0]);
+  let danger = 0, duck = 0, ki = 0;
+  for (let t = 0; t < seconds; t += 1 / 30) {
+    while (ki < kicks.length && kicks[ki][0] <= t) { danger = Math.min(1.6, danger + kicks[ki][1]); duck = Math.max(duck, kicks[ki][2]); ki++; }
+    danger = Math.max(0, danger - (1 / 30) * (danger > 0.8 ? 0.12 : 0.08));
+    duck = Math.max(0, duck - (1 / 30) * 0.8);
+    const [id, k] = inside(t), d = danger, du = duck, x = path(t), tt = t;
+    script.push({ t: tt, fn: (a) => {
+      a.setListener3(x, 0, id && k > 0.5 ? 40 : 0);
+      a.setView(x + 60, 520);
+      a.setInsideShop(id, k);
+      a.setShelter(id ? k : 0);
+      a.setSpace({ inside: id ? k : 0, combat: Math.min(1, d), tension: Math.min(1, d * 2.2), duck: du });
+    } });
+  }
+  return { title, seconds, script, marks };
+}
+
+/** 16-bit stereo WAV, base64 */
+function wavBase64(L, R, sr) {
+  const n = L.length, buf = new ArrayBuffer(44 + n * 4), v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+  v.setUint16(22, 2, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, n * 4, true);
+  for (let i = 0; i < n; i++) {
+    v.setInt16(44 + i * 4, Math.max(-1, Math.min(1, L[i])) * 32767, true);
+    v.setInt16(46 + i * 4, Math.max(-1, Math.min(1, R[i])) * 32767, true);
+  }
+  const bytes = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+async function gameOffline() {
+  const name = only.slice(5);
+  const audio = createAudio({ seed: 7, game: true });
+  const sc = gameScene(name);
+  if (params.has('seconds')) sc.seconds = num('seconds', sc.seconds);
+  const sr = num('sr', 48000);
+  // ?trace=1: count the source nodes made, by the function that made them
+  if (params.get('trace') === '1') {
+    const count = window.__made = {};
+    for (const k of ['createOscillator', 'createBufferSource', 'createConvolver', 'createBiquadFilter', 'createGain']) {
+      const f = OfflineAudioContext.prototype[k] || BaseAudioContext.prototype[k];
+      BaseAudioContext.prototype[k] = function (...a) { const st = (new Error().stack || '').split('\n')[2] || ''; const key = k + ' ' + st.trim().slice(3, 60); count[key] = (count[key] || 0) + 1; return f.apply(this, a); };
+    }
+  }
+  // the assets first (their time is the load's, not the render's)
+  const ta = performance.now();
+  await audio.prepare(sr);
+  const assetsMs = performance.now() - ta;
+  const t0 = performance.now();
+  const res = await audio.renderOffline(sc.seconds, sc.script, { sampleRate: sr, debug: true });
+  const ms = performance.now() - t0;
+  const L = res.left, R = res.right;
+  const stats = computeStats(L, R, sr);
+  drawReport(makeCanvas(), L, R, sr, { title: `${name} - ${sc.title}`, stats, t0: 0, marks: sc.marks });
+  say(`GAME ${name}: ${sc.seconds} s rendered in ${ms.toFixed(0)} ms = ${(100 * ms / 1000 / sc.seconds).toFixed(1)} % of one core (offline, all modules), assets ${assetsMs.toFixed(0)} ms`);
+  say(formatStats(stats, name));
+  let pk = 0, nan = 0;
+  for (let i = 0; i < L.length; i++) { const a = Math.abs(L[i]), b = Math.abs(R[i]); if (!(a <= 4) || !(b <= 4)) nan++; if (a > pk) pk = a; if (b > pk) pk = b; }
+  say(`SAFETY peak ${(20 * Math.log10(pk + 1e-12)).toFixed(2)} dBFS, bad samples ${nan}`);
+  const src = sourceStats(res.log.sources, sc.seconds);
+  say(`SOURCES max ${src.max} at ${src.tMax.toFixed(1)} s, mean ${src.mean.toFixed(1)}, total ${src.total}`);
+  const sections = {};
+  for (const c of res.log.chords) sections[c.section] = (sections[c.section] || 0) + 1;
+  say(`MUSIC bars by state: ${JSON.stringify(sections)}; first combat bar at ${(res.log.chords.find((c) => c.section === 'combat') || { t: -1 }).t.toFixed(2)} s`);
+  if (window.__made) say('MADE ' + Object.entries(window.__made).sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, v]) => v + ' ' + k).join('\n'));
+  window.__wav = wavBase64(L, R, sr);
+}
+
+(only === 'live' ? live() : only.startsWith('game:') ? gameOffline() : offline()).then(
   () => { window.__ready = true; },
   (err) => {
     console.error('AUDIO ENTRY FAILED: ' + (err && err.stack ? err.stack : err));

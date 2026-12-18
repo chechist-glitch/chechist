@@ -22,7 +22,9 @@
 //                         tilt (the fall-off towards the top), bokehShape
 //   CLIMA    weather preset, rain, wind, fog (0 .. max); the hour 21:00 .. 06:00 (sky, ambient, haze colours)
 //   SONIDO   volume, music, mute: the synthesised sound of the street (src/audio, started at the first click or key)
-//            and the whistle of the bullets that fly by the camera (game.weapon.volume)
+//            and the whistle of the bullets that fly by the camera (game.weapon.volume); effects and ambience (bus
+//            trims of src/audio: sfx; ambience + emitters). o.audio: the game's audio object (src/audio/bridge.js drives
+//            it every frame; then this menu only sets its levels)
 
 import { createAudio } from '../audio/audio.js';
 import * as DIRECTOR from '../game/director.js';
@@ -61,7 +63,7 @@ const CAM_LABELS = { mode: 'Cámara', zoom: 'Distancia', fisheye: 'Ojo de pez', 
 /**
  * @param {Object} engine  createEngine(...)
  * @param {Object} game    createGame(...) (director, player, rooms, cameraHit)
- * @param {{storage?: boolean, display?: Object}} [o]  storage: false neither reads nor saves the settings;
+ * @param {{storage?: boolean, display?: Object, audio?: Object}} [o]  storage: false neither reads nor saves the settings;
  *        display: attachDisplay(...) (src/engine/display.js); without it there is no Pantalla tab
  */
 export function createOptions(engine, game, o = {}) {
@@ -83,7 +85,7 @@ export function createOptions(engine, game, o = {}) {
     blur: post.dof ?? 1, bokehSize: post.bokehSize ?? 1.3, bokeh: 1 - ((post.bokehThreshold ?? 0.6) - 0.15) / 0.8,
     nearBokeh: post.nearBokeh ?? 4, tilt: post.tilt ?? 0.01, shape: post.bokehShape || 'square',
     weather: 'rain', rain: scene.rain.intensity ?? 0.32, wind: scene.rain.wind ?? 0.1, fog: fogV, hour: 24,
-    volume: 0.7, music: 0.6, mute: false,
+    volume: 0.7, music: 0.6, mute: false, sfxVol: 0.8, ambVol: 0.8,
   };
   for (const q of camOpts) DEFAULTS['cam:' + q.key] = dir.get(q.key);
   if (display) {
@@ -99,6 +101,7 @@ export function createOptions(engine, game, o = {}) {
   }
   let storm = values.weather === 'storm', bolt = 0, boltT = 6, thunderT = -1, audio = null, root = null, isOpen = false, raf = 0, last = 0;
   let tab = o.display ? 'pantalla' : 'imagen', listening = false;
+  if (o.audio) audio = o.audio;   // the game's audio: its levels follow the menu from now on
 
   // ---- applying a value
   const lerp3 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
@@ -165,6 +168,8 @@ export function createOptions(engine, game, o = {}) {
       case 'volume': if (audio) audio.setVolume(v); flyby(); break;
       case 'music': if (audio) audio.setMusic(v); break;
       case 'mute': if (audio) audio.setMuted(v); flyby(); break;
+      case 'sfxVol': if (audio) audio.setBusVolume('sfx', v / 0.8); break;
+      case 'ambVol': if (audio) { audio.setBusVolume('ambience', v / 0.8); audio.setBusVolume('emitters', v / 0.8); } break;
       default: break;
     }
     if (!quiet) { save(); refresh(); }
@@ -199,7 +204,7 @@ export function createOptions(engine, game, o = {}) {
       if (bolt === 0) applyHour(values.hour);
     }
     if (thunderT > 0 && (thunderT -= dt) <= 0 && audio && audio.started) audio.trigger('thunder', { distance: 0.3 + Math.random() * 0.5 });
-    if (audio && audio.started) {
+    if (audio && audio.started && !o.audio) {
       const p = game.player;
       audio.setListener(p ? p.x : 0);
       audio.setRain(Math.min(1, (scene.rain.intensity || 0) / 0.6));
@@ -267,6 +272,8 @@ export function createOptions(engine, game, o = {}) {
       ['音', 'Sonido', [
         ['volume', 'Volumen', 'range', 0, 1, 0.01],
         ['music', 'Música', 'range', 0, 1, 0.01],
+        ['sfxVol', 'Efectos', 'range', 0, 1, 0.01],
+        ['ambVol', 'Ambiente', 'range', 0, 1, 0.01],
         ['mute', 'Silencio', 'seg', [[false, 'No'], [true, 'Sí']]],
       ]],
     ]],
@@ -442,8 +449,10 @@ export function createOptions(engine, game, o = {}) {
   // the sound starts with the first click or key (browsers allow it only then)
   function wake() {
     if (!audio) {
-      audio = createAudio({ seed: 7 });
+      audio = o.audio || createAudio({ seed: 7 });
       audio.setVolume(values.volume); audio.setMusic(values.music); audio.setMuted(values.mute);
+      audio.setBusVolume('sfx', (values.sfxVol ?? 0.8) / 0.8);
+      audio.setBusVolume('ambience', (values.ambVol ?? 0.8) / 0.8); audio.setBusVolume('emitters', (values.ambVol ?? 0.8) / 0.8);
     }
     audio.start();
     window.removeEventListener('pointerdown', wake, true);

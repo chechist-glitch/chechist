@@ -5,6 +5,8 @@
 import { createRng } from './rng.js';
 import { whiteNoise, pinkNoise, brownNoise, crossfadeLoop, filter, midiToFreq } from './dsp.js';
 import { pluckNylon } from './strings.js';
+import { buildBank } from './bank.js';
+import { buildRadios } from './radio.js';
 import {
   makeRainPatter, makeFabricPatter, makeDrips, makeFountain, makeSizzle, makeVoices, makeClinks, makeCrackles,
   makeRattle, makeClack, makeImpulseResponse,
@@ -36,8 +38,10 @@ export const GUITAR_PITCH_CLASSES = [9, 11, 0, 2, 4, 5, 7, 8];
  * @property {Float32Array[]} crackles    mono one-shots
  * @property {Float32Array} rattle        seamless mono loop
  * @property {Float32Array} clack         seamless mono loop
- * @property {Float32Array[]} ir          stereo reverb impulse response
+ * @property {Float32Array[]} ir          stereo reverb impulse response (the street canyon)
+ * @property {Float32Array[][]} irRoom    the rooms: small, medium, large
  * @property {Map<number, Float32Array>} plucks  MIDI note -> plucked nylon string at halfRate
+ * @property {Object<string, Array>} [bank]  the game's sample bank (bank.js): name -> variations
  * @property {number} buildMs          time spent computing, milliseconds
  */
 
@@ -61,11 +65,11 @@ function stereoLoop(make, sr, seconds) {
  * @param {() => Promise<void>} [pause]  awaited between steps (e.g. a setTimeout 0) to keep the page responsive
  * @returns {Promise<RawAssets>}
  */
-export function buildAssets(sampleRate, seed, pause) {
-  const key = sampleRate + ':' + (seed >>> 0);
+export function buildAssets(sampleRate, seed, pause, opts) {
+  const key = sampleRate + ':' + (seed >>> 0) + (opts && opts.bank === false ? ':nobank' : '');
   let promise = CACHE.get(key);
   if (!promise) {
-    promise = compute(sampleRate, seed >>> 0, pause || (() => Promise.resolve()));
+    promise = compute(sampleRate, seed >>> 0, pause || (() => Promise.resolve()), opts);
     if (CACHE.size >= 3) CACHE.delete(CACHE.keys().next().value);
     CACHE.set(key, promise);
     promise.catch(() => CACHE.delete(key));
@@ -73,7 +77,7 @@ export function buildAssets(sampleRate, seed, pause) {
   return promise;
 }
 
-async function compute(sr, seed, pause) {
+async function compute(sr, seed, pause, opts) {
   const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
   let spent = 0;
   let t = now();
@@ -92,7 +96,10 @@ async function compute(sr, seed, pause) {
   a.pink = stereoLoop((n) => pinkNoise(n, pinkRng), sr, 5.3);
   const brownRng = root.fork('brown');
   a.brown = stereoLoop((n) => brownNoise(n, brownRng, sr), sr, 6.1);
-  a.ir = makeImpulseResponse(sr, 3.4, root.fork('ir'));
+  a.ir = makeImpulseResponse(sr, 2.9, root.fork('ir'));
+  await step();
+  // the rooms of the shops (small / medium / large)
+  a.irRoom = [0.42, 0.85, 1.5].map((s, i) => makeImpulseResponse(sr, s, root.fork('irRoom' + i)));
   await step();
 
   a.rainDense = makeRainPatter(sr, 6.3, root.fork('rainDense'), 'dense');
@@ -127,6 +134,16 @@ async function compute(sr, seed, pause) {
     if (GUITAR_PITCH_CLASSES.indexOf(m % 12) < 0) continue;
     a.plucks.set(m, pluckNylon({ sampleRate: half, freq: midiToFreq(m), rng: pluckRng }));
     if (++batch % 6 === 0) await step();
+  }
+  // the game's one-shots and the score's drums (bank.js), in its own steps
+  if (!opts || opts.bank !== false) {
+    spent += now() - t;
+    const bank = await buildBank(sr, seed, pause);
+    a.bank = bank.sounds;
+    spent += bank.buildMs;
+    t = now();
+    a.radios = buildRadios(half, root.fork('radios'));
+    await step();
   }
   spent += now() - t;
   a.buildMs = spent;

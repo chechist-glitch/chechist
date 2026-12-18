@@ -10,15 +10,18 @@
 // (engine.vnow, advanced by the offline driver) on an OfflineAudioContext. Nothing reads ctx.currentTime directly.
 
 import { createRng } from './rng.js';
-import { gain, biquadNode, chain, toBuffer, Smooth, compressorMakeup, ceilingCurve, LOOKAHEAD } from './graph.js';
+import { gain, biquadNode, panner, chain, toBuffer, Smooth, compressorMakeup, ceilingCurve, LOOKAHEAD } from './graph.js';
 import { padWave, voiceWave, neonWave, humWave, rotorWave, motorWave } from './waves.js';
 import { Ambience } from './ambience.js';
 import { Music } from './music.js';
 import { Emitters } from './emitters.js';
 import { Sfx } from './sfx.js';
+import { Fx } from './fx.js';
+import { Canyon } from './canyon.js';
+import { Shops } from './shops.js';
 
 /** Trim applied to the sum of all buses before the master section. */
-const MASTER_TRIM = 1.0;
+const MASTER_TRIM = 2.4;
 /** Level of the reverb return. */
 const REVERB_RETURN = 0.9;
 /** Safety compressor settings (gentle: it only acts on the loudest moments). */
@@ -92,7 +95,20 @@ export class Engine {
     shaper.curve = ceilingCurve(CEILING.knee, CEILING.max);
     chain(this.mix, this.fadeGain, this.volGain, this.muteGain, hp, this.comp, post, shaper, m.destination);
 
-    // ---- reverb
+    // ---- the WORLD (everything but the music) goes through the slow-motion filter: the radial menu's slow time
+    //      darkens and lowers the world, never the score
+    this.worldIn = gain(m, 1);
+    this.slowLP = biquadNode(m, 'lowpass', 20000, 0.5);
+    this.sSlowLP = new Smooth(this.slowLP.frequency, 20000, 0.12, 5);
+    chain(this.worldIn, this.slowLP, this.mix);
+    // the STREET (ambience, emitters, the sounds of the street): muffled behind the walls when the player is inside
+    this.streetIn = gain(m, 1);
+    this.streetLP = biquadNode(m, 'lowpass', 20000, 0.6);
+    this.streetGain = gain(m, 1);
+    this.sStreetLP = new Smooth(this.streetLP.frequency, 20000, 0.25, 5);
+    this.sStreetGain = new Smooth(this.streetGain.gain, 1, 0.25);
+    chain(this.streetIn, this.streetLP, this.streetGain, this.worldIn);
+    // the canyon's reverb (the street's) ...
     this.reverbIn = gain(m, 1);
     const pre = m.createDelay(0.1);
     pre.delayTime.value = 0.024;
@@ -100,16 +116,48 @@ export class Engine {
     this.convolver.normalize = false;
     this.convolver.buffer = toBuffer(m, assets.ir);
     this.reverbOut = gain(m, REVERB_RETURN);
-    chain(this.reverbIn, pre, this.convolver, this.reverbOut, this.mix);
+    this.sReverb = new Smooth(this.reverbOut.gain, REVERB_RETURN, 0.4);
+    chain(this.reverbIn, pre, this.convolver, this.reverbOut, this.streetIn);
+    // ... and its slap-back: two echoes off the towers across the street, darker each time round
+    this.echoIn = gain(m, 1);
+    for (const [d, pan, fbk] of [[0.19, -0.6, 0.28], [0.31, 0.6, 0.22]]) {
+      const dl = m.createDelay(1), lp = biquadNode(m, 'lowpass', 2600, 0.6), fb = gain(m, fbk), out = gain(m, 0.5), pn = panner(m, pan);
+      dl.delayTime.value = d;
+      chain(this.echoIn, dl, lp, out, pn, this.streetIn);
+      chain(lp, fb, dl);
+    }
+    // the ROOM the player is in: its own reverb, by its size (setRoom)
+    this.roomIn = gain(m, 1);
+    this.roomIn.connect(this.worldIn);
+    this.roomVerbIn = gain(m, 1);
+    this.roomVerb = m.createConvolver();
+    this.roomVerb.normalize = false;
+    this.roomVerb.buffer = toBuffer(m, assets.irRoom ? assets.irRoom[1] : assets.ir);
+    this.roomSize = 1;
+    chain(this.roomVerbIn, this.roomVerb, gain(m, 0.8), this.roomIn);
+    // the MUSIC, ducked by big blasts; its reverb is the canyon's (one convolver less: a third of the audio's CPU)
+    this.musicIn = gain(m, 1);
+    this.duck = gain(m, 1);
+    this.sDuck = new Smooth(this.duck.gain, 1, 0.08);
+    chain(this.musicIn, this.duck, this.mix);
+    this.hallIn = this.reverbIn;
+    /** playback rate of the world right now (1, lower in slow motion); new one-shots read it */
+    this.rate = 1;
+    /** looping sources whose rate follows the world's: [AudioParam, base] */
+    this._rated = [];
 
-    // ---- buses
+    // ---- buses (dry, wet): the four of the options menu, plus the room's (ambience and sfx heard inside a room)
     /** @type {Object<string, Bus>} */
     this.buses = {};
-    for (const name of BUS_NAMES) {
+    const ROUTE = {
+      ambience: [this.streetIn, this.reverbIn], emitters: [this.streetIn, this.reverbIn], sfx: [this.streetIn, this.reverbIn],
+      music: [this.musicIn, this.hallIn], roomAmb: [this.roomIn, this.roomVerbIn], roomSfx: [this.roomIn, this.roomVerbIn],
+    };
+    for (const name of Object.keys(ROUTE)) {
       const dry = gain(m, 1);
       const wet = gain(m, 1);
-      dry.connect(this.mix);
-      wet.connect(this.reverbIn);
+      dry.connect(ROUTE[name][0]);
+      wet.connect(ROUTE[name][1]);
       const v = busLevel(state, name);
       this.buses[name] = { dry, wet, sDry: new Smooth(dry.gain, v, 0.12), sWet: new Smooth(wet.gain, v, 0.12) };
     }
@@ -124,9 +172,83 @@ export class Engine {
 
     // ---- modules
     this.ambience = new Ambience(this);
-    this.music = new Music(this, { bpm: opts.bpm });
+    // the game's score (score.js) or the first, quieter street's piece (music.js; the street guitarist plays in it)
+    this.music = opts.Score ? new opts.Score(this, opts) : new Music(this, { bpm: opts.bpm });
+    /** modules added by the host (canyon, shops, fx of the game): each has update(now) and maybe start(t) */
+    this.extra = [];
+    // the game's sounds (opts.game): the sample bank's player, the canyon, the shops
+    if (assets.bank) this.extra.push(this.fxPlayer = new Fx(this));
+    if (opts.game) {
+      this.extra.push(this.canyon = new Canyon(this));
+      this.extra.push(this.shops = new Shops(this));
+    }
     this.emitters = new Emitters(this);
     this.sfx = new Sfx(this);
+  }
+
+  /**
+   * The space of the game: muffling of the street inside a room, slow motion, the reveal (the mix opens up), the
+   * ducking of the music. Reads state.inside, state.slow, state.reveal, state.duck (0..1).
+   */
+  updateSpace(now) {
+    const s = this.state, inside = s.inside || 0, slow = s.slow || 0, reveal = s.reveal || 0, duck = s.duck || 0;
+    this.sStreetLP.set(20000 * Math.pow(420 / 20000, inside), now);
+    this.sStreetGain.set(1 - 0.5 * inside, now);
+    this.sSlowLP.set(20000 * Math.pow(700 / 20000, slow), now);
+    this.sReverb.set(REVERB_RETURN * (1 + 0.8 * reveal) * (1 - 0.3 * inside), now);
+    this.sDuck.set((1 - 0.7 * duck) * (1 + 0.25 * reveal), now, duck > 0.3 ? 0.03 : 0.6);
+    const rate = 1 - 0.42 * slow;
+    if (Math.abs(rate - this.rate) > 0.002) {
+      this.rate = rate;
+      for (const [p, base] of this._rated) p.setTargetAtTime(base * rate, now, 0.1);
+    }
+  }
+
+  /** Adds a module (update(now), optional start(t)); started at once if the engine already runs. */
+  addExtra(mod) {
+    this.extra.push(mod);
+    if (this.started && mod.start) mod.start(this.now() + 0.05);
+    return mod;
+  }
+
+  /** A looping source's playback rate follows the world's (slow motion). Returns the param. */
+  rated(param, base = 1) {
+    this._rated.push([param, base]);
+    param.value = base * this.rate;
+    return param;
+  }
+  /** Forget a rated param (its voice is gone). */
+  unrate(param) { this._rated = this._rated.filter((r) => r[0] !== param); }
+
+  /**
+   * The room the player is in: its reverb by size, 0 small (a kiosk, a pharmacy), 1 medium, 2 large (the arcade,
+   * the supermarket, two storeys). Swapping the impulse response is silent while the room bus is quiet (the caller
+   * does it as the player goes in).
+   */
+  setRoom(size) {
+    const i = Math.max(0, Math.min(2, size | 0));
+    if (i === this.roomSize || !this.assets.irRoom) return;
+    this.roomSize = i;
+    try { this.roomVerb.buffer = toBuffer(this.ctx, this.assets.irRoom[i]); } catch (e) { /* some browsers refuse a second buffer */ }
+  }
+
+  /**
+   * Where a sound at (x, y, z) sits for the listener (state.listenerX/Y/Z, state.camX, state.viewHalfW): gain by
+   * distance (1 within `near` px, falling to 0 at `radius`), pan by its X on the screen, a low-pass cutoff and more
+   * reverb the deeper it is (far layers), a reverb send by distance.
+   * @returns {{gain: number, pan: number, lp: number, wet: number, d: number}}
+   */
+  place3(x, y = 0, z = 0, radius = 1400, near = 120) {
+    const s = this.state;
+    const dx = x - s.listenerX, dy = (y - (s.listenerY || 0)) * 0.7, dz = (z - (s.listenerZ || 0)) * 1.2;
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    const u = Math.max(0, Math.min(1, (d - near) / Math.max(1, radius - near)));
+    const g = Math.pow(1 - u, 2) / (1 + 2.5 * u);
+    const half = s.viewHalfW || 700, cx = s.camX === undefined ? s.listenerX : s.camX;
+    const pan = Math.max(-0.92, Math.min(0.92, (x - cx) / half * 0.85));
+    const deep = Math.max(0, Math.min(1, (z - (s.listenerZ || 0)) / 900));
+    const lp = 18000 * Math.pow(0.12, Math.max(u * 0.8, deep));
+    return { gain: g, pan, lp, wet: 0.12 + 0.5 * Math.max(u, deep), d };
   }
 
   /** @returns {number} the engine clock, seconds */
@@ -165,6 +287,7 @@ export class Engine {
     this.fadeGain.gain.linearRampToValueAtTime(1, t + 2);
     this.ambience.start(t);
     this.music.start(t + 0.35);
+    for (const x of this.extra) if (x.start) x.start(t);
     this.tick();
   }
 
@@ -179,14 +302,16 @@ export class Engine {
       const s = this.state;
       this.sVol.set(volumeCurve(s.volume), now);
       this.sMute.set(s.muted ? 0 : 1, now);
-      for (const name of BUS_NAMES) {
+      for (const name in this.buses) {
         const v = busLevel(s, name);
         this.buses[name].sDry.set(v, now);
         this.buses[name].sWet.set(v, now);
       }
+      this.updateSpace(now);
       this.ambience.update(now);
       this.emitters.update(now);
       this.music.update(now);
+      for (const x of this.extra) x.update(now);
     }
     // deferred graph surgery (live only: it cannot be time-stamped offline)
     if (this._deferred.length) {
@@ -404,6 +529,7 @@ function volumeCurve(v) {
 
 /** @param {import('./audio.js').AudioState} s @param {string} name @returns {number} */
 function busLevel(s, name) {
-  const trim = s.bus[name] === undefined ? 1 : s.bus[name];
+  const key = name === 'roomAmb' ? 'ambience' : name === 'roomSfx' ? 'sfx' : name;
+  const trim = s.bus[key] === undefined ? 1 : s.bus[key];
   return name === 'music' ? trim * Math.pow(Math.max(0, Math.min(1, s.music)), 1.5) : trim;
 }
