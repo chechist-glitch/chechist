@@ -27,6 +27,13 @@ import {
   DOF_DOWN_FS, DOF_GATHER_FS, FG_PACK_FS, FG_BLUR_FS, DOF_COMPOSITE_FS, FINAL_FS, LENS_FS, SHOW_FS,
 } from './shaders/atmos.js';
 
+/** Lottes' filmic curve x^a / (x^(a d) b + c) through (0.18, mid) and (white, 1): [a, d, b, c] for FINAL_FS. */
+function filmicCurve(a, d, white, mid) {
+  const mi = 0.18, ha = white ** a, had = white ** (a * d), ma = mi ** a, mad = mi ** (a * d);
+  const b = (-ma + ha * mid) / ((had - mad) * mid), c = (had * ma - ha * mad * mid) / ((had - mad) * mid);
+  return [a, d, b, c];
+}
+
 /** Defaults merged into engine.post (existing keys win). Lengths are in REFERENCE px (the 320 px tall frame). */
 export const POST_DEFAULTS = {
   /** master switch: false = the plain resolve of stage E1 */
@@ -40,7 +47,7 @@ export const POST_DEFAULTS = {
    *  inverse-square core h = max(size, falloff x lightFalloff x radius) (smaller = a hot pool and a fast, physical
    *  fall), its intensity x lightGain (the pools keep their heart); ambient x the scene's hemisphere ambient (base pass
    *  and haze). 1, 1, 1, 1 = the light as before. */
-  lightReach: 0.62, spotReach: 1, lightFalloff: 0.45, lightGain: 1.5, ambient: 0.5,
+  lightReach: 0.72, spotReach: 1, lightFalloff: 0.5, lightGain: 1.5, ambient: 0.65,
   /** tonemap: 0 = the ACES fit as before; 1 = filmic on the brightest channel (keeps the hue of neon and light, a
    *  real toe for the blacks and a long shoulder for the highlights): toe contrast, shoulder, white point (scene
    *  radiance that maps to white), mid grey out, how much of a plain per-channel curve is mixed in at the top */
@@ -888,7 +895,7 @@ export function installAtmosphere(engine) {
     glx.bindTex(0, T.hdrA.tex[0]);
     glx.bindTex(1, bloomPyr[0].tex[0]);
     p.f4('u_tone', ex, post.bloom * bloomNorm, post.tonemap || 0, post.toneDesat || 0);
-    p.f4('u_curve', post.toneContrast || 1.4, post.toneShoulder || 0.96, post.toneWhite || 9, post.toneMid || 0.17);
+    p.f4('u_curve', ...filmicCurve(post.toneContrast || 1.32, post.toneShoulder || 0.96, post.toneWhite || 9, post.toneMid || 0.2));
     p.f4('u_lens', 0, post.saturation, post.contrast, 0);
     p.v3('u_shadowTint', post.shadowTint);
     p.v3('u_highTint', post.highTint);

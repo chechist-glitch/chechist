@@ -956,7 +956,7 @@ void main() {
  * Bloom, exposure, filmic curve, grade -> the 'graded' target (display space, internal size; LENS_FS takes it to
  * the canvas).
  *   u_tone = (exposure, bloom strength, tonemap 0 ACES fit / 1 filmic, desaturation of the top)
- *   u_curve = filmic curve (toe contrast a, shoulder d, white point, mid grey out) - Lottes' four-parameter curve,
+ *   u_curve = filmic curve (a = toe contrast, d = shoulder, b, c from the white point and the mid grey, atmos.js) -
  *             applied to the brightest channel so the colour keeps its hue (a neon tube stays its colour)
  *   u_lens = (-, saturation, contrast, -)
  *   u_shadowTint / u_highTint = split toning (added in display space)
@@ -976,14 +976,11 @@ uniform vec3 u_lift;
 in vec2 v_uv;
 out vec4 o_color;
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
-// Lottes' curve: x^a / (x^(a d) b + c), through (midIn, midOut) and (white, 1); a > 1 is a toe (deep blacks), d < 1 a
-// long shoulder (the highlights roll off instead of clipping flat)
+// Lottes' curve: x^a / (x^(a d) b + c), through (0.18, mid) and (white, 1); a > 1 is a toe (deep blacks), d < 1 a
+// long shoulder (the highlights roll off instead of clipping flat); b and c come from the CPU
 float filmic(float x, vec4 k) {
-  float a = k.x, d = k.y, hm = k.z, mi = 0.18, mo = k.w;
-  float ha = pow(hm, a), had = pow(hm, a * d), ma = pow(mi, a), mad = pow(mi, a * d);
-  float b = (-ma + ha * mo) / ((had - mad) * mo), c = (had * ma - ha * mad * mo) / ((had - mad) * mo);
   x = max(x, 0.0);
-  return clamp(pow(x, a) / (pow(x, a * d) * b + c), 0.0, 1.0);
+  return clamp(pow(x, k.x) / (pow(x, k.x * k.y) * k.z + k.w), 0.0, 1.0);
 }
 vec3 tonemap(vec3 col) {
   if (u_tone.z < 0.5) return aces(col);
