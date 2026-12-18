@@ -860,9 +860,11 @@ export function installAtmosphere(engine) {
     // the cine lens (lens.js): screen pixel -> graded internal picture, then aberration, vignette, grain
     const br = engine.lens.breath;                 // focus breathing: the picture grows a little focusing closer
     const L = F.lens, w0 = F.halfW * F.outW / F.w / br, h0 = F.halfH * F.outH / F.h / br;
-    p = P.lensOut.use();
+    // upscale.js: to the canvas's own pixels (RCAS here, EASU as the lens's filter) when the picture is smaller
+    const up = r.upscale, src = up ? up.sharpen(T.graded) : T.graded;
+    p = ((up && up.lensProgram()) || P.lensOut).use();
     glx.bindTarget(null);
-    glx.bindTex(0, T.graded.tex[0]);
+    glx.bindTex(0, src.tex[0]);
     p.f4('u_lq', w0, h0, L ? L.fit : 1, L ? L.k2 : 0);
     p.f4('u_lr', L ? L.cr : 1, L ? L.sr : 0, L ? L.cp : 1, L ? L.sp : 0);
     p.f4('u_ly', L && L.cy !== undefined ? L.cy : 1, L && L.sy !== undefined ? L.sy : 0, 0, 0);

@@ -1,6 +1,7 @@
-// AZAHAR art - player: the PUPPET. The character as a LIVE SKELETON, redrawn as pixel art every time it moves: the
-// same eight flat layers as the sheet (character.js PARTS: lonchas with whole height levels), but drawn from a pose
-// that has physics in it instead of a stored frame.
+// AZAHAR art - player: the PUPPET. The character as a LIVE SKELETON, redrawn as pixel art every time it moves: a
+// small 3D model of rounded pieces on the skeleton (volume.js) CUT INTO THIN SLICES in depth - one flat card per
+// slice, at its own depth (sprite stacking: the volume shows when the camera orbits, tilts and zooms) - drawn from a
+// pose that has physics in it instead of a stored frame.
 //
 //   key pose    what the controller asks for (player.js p.state / p.anim -> poses.js), at a continuous phase: gait
 //               cycles and flips are sampled anywhere, keyed clips are blended between their frames
@@ -17,15 +18,27 @@
 //               redrawn only when the snapped pose changes; the redraw rasterises each part straight at 58 px
 //               (raster.js), relights its levels and re-uploads one small texture (engine.updateTexture)
 //
+// Methods (procedural animation with physics, after the GDC animation bootcamps - Overgrowth's few key poses blended
+// continuously and chased by springs, Rain World's points and sticks):
+//   active ragdoll   springs on every joint chase the key pose; contacts (hands on holds, planted feet) are exact
+//   foot IK          planted feet stand on the world under them; the gait advances with the distance walked
+//   weight           the body leans into accelerations, the arms and the head counter it; the hips give on landing
+//   squash/stretch   the whole volume squashes on landing and stretches on take-off and in fast falls (the volume keeps)
+//   anticipation     a take-off dips the hips before the stretch; recoil and blasts kick the springs
+//   smears           fast moves (a sprint, a flip, a roll, a kick off a wall) leave a dithered trail behind the body
+//   verlet           the plastic hem and the glowing cables are chains of points and sticks (Verlet integration) with
+//                    gravity, wind and inertia, pulled softly towards the pose
+//
 // Drop-in for createAvatar (src/game/avatar.js): layer, sprites, fill, fillDz, z, scale, visible, clip, frame, aim,
 // update(p, t), snapshot(), place(alpha), muzzle(p), shoulder(p). The simulation (update) runs in fixed steps, so
 // scripted captures stay deterministic (the breeze is a function of time).
 
-import { Cel } from './raster.js';
+import { shade } from './raster.js';
+import { piecesOf, sliceInto, VOLUME, MATS } from './volume.js';
 import { poseOf, CLIPS, SCALE } from './poses.js';
-import { skeleton, drawPart, PARTS, PART_DZ, muzzleOf } from './character.js';
-import { createSpriteData, RELIEF_SCALE } from '../spritedata.js';
-import { levelNormals } from '../city/core.js';
+import { skeleton, muzzleOf } from './character.js';
+import { CLIMB } from './poses.js';
+import { createSpriteData } from '../spritedata.js';
 import { CAM_D } from '../../constants.js';
 
 const CW = 80, CH = 82, OX = 40, OY = 74;          // one part's cel: the feet at texel (OX, OY)
@@ -45,9 +58,19 @@ export const PUPPET_TUNING = {
   wind: 0.18,          // breeze on the coat and the scarf
   snap: 0.62,          // hysteresis of the texel grid (texels)
   cliff: 3, rim: 3,    // normals: how steep a level edge and the silhouette tilt (the engine's rim light lives there)
-  gap: 0.7,            // air between the cards of every part (sprite.gap: the kit's exploded drawing)
+  fps: 24,             // new drawings a second at most (the root still moves every frame)
+  // squash and stretch (a spring on the height of the volume), its kicks
+  squash: [6, 0.38], squashLand: 0.012, stretchJump: 4.5, stretchFall: 1 / 4000,
+  // smears: from what speed (x the run), how far behind (s of motion)
+  smearSpeed: 0.95, smearLag: 0.035,
+  // verlet: gravity (world px/s^2), damping per step, pull towards the pose per step, constraint passes, cable slack
+  vGravity: 900, vDamp: 0.985, vPull: 0.06, vIter: 3, slack: 1.18,
+  // electricity: chance of an arc per drawing, how jagged
+  arcChance: 0.5, arcJag: 1.6,
+  zSpread: 1.1,        // world px of depth between two slices, in texels of depth (1 = touching cards)
   // light: a faint eye light (the scene's neons carve the figure), and its own small lights that light around it
-  fill: 0.3, fillRadius: 70, visor: [0.35, 0.9, 1.0, 0.7, 46], led: [1.0, 0.3, 0.85, 0.5, 30],   // r, g, b, intensity, radius
+  fill: 0.3, fillRadius: 70, visor: [1.0, 0.72, 0.32, 0.6, 40], led: [0.35, 0.85, 1.0, 0.55, 44],   // goggles, travel device (r, g, b, intensity, radius)
+  arcLight: [0.72, 0.86, 1.0, 1.3, 60],
   // the rim rig: the two scene lights that weigh most where the player stands lend their colour to two kickers
   // just behind the figure (a light from behind only catches the tilted edges and the silhouette: neon cut-outs)
   kickGain: 1.6, kickMax: 1.5, kickRim: 3.5, kickRadius: 46, kickBack: 16, kickSide: 14, kickEvery: 0.25,
@@ -112,14 +135,18 @@ const S0 = (x = 0) => ({ x, v: 0 });
 export function createPuppet(engine, o = {}) {
   const T = { ...PUPPET_TUNING, ...(o.tune || {}) };
   // the texture: one cel per part side by side, redrawn in place
-  const atlas = createSpriteData(CW * PARTS.length, CH);
-  atlas.frames = PARTS.map((_, k) => ({ x: k * CW, y: 0, w: CW, h: CH, ax: OX, ay: CH - OY }));
-  atlas.relief = { scale: RELIEF_SCALE, max: 0 };
+  const NS = VOLUME.NZ, COLS = 8, ROWS = Math.ceil(NS / COLS);
+  const fxy = (k) => [(k % COLS) * CW, Math.floor(k / COLS) * CH];
+  const atlas = createSpriteData(CW * COLS, CH * ROWS);
+  atlas.frames = Array.from({ length: NS }, (_, k) => ({ x: fxy(k)[0], y: fxy(k)[1], w: CW, h: CH, ax: OX, ay: CH - OY }));
+  // (no relief: every slice is one flat card - the stack of cards is the volume)
   atlas.meta = { kind: 'player' };
   const tex = engine.createTexture(atlas);
   const layer = engine.scene.addLayer({ name: 'player', z: o.z || 0, lit: true });
-  const sprites = PARTS.map((part, k) => layer.add(tex, { dz: PART_DZ[part], order: k, caster: 0, frame: k }));
-  for (const [k, s] of sprites.entries()) { s.frame = k; s.gap = T.gap; }
+  // slice k sits at its depth (back first): dz = -(depth of the slice) (+ dz = away from the camera)
+  const sliceZ = (k) => VOLUME.Z0 + (k + 0.5) * VOLUME.DZ;
+  const sprites = Array.from({ length: NS }, (_, k) => layer.add(tex, { dz: -sliceZ(k) * SCALE * T.zSpread, order: k, caster: 0, frame: k }));
+  for (const [k, s] of sprites.entries()) s.frame = k;
   const fill = engine.scene.addLight({ type: 'point', color: [0.62, 0.74, 1.0], intensity: o.fill === undefined ? T.fill : o.fill, radius: T.fillRadius, size: 10, castShadow: false, rim: 1.6 });
   fill._noDim = true;
   const kick = [0, 1].map(() => {
@@ -142,22 +169,47 @@ export function createPuppet(engine, o = {}) {
     kickPick[0] = a ? { L: a, w: wa } : null; kickPick[1] = b ? { L: b, w: wb } : null;
   }
   // its own small lights: the visor and the pack's LED light what is around the player (they ride on the skeleton)
-  const own = [T.visor, T.led].map(([r, g, b, i, rad]) => {
+  const own = [T.visor, T.led, T.arcLight].map(([r, g, b, i, rad]) => {
     const L = engine.scene.addLight({ type: 'point', color: [r, g, b], intensity: i, radius: rad, size: 3, castShadow: false });
     L._noDim = true; L.lookFree = true;
     return L;
   });
-  const cels = PARTS.map(() => new Cel(CW, CH, OX, OY, SCALE));
-  const scratch = createSpriteData(CW, CH), lv = new Float32Array(CW * CH), union = new Uint8Array(CW * CH);
-  const partKeys = PARTS.map(() => ''), boxes = PARTS.map(() => null);   // what each part's cel shows, where
+  // the slices: a material id per texel (0 = empty), on a grid padded by one texel all round (neighbours by index),
+  // and the painted box of each
+  const PW = CW + 2, PWH = PW * (CH + 2), ids = new Uint8Array(NS * PWH), sbb = Array.from({ length: NS }, () => [CW, CH, -1, -1]);
+  const putId = (k, i, m) => {
+    const x = i % CW, y = (i - x) / CW, b = sbb[k], dt2 = MATS[m].dither;
+    // see-through materials: the plastic leaves every other texel to what is under it, a smear two in three
+    if (dt2 === 1 && ((x + y) & 1)) return;               // (the same texels in every slice: see-through columns)
+    if (dt2 === 2 && (x + 2 * y) % 3) return;
+    ids[k * PWH + (y + 1) * PW + x + 1] = m;
+    if (x < b[0]) b[0] = x; if (x > b[2]) b[2] = x; if (y < b[1]) b[1] = y; if (y > b[3]) b[3] = y;
+  };
+  const matTab = [];
+  const matFor = (m, k) => matTab[m * 64 + k] || (matTab[m * 64 + k] = sliceMat(m, k));
+  // the materials of the slices, a little lighter towards the front (cached by material and slice)
+  const matOf = new Map();
+  const sliceMat = (m, k) => {
+    const key = m * 64 + k;
+    let q = matOf.get(key);
+    if (!q) { q = shade(MATS[m], 0.8 + 0.3 * k / Math.max(1, NS - 1), { lv: 1 }); matOf.set(key, q); }
+    return q;
+  };
+  const union = new Uint8Array((CW + 2) * (CH + 2));
+  let drawKey = '';
+  const boxes = Array.from({ length: NS }, () => null);   // where each slice's cel is painted in the atlas
 
   // live state: the springs (design units), the last body velocity, the snapped pose last drawn
   const sp = {
     hipX: S0(), hipY: S0(36), lean: S0(0.04), head: S0(), fsh: S0(), fel: S0(), bsh: S0(), bel: S0(),
     ffx: S0(4.5), ffy: S0(), bfx: S0(-4.5), bfy: S0(),
-    flare: S0(0.1), lift: S0(), sway: S0(), scarf: S0(0.2), hairX: S0(), hairY: S0(), antenna: S0(), kick: S0(), shove: S0(),
+    flare: S0(0.1), lift: S0(), sway: S0(), scarf: S0(0.2), hairX: S0(), hairY: S0(), antenna: S0(), kick: S0(), shove: S0(), charm: S0(), sq: S0(1),
   };
   const snapped = {}, last = { vx: 0, vy: 0, t: null, landT: -1 };
+  // VERLET chains in world px: the plastic hem (front, mid, back: 4 points from the coat down to the hem) and two
+  // cables (rig -> bracelet, rig -> gauge); { pts: [{x, y, px, py}], rest: [] }
+  const chains = { front: null, mid: null, back: null, c1: null, c2: null };
+  let chainFacing = 0, arcNow = null, drawnN = 0;
   let K = null, KA = null, drawn = null, busOn = null, aimAng = 0, drawnT = -1, aimSk = null, handsBusy = false;
   /** the aiming skeleton of the latest pose (pure maths, no drawing): the gun up and turned to the aim, as the weapon
    *  needs it in the very step it fires, before any redraw */
@@ -194,6 +246,8 @@ export function createPuppet(engine, o = {}) {
 
   function onBus(bus) {
     bus.on('shoot', () => { sp.kick.v += T.recoil; sp.lean.v -= 1.6; sp.shove.v -= 30; });
+    bus.on('jump', () => { sp.hipY.v -= 40; sp.sq.v += T.stretchJump; });                  // the take-off: a dip, then the stretch
+    bus.on('land', (e) => { sp.sq.v -= (+e.speed || 0) * T.squashLand; });                  // the landing: squash
     bus.on('explode', (e) => {
       const pl = av._p; if (!pl) return;
       const dx = pl.x - (+e.x || 0), dy = pl.y + 30 * SCALE - (+e.y || 0), d = Math.hypot(dx, dy);
@@ -204,6 +258,59 @@ export function createPuppet(engine, o = {}) {
       sp.flare.v -= dir * s * 9; sp.scarf.v -= dir * s * 12; sp.hairX.v -= dir * s * 60; sp.antenna.v -= dir * s * 20; sp.lift.v += s * 30;
     });
     bus.on('shake', (e) => { const s = clamp(+e.strength || 0, 0, 1); sp.hipY.v -= s * 25; sp.antenna.v += s * 14; sp.hairY.v += s * 30; });
+  }
+
+  /** design px (body space, facing right) <-> world px */
+  const toW = (p, q) => ({ x: p.x + q[0] * SCALE * (p.facing || 1), y: p.y + q[1] * SCALE });
+  const toD = (p, w) => [(w.x - p.x) / SCALE * (p.facing || 1), (w.y - p.y) / SCALE];
+  /** a chain of n points from a to b at rest */
+  const makeChain = (p, a, b, n) => ({ pts: Array.from({ length: n }, (_, i) => { const q = toW(p, [a[0] + (b[0] - a[0]) * i / (n - 1), a[1] + (b[1] - a[1]) * i / (n - 1)]); return { x: q.x, y: q.y, px: q.x, py: q.y }; }), len: Math.hypot(b[0] - a[0], b[1] - a[1]) * SCALE / (n - 1) });
+  /**
+   * VERLET: the plastic hem and the cables. Every point keeps its velocity (x - previous x), falls, feels the wind,
+   * and is pulled a little towards where the pose puts it; then the sticks between points keep their length.
+   * Anchors (the top of a hem chain, both ends of a cable) are pinned to the skeleton.
+   */
+  function verlet(p, L, dt, wind) {
+    const K2 = skeleton(L, false), Tt = K2.T, hip = K2.hip, cf = L.coat;
+    const hemY = (dy) => Math.max(1.5, hip[1] - 17.5 + dy);
+    const ends = {
+      front: [Tt(5.6, 0), [hip[0] + 4.6 + 0.5 * cf.sway, hemY(cf.lift * 0.35)]],
+      mid: [[hip[0] - 0.6, hip[1] - 1.5], [hip[0] - 2.2 - cf.flare * 5 + 0.3 * cf.sway, hemY(cf.lift * 0.75 - 1)]],
+      back: [Tt(-6.8, 5), [hip[0] - 8.2 - cf.flare * 11, hemY(cf.lift + cf.flare * 2.5)]],
+    };
+    const fa = K2.arms.front, d = [fa.wr[0] - fa.el[0], fa.wr[1] - fa.el[1]], dl = Math.hypot(d[0], d[1]) || 1;
+    const cab = { c1: [Tt(-7.2, 9.5), [fa.wr[0] - d[0] / dl * 1.4, fa.wr[1] - d[1] / dl * 1.4]], c2: [Tt(-7.2, 12.5), Tt(2.6, 3.4)] };
+    const f = p.facing || 1, jump = chainFacing !== f || !chains.front || Math.abs(p.x - (chains.px || p.x)) > 40 || Math.abs(p.y - (chains.py || p.y)) > 40;
+    chains.px = p.x; chains.py = p.y;
+    if (jump || L.spin) {                                     // turned round, teleported, or spinning: back to rest
+      chainFacing = f;
+      for (const k of ['front', 'mid', 'back']) chains[k] = makeChain(p, ends[k][0], ends[k][1], 4);
+      for (const k of ['c1', 'c2']) { chains[k] = makeChain(p, cab[k][0], cab[k][1], 6); chains[k].len *= T.slack; }
+      return;
+    }
+    const g = T.vGravity * dt * dt, wx = wind * 40 * dt * dt * f;
+    const solve = (ch, a, b, pull) => {
+      const P2 = ch.pts, n = P2.length;
+      for (let i = 0; i < n; i++) {
+        const q = P2[i], vx = (q.x - q.px) * T.vDamp, vy = (q.y - q.py) * T.vDamp;
+        q.px = q.x; q.py = q.y; q.x += vx + wx; q.y += vy - g;
+        if (pull) { const r = toW(p, [a[0] + (b[0] - a[0]) * i / (n - 1), a[1] + (b[1] - a[1]) * i / (n - 1)]); q.x += (r.x - q.x) * T.vPull; q.y += (r.y - q.y) * T.vPull; }
+      }
+      const A2 = toW(p, a), B2 = toW(p, b);
+      for (let it = 0; it < T.vIter; it++) {
+        P2[0].x = A2.x; P2[0].y = A2.y;
+        if (!pull) { P2[n - 1].x = B2.x; P2[n - 1].y = B2.y; }
+        for (let i = 0; i + 1 < n; i++) {
+          const q = P2[i], r = P2[i + 1], dx = r.x - q.x, dy = r.y - q.y, dd = Math.hypot(dx, dy) || 1e-6, k = (dd - ch.len) / dd * 0.5;
+          const wq = i === 0 ? 0 : 1, wr = !pull && i + 1 === n - 1 ? 0 : 1, ws = wq + wr || 1;
+          q.x += dx * k * 2 * wq / ws; q.y += dy * k * 2 * wq / ws; r.x -= dx * k * 2 * wr / ws; r.y -= dy * k * 2 * wr / ws;
+        }
+        const fy = (p.world && p.world.floorY) || 0;
+        for (const q of P2) if (q.y < p.y + 1 && q.y < fy + 1) q.y = Math.max(q.y, fy + 1);
+      }
+    };
+    for (const k of ['front', 'mid', 'back']) solve(chains[k], ends[k][0], ends[k][1], true);
+    for (const k of ['c1', 'c2']) solve(chains[k], cab[k][0], cab[k][1], false);
   }
 
   /** the drawn pose for the controller state (springs advanced by dt) */
@@ -221,10 +328,13 @@ export function createPuppet(engine, o = {}) {
     // ---- springs
     const shove = spring(sp.shove, 0, T.hip, dt);
     const hx = spring(sp.hipX, P.hip[0], T.hip, dt) + shove * 0.04, hy = spring(sp.hipY, P.hip[1], T.hip, dt);
-    const lean = spring(sp.lean, P.lean + clamp(ax * T.leanAccel, -T.leanMax, T.leanMax), T.lean, dt);
-    const head = spring(sp.head, P.head, T.head, dt);
-    const arms = { front: { sh: spring(sp.fsh, P.arms.front.sh, T.arm, dt), el: spring(sp.fel, P.arms.front.el, T.arm, dt) },
-      back: { sh: spring(sp.bsh, P.arms.back.sh, T.arm, dt), el: spring(sp.bel, P.arms.back.el, T.arm, dt) } };
+    const leanIn = clamp(ax * T.leanAccel, -T.leanMax, T.leanMax);
+    const lean = spring(sp.lean, P.lean + leanIn, T.lean, dt);
+    // counterbalance: the arms swing against the lean, the head keeps level
+    const head = spring(sp.head, P.head - leanIn * 0.6, T.head, dt);
+    const arms = { front: { sh: spring(sp.fsh, P.arms.front.sh - leanIn * 1.4, T.arm, dt), el: spring(sp.fel, P.arms.front.el, T.arm, dt) },
+      back: { sh: spring(sp.bsh, P.arms.back.sh - leanIn * 1.4, T.arm, dt), el: spring(sp.bel, P.arms.back.el, T.arm, dt) } };
+    const sq = clamp(spring(sp.sq, 1 + (air ? clamp(Math.abs(p.vy) * T.stretchFall, 0, 0.12) : 0), T.squash, dt), 0.8, 1.2);
     const coat = {
       flare: spring(sp.flare, P.coat.flare + wind * 0.5, T.flare, dt, ax * T.flareAccel),
       lift: spring(sp.lift, P.coat.lift, T.lift, dt, (air ? -ay : 0) * T.liftFall * 0.1),
@@ -248,7 +358,13 @@ export function createPuppet(engine, o = {}) {
     const drop = Math.min(0, feet.front[1], feet.back[1]) * 0.6;
     // the cloth and the springs have their reach: past it they would tear the drawing apart
     coat.flare = clamp(coat.flare, -0.6, 1.25); coat.lift = clamp(coat.lift, -7, 9); coat.sway = clamp(coat.sway, -2.5, 2.5);
-    const L = { ...P, hip: [hx, hy + drop], lean, head, arms, coat, scarf: clamp(scarf, -0.5, 1.35), hair: [clamp(hair[0], -3, 3), clamp(hair[1], -2.5, 2.5)], feet };
+    const charm = clamp(spring(sp.charm, 0, [2.6, 0.22], dt, -ax * 0.012 + (air ? 0 : 0)), -1, 1);
+    const L = { ...P, hip: [hx, hy + drop], lean, head, arms, coat, scarf: clamp(scarf, -0.5, 1.35), hair: [clamp(hair[0], -3, 3), clamp(hair[1], -2.5, 2.5)], feet, charm, sq };
+    // smears: how far behind the body its trail lies (design px, body space), or a turn behind a flip / roll
+    const fast = Math.abs(p.vx) > p.tune.run * T.smearSpeed || clip === 'flip' || clip === 'roll' || clip === 'wallJump' || clip === 'longJump';
+    L.smear = fast ? (P.spin ? { spin: -0.45 * Math.sign(P.spin || -1) } : { dx: -p.vx * f * T.smearLag / SCALE, dy: -p.vy * T.smearLag / SCALE }) : null;
+    // the verlet chains: anchored on the skeleton of this pose, simulated in the world
+    verlet(p, L, dt, wind);
     L.antennaBend = clamp(antenna, -1.1, 1.1);
     // aim: the arms turn to player.aimLocal (up +), the head follows a little
     const aiming = p.aim < p.tune.aimHold && CLIPS[clip].aim !== false;
@@ -261,43 +377,11 @@ export function createPuppet(engine, o = {}) {
     return L;
   }
 
-  /** neon cut-outs: silhouette texels whose outward side faces a rim light take its colour (glow + a lighter tone) */
-  function paintRim(cel, rims) {
-    if (!rims.length) return;
-    const { w, h, c, e, noOl } = cel, [bx0, by0, bx1, by1] = cel.bb, hits = [];
-    const empty = (x, y) => x < 0 || y < 0 || x >= w || y >= h || !union[y * w + x];     // outside the whole figure
-    for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
-      const i = y * w + x;
-      if (!c[i * 4 + 3] || noOl[i]) continue;
-      let nx = 0, ny = 0;
-      for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) if ((j || k) && empty(x + k, y + j)) { nx += k; ny -= j; }
-      const nl = Math.hypot(nx, ny);
-      if (!nl) continue;
-      nx /= nl; ny /= nl;
-      let r = 0, g = 0, b = 0, lit = 0;
-      for (const q of rims) {
-        const d = nx * q.dx + ny * q.dy - T.rimMin;
-        if (d <= 0) continue;
-        const s = d / (1 - T.rimMin) * q.k;
-        r += q.c[0] * s; g += q.c[1] * s; b += q.c[2] * s; lit = Math.max(lit, s);
-      }
-      if (lit > 0) hits.push(i, r, g, b, lit);
-    }
-    for (let q = 0; q < hits.length; q += 5) {
-      const i = hits[q], r = hits[q + 1], g = hits[q + 2], b = hits[q + 3], lit = hits[q + 4];
-      e[i * 3] = Math.min(255, e[i * 3] + r * 255 * T.rimGlow); e[i * 3 + 1] = Math.min(255, e[i * 3 + 1] + g * 255 * T.rimGlow); e[i * 3 + 2] = Math.min(255, e[i * 3 + 2] + b * 255 * T.rimGlow);
-      const m = T.rimLight * lit;
-      c[i * 4] = Math.min(255, c[i * 4] + (r / Math.max(lit, 1e-3) * 255 - c[i * 4]) * m);
-      c[i * 4 + 1] = Math.min(255, c[i * 4 + 1] + (g / Math.max(lit, 1e-3) * 255 - c[i * 4 + 1]) * m);
-      c[i * 4 + 2] = Math.min(255, c[i * 4 + 2] + (b / Math.max(lit, 1e-3) * 255 - c[i * 4 + 2]) * m);
-    }
-  }
-
-  /** snap the live pose to the texel grid (hysteresis) and redraw the parts if it changed */
+  /** snap the live pose to the texel grid (hysteresis) and redraw the slices if it changed */
   function redraw() {
     if (!drawn) return;
-    // pixel art moves on its own beat: at most 30 new drawings a second
-    if (drawnT >= 0 && last.t - drawnT < 1 / 30 - 1e-6) return;
+    // pixel art moves on its own beat: at most T.fps new drawings a second
+    if (drawnT >= 0 && last.t - drawnT < 1 / T.fps - 1e-6) return;
     drawnT = last.t;
     const L = drawn, g = 1 / SCALE;              // one texel in design px
     const D = {
@@ -307,8 +391,26 @@ export function createPuppet(engine, o = {}) {
       feet: { front: [snap('ffx', L.feet.front[0], g), snap('ffy', L.feet.front[1], g)], back: [snap('bfx', L.feet.back[0], g), snap('bfy', L.feet.back[1], g)] },
       coat: { flare: snap('fl', L.coat.flare, 0.04), lift: snap('li', L.coat.lift, g * 0.7), sway: snap('sw', L.coat.sway, 0.3) },
       scarf: snap('sc', L.scarf, 0.05), hair: [snap('hrx', L.hair[0], g * 0.7), snap('hry', L.hair[1], g * 0.7)],
-      spin: L.spin ? snap('spin', L.spin, Math.PI / 32) : 0,
+      spin: L.spin ? snap('spin', L.spin, Math.PI / 32) : 0, charm: snap('ch', L.charm || 0, 0.12), sq: snap('sq', L.sq || 1, 0.02),
     };
+    // the verlet chains in design px (body space): the plastic hem, the cables
+    const pl = av._p, cd = (ch) => ch.pts.map((q) => toD(pl, q));
+    if (pl && chains.front && !L.spin) {
+      D.hem = { front: cd(chains.front).slice(1), mid: cd(chains.mid).slice(1), back: cd(chains.back).slice(1) };
+      D.cables = [{ pts: cd(chains.c1), zc: 5 }, { pts: cd(chains.c2), zc: 6.2 }];
+    }
+    // electricity: an arc now and then between the antenna and the coil, always to the wrist while firing
+    drawnN++;
+    let seed = (drawnN * 2654435761) >>> 0;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const Kd = skeleton(D, false), Td = Kd.T, abd = L.antennaBend || 0;
+    const jag = (a, b, n) => { const pts = [a]; for (let i = 1; i < n; i++) { const u = i / n, nx = -(b[1] - a[1]), ny = b[0] - a[0], nl = Math.hypot(nx, ny) || 1, o = (rnd() - 0.5) * 2 * T.arcJag; pts.push([a[0] + (b[0] - a[0]) * u + nx / nl * o, a[1] + (b[1] - a[1]) * u + ny / nl * o]); } pts.push(b); return pts; };
+    D.arcs = [];
+    const tipA = Td(-10.6 - abd * 5, 38.5 - Math.abs(abd) * 1.5), coil = Td(-10.8, 21.5);
+    if (rnd() < T.arcChance) D.arcs.push({ pts: jag(tipA, coil, 6), zc: 0, sparks: [[tipA[0] + (rnd() - 0.5) * 3, tipA[1] + rnd() * 2], [coil[0] + (rnd() - 0.5) * 3, coil[1] + (rnd() - 0.5) * 2]] });
+    if (pl && pl.aim < 0.12) { const fa = Kd.arms.front; D.arcs.push({ pts: jag(Td(-7.2, 12), fa.wr, 7), zc: 4.5, sparks: [fa.wr] }); }
+    arcNow = D.arcs.length ? D.arcs[0].pts[Math.floor(D.arcs[0].pts.length / 2)] : null;
+    D.pulse = (last.t * 1.3) % 1; D.needle = Math.sin(last.t * 2.3) * 0.9 + (pl ? Math.min(1, Math.abs(pl.vx) / 200) : 0);
     if (L.hands) D.hands = Object.fromEntries(Object.entries(L.hands).map(([k, v]) => [k, [snap('h' + k + 'x', v[0], g), snap('h' + k + 'y', v[1], g)]]));
     const ab = snap('ant', L.antennaBend, 0.1), am = av.aim ? snap('aim', aimAng, 0.03) : 0;
     const rims = kickPick.filter(Boolean).map((q) => {
@@ -316,82 +418,99 @@ export function createPuppet(engine, o = {}) {
       const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 8)) * (Math.PI / 8);
       return { dx: Math.cos(a), dy: Math.sin(a), c: L.color.map((v) => Math.round(v * 8) / 8), k: Math.round(Math.min(1, q.w * T.rimPaint) * 8) / 8 };
     });
-    const common = JSON.stringify([D.hip, D.lean, D.spin, rims]);
-    const partKey = {
-      backArm: [D.arms.back, D.hands, av.aim, am], frontArm: [D.arms.front, D.hands, av.aim, am], gun: [D.arms.front, D.hands, av.aim, am, D.sling],
-      backLeg: [D.feet.back, D.tilt.back], frontLeg: [D.feet.front, D.tilt.front], pack: [ab], body: [D.head, D.hair], coat: [D.coat, D.scarf],
-    };
-    const keys = PARTS.map((part) => common + JSON.stringify(partKey[part]));
-    if (keys.every((k, i) => k === partKeys[i])) return;
+    // (the electricity, the cloth and the pulses move all the time: every beat is a new drawing)
     K = skeleton(D, false); K.antenna = ab;
     KA = av.aim ? skeleton(D, true, am) : null;
     if (KA) KA.antenna = ab;
-    let top = atlas.relief.max;
+
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
-    // draw the parts that changed, then the figure's whole silhouette (all the cels), then the neon cut-outs on it
-    const changed = [];
-    for (let k = 0; k < PARTS.length; k++) {
-      if (keys[k] === partKeys[k]) continue;
-      partKeys[k] = keys[k];
-      const cel = cels[k].clear();
-      cel.spin(D.spin || 0, ...(D.pivot || [0, 0]));
-      drawPart(cel, PARTS[k], K, D, KA);
-      cel.rot = null;
-      cel.edges();
-      cel.outline(0.55);
-      changed.push(k);
+    // cut the pieces into the slices (material ids), then one pass per slice: colour lighter towards the front, the
+    // card's lit / shaded edges, the neon cut-outs on the whole figure's outline, the normals of a flat card
+    const q0 = performance.now();
+    for (let k = 0; k < NS; k++) {
+      const b = sbb[k], base = k * PWH;
+      if (b[2] >= b[0]) for (let y = b[1]; y <= b[3]; y++) ids.fill(0, base + (y + 1) * PW + b[0] + 1, base + (y + 1) * PW + b[2] + 2);
+      b[0] = CW; b[1] = CH; b[2] = -1; b[3] = -1;
     }
-    if (rims.length) {
-      union.fill(0);
-      for (const cl of cels) {
-        const [x0, y0, x1, y1] = cl.bb;
-        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (cl.c[(y * CW + x) * 4 + 3]) union[y * CW + x] = 1;
-      }
-      for (const k of changed) paintRim(cels[k], rims);
+    const pieces = piecesOf(K, KA || K, D), grid = { ox: OX, oy: OY, w: CW, h: CH, s: SCALE };
+    const spinOf = (a) => (a ? { a, px: (D.pivot || [0, 0])[0], py: (D.pivot || [0, 0])[1] } : null);
+    // the smear first (behind): the body's trail, dithered, in the middle slices
+    if (L.smear) {
+      const sm = L.smear, off = (q) => [q[0] + (sm.dx || 0), q[1] + (sm.dy || 0)];
+      const trail = pieces.filter((q) => q.m <= 5 || q.m === 14).map((q) => ({ ...q, m: 24, a: q.a && off(q.a), b: q.b && off(q.b), c: q.c && off(q.c), pts: q.pts && q.pts.map(off) }));
+      sliceInto(trail, grid, (k, i, m) => { if (k > 4 && k < NS - 5) putId(k, i, m); }, spinOf((D.spin || 0) + (sm.spin || 0)), D.sq);
     }
-    for (const k of changed) {
-      const cel = cels[k];
-      // relight this part's painted box (plus a rim) in a compact scratch SpriteData
-      const [bx0, by0, bx1, by1] = cel.bb, ok = bx1 >= bx0;
-      const X0 = ok ? Math.max(0, bx0 - 1) : 0, Y0 = ok ? Math.max(0, by0 - 1) : 0;
-      const bw = ok ? Math.min(CW - 1, bx1 + 1) - X0 + 1 : 0, bh = ok ? Math.min(CH - 1, by1 + 1) - Y0 + 1 : 0;
-      // clear what the part left in the atlas last time, then write the new box
-      const old = boxes[k];
+    sliceInto(pieces, grid, putId, spinOf(D.spin), D.sq);
+    const q1 = performance.now(); av.prof.slice += q1 - q0;
+    union.fill(0);
+    for (let k = 0; k < NS; k++) {
+      const b = sbb[k], base = k * PWH;
+      if (b[2] < b[0]) continue;
+      for (let y = b[1]; y <= b[3]; y++) for (let x = b[0], o = (y + 1) * PW + x + 1; x <= b[2]; x++, o++) if (ids[base + o]) union[o] = 1;
+    }
+    const A = atlas.albedo, Nm = atlas.normal, Em = atlas.emissive, AW = atlas.w, nr = rims.length;
+    const rimK = T.rim / 8;
+    for (let k = 0; k < NS; k++) {
+      const b = sbb[k], base = k * PWH, [FX, FY] = fxy(k), old = boxes[k];
+      // clear what the slice left in the atlas last time
       if (old) for (let y = old[1]; y < old[1] + old[3]; y++) {
-        const di = (y * atlas.w + k * CW + old[0]) * 4;
-        atlas.albedo.fill(0, di, di + old[2] * 4); atlas.emissive.fill(0, di, di + old[2] * 4);
-        for (let x = 0; x < old[2]; x++) { atlas.normal[di + x * 4] = 128; atlas.normal[di + x * 4 + 1] = 128; atlas.normal[di + x * 4 + 2] = 0; atlas.normal[di + x * 4 + 3] = 0; }
+        const di = ((FY + y) * AW + FX + old[0]) * 4;
+        A.fill(0, di, di + old[2] * 4); Em.fill(0, di, di + old[2] * 4);
+        for (let x = 0; x < old[2]; x++) { Nm[di + x * 4] = 128; Nm[di + x * 4 + 1] = 128; Nm[di + x * 4 + 2] = 0; }
       }
-      const dirty = old ? [Math.min(old[0], X0), Math.min(old[1], Y0), Math.max(old[0] + old[2], X0 + bw), Math.max(old[1] + old[3], Y0 + bh)] : [X0, Y0, X0 + bw, Y0 + bh];
-      boxes[k] = bw ? [X0, Y0, bw, bh] : null;
-      if (bw) {
-        const n = bw * bh, C = { w: bw, h: bh, albedo: scratch.albedo.subarray(0, n * 4), normal: scratch.normal.subarray(0, n * 4), emissive: scratch.emissive.subarray(0, n * 4) };
-        const H = lv.subarray(0, n);
-        for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
-          const j = y * bw + x, i = (Y0 + y) * CW + X0 + x;
-          C.normal[j * 4] = 128; C.normal[j * 4 + 1] = 128; C.normal[j * 4 + 2] = cel.g[i]; C.normal[j * 4 + 3] = 255;
-          C.emissive[j * 4 + 3] = 255;
-          if (!cel.c[i * 4 + 3]) { C.albedo[j * 4 + 3] = 0; C.emissive[j * 4] = C.emissive[j * 4 + 1] = C.emissive[j * 4 + 2] = 0; H[j] = 0; continue; }
-          C.albedo[j * 4] = cel.c[i * 4]; C.albedo[j * 4 + 1] = cel.c[i * 4 + 1]; C.albedo[j * 4 + 2] = cel.c[i * 4 + 2]; C.albedo[j * 4 + 3] = 255;
-          C.emissive[j * 4] = cel.e[i * 3]; C.emissive[j * 4 + 1] = cel.e[i * 3 + 1]; C.emissive[j * 4 + 2] = cel.e[i * 3 + 2];
-          H[j] = cel.lv[i];
-        }
-        levelNormals(C, H, { cliff: T.cliff, rim: T.rim });   // steep edges and silhouette: the neon behind carves them (rim)
-        for (let y = 0; y < bh; y++) {
-          const di = ((Y0 + y) * atlas.w + k * CW + X0) * 4;
-          for (let x = 0; x < bw; x++) {
-            const j = y * bw + x, a = C.albedo[j * 4 + 3] ? Math.min(255, Math.round(H[j] / RELIEF_SCALE)) : 0;
-            C.normal[j * 4 + 3] = a;
-            if (a * RELIEF_SCALE > top) top = a * RELIEF_SCALE;
+      const ok = b[2] >= b[0];
+      const X0 = ok ? b[0] : 0, Y0 = ok ? b[1] : 0, X1 = ok ? b[2] : -1, Y1 = ok ? b[3] : -1;
+      for (let y = Y0; y <= Y1; y++) {
+        let o = base + (y + 1) * PW + X0 + 1, u = (y + 1) * PW + X0 + 1, di = ((FY + y) * AW + FX + X0) * 4;
+        for (let x = X0; x <= X1; x++, o++, u++, di += 4) {
+          const m = ids[o];
+          if (!m) continue;
+          const M = matFor(m, k);
+          const up = ids[o - PW] === 0, dn = ids[o + PW] === 0, lf = ids[o - 1] === 0, rt = ids[o + 1] === 0;
+          const ul = ids[o - PW - 1] === 0, ur = ids[o - PW + 1] === 0, dl = ids[o + PW - 1] === 0, dr = ids[o + PW + 1] === 0;
+          let f = 1;
+          if (M.ol !== false) { if (up) f *= 1.22; else if (dn) f *= 0.74; if (lf) f *= 1.08; else if (rt) f *= 0.88; }
+          let r = M.c[0] * f, g = M.c[1] * f, bl = M.c[2] * f;
+          let er = M.e ? M.e[0] : 0, eg = M.e ? M.e[1] : 0, eb = M.e ? M.e[2] : 0;
+          // neon cut-outs on the whole figure's outline, on the side facing a rim light
+          if (nr && M.ol !== false) {
+            const nx = (union[u + 1] ? 0 : 2) - (union[u - 1] ? 0 : 2) + (union[u - PW + 1] ? 0 : 1) + (union[u + PW + 1] ? 0 : 1) - (union[u - PW - 1] ? 0 : 1) - (union[u + PW - 1] ? 0 : 1);
+            const ny = (union[u - PW] ? 0 : 2) - (union[u + PW] ? 0 : 2) + (union[u - PW - 1] ? 0 : 1) + (union[u - PW + 1] ? 0 : 1) - (union[u + PW - 1] ? 0 : 1) - (union[u + PW + 1] ? 0 : 1);
+            if (nx || ny) {
+              const nl = Math.hypot(nx, ny), ux = nx / nl, uy = ny / nl;
+              for (let q2 = 0; q2 < nr; q2++) {
+                const q = rims[q2], d = ux * q.dx + uy * q.dy - T.rimMin;
+                if (d <= 0) continue;
+                const w = d / (1 - T.rimMin) * q.k, gl = 255 * T.rimGlow * w, li = T.rimLight * w;
+                er += q.c[0] * gl; eg += q.c[1] * gl; eb += q.c[2] * gl;
+                r += (q.c[0] * 255 - r) * li; g += (q.c[1] * 255 - g) * li; bl += (q.c[2] * 255 - bl) * li;
+              }
+            }
           }
-          atlas.albedo.set(C.albedo.subarray(y * bw * 4, (y + 1) * bw * 4), di);
-          atlas.normal.set(C.normal.subarray(y * bw * 4, (y + 1) * bw * 4), di);
-          atlas.emissive.set(C.emissive.subarray(y * bw * 4, (y + 1) * bw * 4), di);
+          // the plastic twinkles: a few specks along its edges catch the light (the lens turns them into bokeh)
+          if (M.dither === 1 && (up || lf || ur || ul)) {
+            const hsh = ((x * 73856093) ^ (y * 19349663) ^ (k * 83492791) ^ (drawnN * 2654435761)) >>> 0;
+            if (hsh % 100 < 9) { er += 170; eg += 210; eb += 255; r = 255; g = 255; bl = 255; }
+          }
+          A[di] = r > 255 ? 255 : r; A[di + 1] = g > 255 ? 255 : g; A[di + 2] = bl > 255 ? 255 : bl; A[di + 3] = 255;
+          Em[di] = er > 255 ? 255 : er; Em[di + 1] = eg > 255 ? 255 : eg; Em[di + 2] = eb > 255 ? 255 : eb;
+          // a flat card's normal: facing the camera, tilted out along this slice's own silhouette
+          if (up || dn || lf || rt || ul || ur || dl || dr) {
+            const gx = ((ur ? 1 : 0) + (rt ? 2 : 0) + (dr ? 1 : 0) - (ul ? 1 : 0) - (lf ? 2 : 0) - (dl ? 1 : 0)) * rimK;
+            const gy = ((dl ? 1 : 0) + (dn ? 2 : 0) + (dr ? 1 : 0) - (ul ? 1 : 0) - (up ? 2 : 0) - (ur ? 1 : 0)) * rimK;
+            const inv = 127.5 / Math.sqrt(gx * gx + gy * gy + 1);
+            Nm[di] = Math.round(127.5 + gx * inv); Nm[di + 1] = Math.round(127.5 - gy * inv);
+          } else { Nm[di] = 128; Nm[di + 1] = 128; }
+          Nm[di + 2] = M.g; Nm[di + 3] = 255;
         }
       }
-      atlas.relief.max = top;
-      if (dirty[2] > dirty[0]) engine.updateTexture(tex, atlas, { x: k * CW + dirty[0], y: dirty[1], w: dirty[2] - dirty[0], h: dirty[3] - dirty[1] });
+      const dirty = old ? [Math.min(old[0], X0), Math.min(old[1], Y0), Math.max(old[0] + old[2], X1 + 1), Math.max(old[1] + old[3], Y1 + 1)] : [X0, Y0, X1 + 1, Y1 + 1];
+      boxes[k] = ok ? [X0, Y0, X1 - X0 + 1, Y1 - Y0 + 1] : null;
+      const q3 = performance.now();
+      if (dirty[2] > dirty[0] && dirty[3] > dirty[1]) engine.updateTexture(tex, atlas, { x: FX + dirty[0], y: FY + dirty[1], w: dirty[2] - dirty[0], h: dirty[3] - dirty[1] });
+      av.prof.upload += performance.now() - q3;
     }
+    av.prof.edgesRim += performance.now() - q1;
     av.redraws++;
     if (t0) av.redrawMs += performance.now() - t0;
   }
@@ -405,7 +524,7 @@ export function createPuppet(engine, o = {}) {
     /** the clip and frame of the key pose, and whether the arms aim */
     clip: 'idle', frame: 0, aim: false,
     /** redraws so far and the ms they took (a cost probe) */
-    redraws: 0, redrawMs: 0,
+    redraws: 0, redrawMs: 0, prof: { slice: 0, edgesRim: 0, upload: 0 },
     get z() { return cur.z; },
     set z(v) { cur.z = v; },
     scale: 1,
@@ -431,11 +550,15 @@ export function createPuppet(engine, o = {}) {
       layer.z = z;
       const pz = CAM_D / (CAM_D + z);
       fill.x = x - cur.facing * 20; fill.y = y + 45; fill.z = z + av.fillDz;
-      // the visor in front of the face, the LED on the pack behind
-      const hd = K ? K.head : [3, 66], led = K ? K.T(-10.6, 15.5) : [-9, 52];
+      // the goggles in front of the face, the travel device on the chest (it pulses), the light of an arc
+      const hd = K ? K.head : [3, 66], dev = K ? K.T(3.8, 15.5) : [4, 50];
       own[0].x = x + (hd[0] + 6) * SCALE * cur.facing; own[0].y = y + (hd[1] + 1.5) * SCALE; own[0].z = z - 7;
-      own[1].x = x + (led[0] - 2) * SCALE * cur.facing; own[1].y = y + led[1] * SCALE; own[1].z = z + 4;
+      own[1].x = x + (dev[0] + 3) * SCALE * cur.facing; own[1].y = y + dev[1] * SCALE; own[1].z = z - 8;
+      own[1].intensity = T.led[3] * (0.7 + 0.3 * Math.sin(last.t * 5.5));
+      own[2].intensity = arcNow ? T.arcLight[3] * (0.7 + 0.3 * Math.sin(last.t * 90)) : 0;
+      if (arcNow) { own[2].x = x + arcNow[0] * SCALE * cur.facing; own[2].y = y + arcNow[1] * SCALE; own[2].z = z; }
       for (const L of own) L.enabled = av.visible !== false;
+      own[2].enabled = own[2].enabled && !!arcNow;
       // the rim rig: re-pick the lights now and then (a step of the simulation clock), place the kickers behind
       if (kickT < 0 || last.t - kickT > T.kickEvery || last.t < kickT) { kickT = last.t; pickKick(x, y + 32, z); }
       kickPick.forEach((q, k) => {

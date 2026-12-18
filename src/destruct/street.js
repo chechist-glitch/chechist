@@ -15,6 +15,7 @@
 // GROUND: the debris land on the scene's ground planes (scene.grounds: the road at -6, the pavement, the floors).
 
 import { parallax } from '../constants.js';
+import { LIVING } from './materials.js';
 
 /**
  * @param {Object} destruct  createDestruct(...)
@@ -57,6 +58,7 @@ export function makeSceneDestructible(destruct, engine, o = {}) {
       if (Y0 > yMax || Math.max(xa, xb) < xMin || Math.min(xa, xb) > xMax) continue;
       if (fr.w * fr.h < 24) continue;
       const name = s.kitPiece || (s.tex.data && s.tex.data.name) || layer.name;
+      if (LIVING.test(name)) continue;   // (a cat on a crate is no slab)
       let group = null;
       if (s.kitGroup) {
         group = groups.get(s.kitGroup);

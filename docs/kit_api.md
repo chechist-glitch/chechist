@@ -264,3 +264,83 @@ Everything that stands proud of a wall is its own slab at its own depth, with ai
   building, kind, x0, x1, y0, y1, z, floors }]`: one per stretch, from its lowest storey to its top; the plinths'
   go down to the street (y0 0), so every building can be walked into and up (a shaft's core starts on its lowest
   storey, over the plinth's top one).
+
+## 15. Rooms by zones, halls, walls between rooms, depth signs and doors at height (floors.js, interiors.js, market.js)
+- ZONES: `floorSlots()` splits every storey of a stretch its own way: small rooms (48 .. 64 px, `size: 'chica'`),
+  rooms (96 .. 128, `'media'`), large rooms (160 .. 240, `'grande'`), now and then one open floor. The cuts fall on
+  a 16 px grid and, in a stretch, a width keeps its kind and one of two card variants, so cards are shared (a test
+  of 60 rooms: 41 card sets). Every room is its
+  own record (id `<stretch>-p<floor><a, b, c ...>`) with its own kind (small rooms often a stairwell, capsules,
+  servers, a store room, a surgery). The core (`core`, `coreX`) is on the room it crosses, at the same x on every
+  storey; no cut goes through it.
+- HALLS (`size: 'nave'`, `storeys: 2 | 3`): about one room in eight, never over the core, two (now and then three)
+  storeys high (`y1 = y0 + storeys * floorH`; the storeys above have no record there). Kinds: almacen, taller,
+  gimnasio, oficina, karaoke, servidores. `floor.mezz = [{ x0, x1, y, kind }]`: one mezzanine per storey above its
+  floor, on alternate sides (42 .. 62 % of the width): a deck on posts with its railing, a stair up from the hall
+  floor and on it a room of another kind. `makeFloorRoom().walk` adds `levels: [{ x0, x1, y, zRel }]` (the decks)
+  and `stairs: [{ x0, x1, y0, y1, zRel }]`; its `planes.grounds` add a floor plane per deck. `linkSupports` hangs the
+  storey above a hall on the hall's columns (it keys records by their top storey).
+- WALLS BETWEEN ROOMS: `floor.ends = [left, right]`: 'tabique' between two rooms of a storey, 'medianera' at the
+  ends of the stretch (the right end only on the last room). A partition is painted on the right room's three cards
+  (a 62 px doorway through it: rooms open into each other); the party wall is two strips of its own, 8 px wide,
+  solid brick (now `estructura-medianera-ladrillo`, see section 17, with its bond, `kitBonds`).
+- DENSITY BEHIND: see section 17 (the corridor, the room behind and the load-bearing back wall).
+- COST of an opened storey: about 2.4 rooms instead of one, so about 2.5 times the sprites (dev page with every
+  storey of three towers built: 268 -> 711 draws without structure, 295 -> 660 with it). The optional services of
+  the structure (gas pipe, duct, junction boxes, loose rebar) thin out with the room's width.
+- SHOP ROOMS: `makeRoom().layers` add the party walls (`sala-ladrillo-medianera`: one piece w + 8 wide with a brick
+  strip at each side and their bonds, at the card depth nearest mid depth) and the fill behind the back wall
+  (`sala-hormigon-relleno`, D + 30): placed with the room and registered by src/destruct like its cards. Cost: the
+  game moves a room's cards to a layer per depth, where every sprite is a draw: +2 a room (playable page +24).
+- DRAWS of the whole batch (GPU, 1280 x 536): market x800 351 -> 355, x2000 325 -> 331, far view 371 -> 383,
+  playable page 758 -> 789.
+- VERTICALITY of the street (all in `climb` / `platforms`):
+  - galleries on posts at three heights (`pasarela`): b0, b3, b5 at y 104; b1, b4 at 178; b6, b2 at 252, each with
+    its stair from the pavement (`fireEscape`) and two doors at height on its deck;
+  - DOORS AT HEIGHT: `buildMarket(...).entrances = [{ x0, x1, y, z, floor }]`, `floor` = the id of the storey
+    room they open into (or null): the gallery doors and one door per plinth roof into the tower shaft;
+  - TERRACES: every plinth roof is a platform (`terraza`) with a railing at its edge and a ledge;
+  - MIRADORES: bay windows standing 16 px out of the plinths over the galleries, their caps platforms (`mirador`);
+  - three climbing routes (balconies, AC units, short fire escapes every storey): b5 from its gallery (104 ..
+    1360), b1 from its gallery (178 .. 1500), b3 from the plaza (320 .. 1240).
+- SIGNS IN DEPTH: seven blade signs out on poles in front of the facade (layer kerb, z -16, y 190 .. 240) and three
+  from the near pavement over the street (layer span, z -100, y 370 .. 410). A pole is a row of short bars
+  (`makeSignPole`, 'banderola-brazo') at the depths between: the parallax spreads them into a rod.
+- DRAWS: a kit piece high up on the layer fg1 costs some forty draws in the far camera (three short bars there: +123;
+  the props on the ground of fg1 cost about one each); the poles stay on the layer span.
+
+## 16. Ways in at height and levels inside (market.js, floors.js)
+- `buildMarket(...).entrances = [{ x, y, z, kind, room, floor, x0, x1, to?, toRoom? }]`: the point of passage (y =
+  its floor, x0 .. x1 its width) and `room`, the floor record behind it (the same one src/destruct opens:
+  `placeFloorRoom(engine, room).room.walk` = { floorY, x0, x1, zRel, levels, stairs }). `room` is null where nothing
+  is behind (4 of 72: over a double-height shop).
+  - from outside (no `to`): 'pasarela' (two doors on every gallery), 'terraza' (the plinth roof into the shaft, the
+    elevated plaza into b3, b4, b5, the roof of every tower into its top storey), 'balcon' (the balcony doors of the
+    climbing routes and of the balconies running along a storey of b0, b1, b3, b5), 'escalera' (every short fire
+    escape of a route ends at a door), 'ventana' (the big window of every mirador: jump or climb through);
+  - between rooms (with `to` = the other room's id, `toRoom` the record): 'puerta' (the doorway between two rooms of
+    a storey, and through the party wall between two plinths side by side, on their second storey: `floor.ends`
+    'medianera-puerta'), 'escalera' / 'ascensor' (the core, from each storey to the next).
+- PLATFORMS added: 'balcon' (the running balconies), 'azotea' (the roof of every tower).
+- LIGHT WELLS: `floor.size 'patio'`, kind 'patio': a narrow room (48 .. 64 px) three or four storeys high, the
+  outside walls of the block round it with small windows storey after storey, a drain pipe, washing across.
+- `floor.top`: the room's ceiling is the roof of its stretch (an attic; the topmost of a tower has the roof door).
+- Sprites of `placeFloorRoom` carry `kitPiece` (the name of their piece) and, for a loose thing, `kitLoose`.
+- Shop party walls are named `muro-local-<shop>` (brick, with their bonds).
+
+## 17. Rooms in depth and the last layer (floors.js, interiors.js)
+- Every storey room of the front buildings goes three spaces deep, each at its own z behind the facade: the room
+  (its three cards, D), the corridor of the storey (`sala-<mat>-pasillo-<kind>`, D + 18 ..), the ROOM BEHIND,
+  baked on one card with everything in it painted (`sala-<mat>-trasera-<kind>`: one room, two side by side, or an
+  entreplanta of two half storeys; cached by size), and last the load-bearing back wall.
+- THE LAST LAYER, thick and named so that src/destruct keeps it standing: `estructura-muro-carga` (8 px wider and
+  6 px taller than the room, so neighbours close up), `estructura-nucleo-escalera` / `estructura-nucleo-ascensor`
+  (the core, in front of that wall in the room it crosses) and `estructura-medianera-ladrillo` (the party wall at the
+  ends of a stretch, now from the front to the room behind). Halls and light wells have the bearing wall right
+  behind them. Shops: their back fill is `estructura-muro-carga` too (their party walls stay `muro-local-<shop>`).
+- The depth used: up to 120 px behind the room, never past z 330 (the second row stands at 340).
+- `makeFloorRoom().walk.depths = [{ zRel, kind: 'sala' | 'pasillo' | 'trasera', rooms?, split? }]`; `info.back`
+  ({ kinds, split }), `info.last` (zRel of the last layer). The floor plane runs under the corridor and the room behind.
+- `placeFloorRoom(..., { filter })`: which layers to place (dev pages); floors page `peel=1` peels them room after room.
+- COST: built only when the facade opens; +2 sprites a room (+1 in the core room). Dev page with every storey of
+  three towers open at once: 711 -> 936 draws without structure, 660 -> 787 with it.

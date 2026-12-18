@@ -37,7 +37,7 @@ import { createFx } from './fx.js';
 import { createHeaps } from './heaps.js';
 import { createSmoke } from './smoke.js';
 import { createCraters } from './craters.js';
-import { MATERIAL_LIST, MATERIALS } from './materials.js';
+import { MATERIAL_LIST, MATERIALS, materialOfName } from './materials.js';
 import { placePiece, flattenPiece } from '../art/city/core.js';
 import { createSpriteData } from '../art/spritedata.js';
 import { parallax } from '../constants.js';
@@ -179,6 +179,8 @@ export function createDestruct(engine, opts = {}) {
       }).filter(Boolean);
     }
     if (sprite.blend && sprite.blend !== 'opaque') return null;
+    // (the street's pieces say what they are made of: 'calle-<material>-<thing>')
+    if (!o.material) { const mn = materialOfName(o.pieceName || sprite.kitPiece); if (mn) o = { ...o, material: mn }; }
     const t = new Target(sys, sprite, o);
     sys.targets.push(t);
     if (t.kind === 'building' && t.fw > 60 && t.fh > 60) {
@@ -707,7 +709,7 @@ export function createDestruct(engine, opts = {}) {
     if (dzDist >= R) return false;
     const rEff = Math.sqrt(R * R - dzDist * dzDist);
     if (X + rEff < t.X0 || X - rEff > t.X1 || Y + rEff < t.Y0 || Y - rEff > t.Y1) return false;
-    const eEff = energy * (isImpact ? 1 : Math.pow(rEff / R, 1.5));
+    const eEff = energy * (isImpact ? 1 : Math.pow(rEff / R, 1.5)) / ((t.rule && t.rule.tough) || 1);
     if (t.loose) return hitLoose(t, X, Y, Z, eEff, isImpact, dir);
     t.prepare();
     if (!t._lw) firstLook(t);
@@ -1322,6 +1324,7 @@ export function createDestruct(engine, opts = {}) {
    * in big slabs of about 2.5 m that fall together (a storey coming down). Returns the number of cells.
    */
   function dropRegion(t, x0, y0, x1, y1, push, o = { rubble: true }) {
+    if (t.rule && t.rule.tough) return 0;
     if (o.rubble) t._rubble = true;
     t.prepare();
     if (!t._lw) firstLook(t);
@@ -1369,7 +1372,7 @@ export function createDestruct(engine, opts = {}) {
   }
 
   function launch(t, v, o) {
-    if (t._launched) return false;
+    if (t._launched || (t.rule && t.rule.tough)) return false;
     for (const q of t.group ? t.group.targets : [t]) if (q.dressPiece && !q.dressPiece.stopped) q.dressPiece.stop();
     t.prepare();
     if (!t._lw) firstLook(t);

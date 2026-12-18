@@ -18,8 +18,10 @@
 // kind 'beacon' (so the scene can blink them); chimney mouths are `fx` 'smoke'.
 
 import { PAL } from '../palette.js';
+import { valueNoise2 } from '../pix.js';
 import { FONT_TINY, FONT_SMALL, FONT_BOLD, FONT_DISPLAY, toGlyphs } from '../font.js';
 import { Rng, Slab, dim, textSize } from './core.js';
+import { washGlow } from './fixtures.js';
 
 /** Names of the depth classes, by index. */
 export const DEPTHS = ['far', 'mid', 'near'];
@@ -43,7 +45,10 @@ const MOODS = {
   homes: [WARM, WARM, WARM, AMB, COOL, WARM, GRN],
   offices: [WHT, WHT, COOL, GRN, WHT],
   mixed: [WARM, AMB, COOL, WHT, MAG, WARM],
+  neon: [MAG, PAL.neonCyan, WARM, MAG, PAL.neonViolet, AMB],
 };
+// the street's neon, washing the faces of the towers
+const WASH = ['neonCyan', 'neonMagenta', 'neonAmber', 'neonCyan'];
 
 const depthOf = (d) => (typeof d === 'string' ? Math.max(0, DEPTHS.indexOf(d)) : Math.max(0, Math.min(2, d === undefined ? 1 : Math.round(d))));
 
@@ -77,7 +82,7 @@ function windowAt(s, x, y, px, py, on, W, r, T, D) {
     const wh = py - 3;
     if (!on) { s.rect(x, y, ww, wh, T(0)); return; }
     const k = r.pick(C.e);
-    s.rect(x, y, ww, wh, { c: W[0], e: W[k] });
+    s.rect(x, y, ww, wh, { c: W[0], e: W[Math.max(0, k - 1)] }).hline(x, y, ww, { c: W[0], e: W[k] });
     if (r.chance(0.3)) s.hline(x, y + wh - 1, ww, { c: W[0], e: W[0] });
     else if (r.chance(0.2)) s.vline(x + r.int(0, ww - 1), y, wh, { c: W[0], e: W[0] });
     return;
@@ -98,7 +103,9 @@ function windowAt(s, x, y, px, py, on, W, r, T, D) {
     return;
   }
   const k = r.pick(C.e);
-  s.rect(x, y, ww, wh, { c: W[0], e: W[k] });
+  // not one flat colour: dimmer ground, the lamp's light on one side of the top
+  s.rect(x, y, ww, wh, { c: W[0], e: W[Math.max(0, k - 1)] });
+  s.rect(x + (r.chance(0.5) ? 0 : ww >> 1), y, Math.max(2, ww >> 1), Math.max(2, Math.round(wh * 0.6)), { c: W[0], e: W[k] });
   const soft = { c: W[0], e: W[Math.max(0, k - 1)] };
   const q = r.int(0, 8);
   if (q === 0) for (let yy = y + 1; yy < y + wh; yy += 2) s.hline(x, yy, ww, soft);
@@ -122,11 +129,26 @@ function shaft(s, x, yt, w, hh, T, rnd, D, o = {}) {
   const u = C.u;
   const lw = o.lw === undefined ? Math.max(1, Math.round(w * (D === 0 ? 0.12 : 0.15))) : o.lw;
   s.rect(x, yt, w, hh, T(1));
+  // weathering: patches of another tone, at the scale of a few storeys (never per-pixel salt)
+  if (w > 4) s.noise(x + lw, yt, w - lw - 1, hh, [T(0), null, null, null, T(2)], { scale: D === 2 ? 14 : D === 1 ? 7 : 4, seed: rnd.int(1, 9999), contrast: 1.25, dither: 0.5 });
   if (lw) s.rect(x, yt, lw, hh, T(2));
   s.vline(x + w - 1, yt, hh, T(0));
   s.hline(x, yt, w, T(3));
+  // the neon of the street on it: a coloured light down one edge, the glow of the city at its foot
+  if (D > 0 && w > 6) {
+    const lr = rnd.fork('wash');
+    if (lr.chance(0.5)) {
+      const N = PAL[lr.pick(WASH)], right = lr.chance(0.6), bw = Math.max(2, Math.round(w * 0.24));
+      washGlow(s, right ? x + w - bw : x, yt, bw, hh, N[2], D === 2 ? 0.2 : 0.26, right ? 'right' : 'left');
+    }
+    const N = PAL[lr.pick(['neonAmber', 'neonAmber', 'neonMagenta'])];
+    washGlow(s, x, yt + hh - Math.round(hh * 0.3), w, Math.round(hh * 0.3), N[2], 0.15, 'down');
+  }
   if (o.bare) return;
-  const mood = o.mood || rnd.pick(['homes', 'homes', 'offices', 'mixed']);
+  const mood = o.mood || rnd.pick(['homes', 'homes', 'homes', 'offices', 'mixed']);
+  // how the windows of this volume go: a grid, continuous ribbons, narrow slots, pairs, a mix of widths
+  const ws = D === 0 ? 'grid' : rnd.pick(['grid', 'grid', 'ribbon', 'slot', 'pairs', 'mixed']);
+  const seedL = rnd.int(1, 9999);
   const set = MOODS[mood];
   const py = rnd.int(C.pitch[0], C.pitch[1]);
   const px = rnd.int(C.col[0], C.col[1]);
@@ -148,10 +170,35 @@ function shaft(s, x, yt, w, hh, T, rnd, D, o = {}) {
     let mode = 0;
     if (mood === 'offices') { const q = fr.next(); mode = q < 0.16 ? 1 : q < 0.5 ? 2 : 0; }
     const WF = fr.pick(set);
+    // lit windows come in clusters (a family, an office floor, a night shift), not one by one
+    const lit = (i) => (0.55 * valueNoise2(i * 0.35 + 0.7, j * 0.3 + 1.1, seedL) + 0.45 * fr.next()) < litP + 0.08;
+    if (ws === 'ribbon') {
+      // one band of glass per storey, lit in runs
+      const gw = cols * px - (D === 2 ? 5 : 2), gh = py - (D === 2 ? 6 : 3);
+      s.rect(ox, wy, gw, gh, T(0));
+      for (let i = 0; i < cols;) {
+        if (!(mode === 1 ? fr.next() < 0.9 : mode === 2 ? false : lit(i))) { i++; continue; }
+        let k = i;
+        while (k + 1 < cols && k - i < 6 && fr.next() < 0.75) k++;
+        const W = mood === 'offices' ? WF : fr.pick(set), e = W[fr.pick(C.e)];
+        s.rect(ox + i * px, wy, (k - i + 1) * px - 1, gh, { c: W[0], e });
+        if (D > 0) for (let m = i + 1; m <= k; m++) s.vline(ox + m * px - 1, wy, gh, T(0));
+        i = k + 1;
+      }
+      continue;
+    }
     for (let i = 0; i < cols; i++) {
-      let on = mode === 1 ? fr.next() < 0.92 : mode === 2 ? fr.next() < 0.03 : fr.next() < litP;
+      if (ws === 'pairs' && i % 3 === 2) continue;
+      if (ws === 'mixed' && fr.next() < 0.18) continue;
+      let on = mode === 1 ? fr.next() < 0.92 : mode === 2 ? fr.next() < 0.03 : lit(i);
       let W = mood === 'offices' ? WF : fr.pick(set);
       if (i === stair) { on = fr.next() < 0.75; W = GRN; }
+      if (ws === 'slot') {
+        // a narrow tall slot in the middle of the bay
+        const sw = D === 2 ? 3 : 1, sx = ox + i * px + ((px - sw) >> 1) - 1;
+        s.rect(sx, wy, sw, py - (D === 2 ? 4 : 2), on ? { c: W[0], e: W[fr.pick(C.e)] } : T(0));
+        continue;
+      }
       windowAt(s, ox + i * px, wy, px, py, on, W, fr, T, D);
     }
     // near: balcony slab with a rail on some storeys, an AC box under a window
