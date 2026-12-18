@@ -6,8 +6,8 @@
 //           MOVEMENT (src/game/player.js): S / down while sprinting slides; Space again in the air = a flip (double
 //           jump), against a wall = a wall jump; edges are grabbed by themselves (W / up: over them, S / down: let
 //           go, along them A / D); W / up at a ladder or a pipe climbs it, held at the foot of a stair walks up it.
-//           The parkour course (src/game/course.js) stands at x 660 .. 980 (in place of the crates at 760), the
-//           pasarelas over the street next to it.
+//           The parkour course (src/game/course.js) stands at x 645 .. 865 (in place of the crates at 760), next
+//           to the stair up to the elevated plaza; the pasarelas over the street beyond it.
 //           MOUSE AIMS (src/game/aim.js): the sight follows it, the player turns to it, the left button fires the
 //           active weapon or power at it (held: charge), the right button throws a grenade to the point under it.
 //           E (or W / up) at a shop door goes in, E (or S / down) at the door comes out.
@@ -80,18 +80,18 @@ export const SCRIPTS = {
     right: t > 2.0 && t < 2.6,
   }),
   // (x=470) the PARKOUR course (src/game/course.js, player.js): sprint, slide under the scaffold, wall-jump up the gap
-  // between the scaffold and the bus shelter, run over its roof, jump and flip onto the pasarela (a roll), run down
-  // the fire-escape stair, skid and turn, long jump over the crates, catch the edge of the pasarela, hand over hand
-  // along it, pull up onto the second level
+  // between the scaffold and the vending machine, flip, catch the fire escape in the air and climb it to the elevated
+  // plaza, drop through the plaza onto the pasarela (a roll), run down its stair, skid and turn, long jump over the
+  // crates, catch the edge of the pasarela, hand over hand along it, pull up onto it (12.3 s)
   parkour: (t) => {
     const B = (a, b) => t > a && t < b;
     return {
-      right: B(0.5, 2.62) || B(3.1, 6.55),
-      left: B(2.75, 3.1) || B(6.9, 8.75) || B(9.75, 10.15),
-      run: B(0.5, 2.6) || B(3.3, 6.55) || B(6.9, 8.75),
-      down: B(1.35, 2.3),
-      jump: B(2.62, 2.68) || B(2.71, 2.75) || B(2.92, 2.98) || B(3.64, 3.8) || B(3.98, 4.05) || B(8.2, 8.3) || B(9.15, 9.4),
-      up: B(10.4, 10.6),
+      right: B(0.5, 3.4) || B(3.72, 3.9) || B(4.1, 8.3),
+      left: B(3.45, 3.72) || B(3.9, 4.1) || B(8.6, 9.95) || B(11.2, 11.6),
+      run: B(0.5, 2.5) || B(5.3, 8.3) || B(8.6, 9.95),
+      down: B(1.5, 2.85) || B(5.6, 5.8),
+      jump: B(3.3, 3.38) || B(3.39, 3.45) || B(3.636, 3.7) || B(3.9, 3.95) || B(5.6, 5.68) || B(9.4, 9.48) || B(10.6, 10.85),
+      up: B(4.0, 5.0) || B(11.85, 12.05),
     };
   },
   // (x=door) walk to the bar's door, go in (the door opens, the wall fades, the focus racks to the back of the
