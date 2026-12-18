@@ -6,7 +6,7 @@
 //            ahead when they set off and catches up (a hint past) when they stop - never losing them: the player is
 //            kept within keepIn of the half width from the centre. A small lead towards the facing; y follows the
 //            ground lazily (and only partly during a jump, so jumps read as jumps).
-//   WIDE     the base shot is far back and looks up (zoom ~0.9): the street is small in a tall city.
+//   WIDE     the base shot is far back and looks up (zoom 0.78, five storeys): the street is small in a tall city.
 //   INTEREST the OPERATOR'S ZOOM plays by itself, slowly: things happening (a jump, a burst, a hit, a blast)
 //            raise an interest that fades in ~1.4 s and pushes in; standing still by something interesting pushes
 //            in; running pulls out. It moves on a slow spring, never in a jump.
@@ -50,7 +50,7 @@ const DEG = Math.PI / 180;
 
 export const DIRECTOR_TUNING = {
   // framing (the base camera: far back, low, looking up at the city, soft fisheye)
-  y: 40, shiftY: -12, zoom: 0.92, pitch: 12, fisheye: 0.16,
+  y: 40, shiftY: -4, zoom: 0.78, pitch: 12, fisheye: 0.16,
   followFreq: 0.75, followZeta: 0.85,          // x follow spring (Hz, damping): the operator a step behind
   keepIn: 0.34,                                // the player never further from the centre than this x half width
   lead: 18, leadIdle: 10, leadFreq: 0.45,      // look-ahead px when moving / standing (towards facing)

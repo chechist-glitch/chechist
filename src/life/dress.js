@@ -14,7 +14,16 @@
 // room flooded with light. The fog, the haze, the exposure, the room's lamps and the dimming of the street belong to
 // the game (src/game/rooms.js, game.rooms.tune): this module only sets their values (insideLight, dimStreet).
 //
-//   attachDress(engine, game, opts) -> { dressings, dress(built), show(d, on), stats(), tune }
+//   attachDress(engine, game, opts) -> { dressings, dress(built), show(d, on), pieces(built), stats(), tune }
+//
+// PIECES (for the destruction, src/destruct/*): every thing added to a room is a piece of its own, named
+// 'sala-<material>-<cosa>' (material: vidrio, ceramica, madera, metal, plastico, papel, tela, pantalla). Its sprites
+// carry the name as sprite.kitPiece (what the destruction reads) and the piece as sprite.dressPiece. The list of a
+// room is room.dress (and built.dress): [{ name, material, thing, sprites, x, y, zRel, layer, animated, stop() }];
+// stop() freezes the piece's own animation (a TV picture, the fish, a fan) so it can be broken and fall. When a room
+// is dressed (the first time the player goes in) the game bus gets 'dressed' { shop, room, pieces }. The people and
+// the cat are not pieces: when the shooting starts ('shoot' / 'impact' / 'explode' inside the room) the ones behind
+// a counter crouch and the rest run away from the shot inside the room; the cat bolts; they calm down after a while.
 //     game: createGame (src/game/game.js): game.rooms.built (the rooms, every card on a layer at its own depth) and
 //           game.bus ('enter' / 'exit'). A room is dressed the FIRST time the player goes in (nothing is built for a
 //           room never entered); its dressing shows while the player is in it, or going in / out, and hides after.
@@ -48,6 +57,22 @@ export const DRESS_TUNE = {
 };
 const LC = { pink: [1.0, 0.25, 0.6], cyan: [0.3, 0.85, 1.0], amber: [1.0, 0.62, 0.25], red: [1.0, 0.2, 0.12], cold: [0.75, 0.9, 1.0], violet: [0.6, 0.35, 1.0], blue: [0.35, 0.5, 1.0], green: [0.3, 1.0, 0.5] };
 
+/** atlas thing -> [material, cosa] (variant-specific where it matters: the shelf of cans is metal) */
+const PIECES = {
+  shelfBottles: ['vidrio', 'estanteria-botellas'], shelfGoods: (i) => (i % 3 === 2 ? ['metal', 'estanteria-latas'] : ['plastico', 'estanteria-productos']),
+  shelfJars: ['vidrio', 'estanteria-tarros'], shelfParts: ['metal', 'estanteria-piezas'], shelfManga: ['papel', 'estanteria-manga'],
+  shelfMeds: ['papel', 'estanteria-medicinas'], fridge: ['vidrio', 'nevera'], vending: ['plastico', 'maquina-bebidas'], boxes: ['papel', 'cajas'],
+  crate: ['plastico', 'caja-botellas'], poster: ['papel', 'poster'], stickers: ['papel', 'pegatinas'], neon: ['vidrio', 'neon'],
+  cables: ['plastico', 'cables'], lantern: ['papel', 'farolillo'], plant: ['ceramica', 'maceta'], plantHang: ['ceramica', 'planta-colgante'],
+  fan: ['metal', 'ventilador'], crt: ['pantalla', 'tele'], screen: ['pantalla', 'pantalla'], tank: ['vidrio', 'pecera'],
+  noren: ['tela', 'noren'], norenBar: ['tela', 'noren'], pvc: ['plastico', 'cortina-tiras'], taps: ['metal', 'grifos'],
+  till: ['plastico', 'caja-registradora'], glasses: ['vidrio', 'vasos'], bottles: ['vidrio', 'botellas'], bowl: ['ceramica', 'cuenco'],
+  condiments: ['vidrio', 'salsas'], menu: ['madera', 'carta'], ashtray: ['vidrio', 'cenicero'], pot: ['metal', 'olla'],
+  trash: ['plastico', 'basura'], baskets: ['plastico', 'cestas'], mags: ['papel', 'revistero'], clock: ['plastico', 'reloj'],
+  duct: ['metal', 'conducto'], claw: ['vidrio', 'maquina-gancho'], claw2: ['vidrio', 'maquina-gancho'], pachinko: ['vidrio', 'pachinko'],
+};
+const pieceOf = (name, i) => { const p = PIECES[name]; return typeof p === 'function' ? p(i) : p || ['plastico', name]; };
+
 const hashf = (n) => { let h = Math.imul(n | 0, 0x9E3779B1) >>> 0; h ^= h >>> 15; h = Math.imul(h, 0x2C1B3C6D) >>> 0; h ^= h >>> 12; return (h >>> 8) / 16777216; };
 
 export function attachDress(engine, game, opts = {}) {
@@ -71,7 +96,7 @@ export function attachDress(engine, game, opts = {}) {
     const X0 = Math.round(slot.roomX0), X1 = Math.round(slot.roomX1), W = X1 - X0, D = room.info.depth;
     const H = room.info.storeys > 1 ? 166 : 92, walkZ = room.walk.zRel, seed = 101 + (slot.id ? +slot.id.replace(/\D/g, '') : 0) * 37;
     const dx0 = room.door.x - 12, dx1 = room.door.x + room.door.w + 12;
-    const d = { b, layers: new Map(), sprites: [], names: [], lights: [], plumes: [], updates: [], people: [], glow: [] };
+    const d = { b, layers: new Map(), sprites: [], names: [], pieces: [], lights: [], plumes: [], updates: [], people: [], glow: [], panic: 0 };
     const band = (zRel) => {
       zRel = Math.max(2, Math.min(D - 1, Math.round(zRel)));
       if (!d.layers.has(zRel)) d.layers.set(zRel, scene.addLayer({ name: `dress:${slot.id}:${zRel}`, z: FAC + zRel, lit: true }));
@@ -112,12 +137,21 @@ export function attachDress(engine, game, opts = {}) {
       return top;
     };
 
-    /** a frame of the dressing atlas at world (x, y), zRel; o: { scale, flip, e (emissive gain), dz, driver, tint } */
+    /** a frame of the dressing atlas at world (x, y), zRel: a new piece, or a part of o.part (a piece);
+     *  o: { scale, flip, e (emissive gain), dz, driver, tint, part } */
     const put = (name, i, x, y, zRel, o = {}) => {
       const L = band(zRel), p = P(L.z);
       const s = L.add(tex, { frame: fr(name, i), x: x * p, y: y * p, scale: p * (o.scale || 1), flipX: !!o.flip, emissive: o.e === undefined ? 1 : o.e,
         dz: o.dz || 0, driver: o.driver || null, tint: o.tint });
       d.sprites.push(s); d.names.push(name + "@" + Math.round(x - X0) + "," + Math.round(y) + "," + Math.round(zRel));
+      let pc = o.part;
+      if (!pc) {
+        const [material, thing] = pieceOf(name, i);
+        pc = { name: `sala-${material}-${thing}`, material, thing, sprites: [], x, y, zRel, layer: L, animated: false, stopped: false,
+          stop() { pc.stopped = true; } };
+        d.pieces.push(pc);
+      }
+      pc.sprites.push(s); s.kitPiece = pc.name; s.dressPiece = pc;
       return s;
     };
     /** against a wall / on a bracket at depth zRel: raised above whatever the kit has in front (null = no room) */
@@ -133,7 +167,7 @@ export function attachDress(engine, game, opts = {}) {
      *  ceiling), `drop` px lower, whatever the frame's anchor */
     const hang = (name, i, x, zRel, drop = 0, o = {}) => { const f = dims(name, i); return put(name, i, x, Math.min(H - 1, visTop(zRel) + 4) - drop - (f.h - f.ay), zRel, o); };
     /** a CRT on its bracket under the ceiling, with its moving picture */
-    const tvAt = (x, zRel, k0 = 0) => { hang('crt', 0, x, zRel, 4); const scr = hang('screen', k0, x - 2, zRel, 8, { dz: -0.4, e: 1.1 }); screenOn(scr, k0); return scr; };
+    const tvAt = (x, zRel, k0 = 0) => { const tv = hang('crt', 0, x, zRel, 4); const scr = hang('screen', k0, x - 2, zRel, 8, { dz: -0.4, e: 1.1, part: tv.dressPiece }); screenOn(scr, k0); return scr; };
     /** standing on the floor in front of the kit's furniture, against a side wall (null in the doorway) */
     const front = (name, i, x, o = {}) => {
       const f = dims(name, i);
@@ -169,7 +203,12 @@ export function attachDress(engine, game, opts = {}) {
       l.enabled = false; l._noDim = true;          // (the game dims the street lights while inside: not these)
       d.lights.push(l); return l;
     };
-    const anim = (fn) => d.updates.push(fn);
+    /** an animation of the room; with a sprite: it belongs to that sprite's piece (stopped with piece.stop()) */
+    const anim = (fn, sp) => {
+      const pc = sp && sp.dressPiece;
+      if (pc) pc.animated = true;
+      d.updates.push(pc ? (t) => { if (!pc.stopped) fn(t); } : fn);
+    };
     const person = (x, zRel, mode, o = {}) => {
       const L = band(zRel);
       const per = people.addPerson({ layer: L, X: x, mode, dir: o.dir || (hashf(x) < 0.5 ? -1 : 1), dz0: -2, seed: seed * 31 + d.people.length * 977,
@@ -177,7 +216,7 @@ export function attachDress(engine, game, opts = {}) {
       d.people.push(per);
       return per;
     };
-    const screenOn = (s, k0 = 0) => { const SF = frames('screen'); anim((t) => { const k = Math.floor(t / 2.6) + k0; s.frame = SF[(t % 2.6) < 0.12 ? k % 2 : 2 + (k % (SF.length - 2))]; }); };
+    const screenOn = (s, k0 = 0) => { const SF = frames('screen'); anim((t) => { const k = Math.floor(t / 2.6) + k0; s.frame = SF[(t % 2.6) < 0.12 ? k % 2 : 2 + (k % (SF.length - 2))]; }, s); };
     const R = { ...d, scene, X, W, D, H, X0, X1, walkZ, frontZ, seed, put, wall, hang, front, onTop, light, anim, person, inDoor, frames, fr, dims, band, card, topOf, clear, screenOn, tvAt, frontFill, visTop, back: D - 2, room, slot };
 
     // ---------------------------------------------------------------------------------- common to every room
@@ -185,7 +224,7 @@ export function attachDress(engine, game, opts = {}) {
     hang('duct', W > 200 ? 0 : 1, X(0.5), Math.max(frontZ + 4, 12));
     hang('cables', seed, X(0.3 + hashf(seed + 1) * 0.4), Math.max(walkZ * 0.5, 16), 2);
     hang('cables', seed + 1, X(0.55), D * 0.66, 3);
-    if (W >= 110 && H < 120) { const fan = hang('fan', 0, X(0.5 + (hashf(seed + 2) - 0.5) * 0.3), D * 0.5); const ff = frames('fan'); anim((t) => { fan.frame = ff[Math.floor(t * 14) & 3]; }); }
+    if (W >= 110 && H < 120) { const fan = hang('fan', 0, X(0.5 + (hashf(seed + 2) - 0.5) * 0.3), D * 0.5); const ff = frames('fan'); anim((t) => { fan.frame = ff[Math.floor(t * 14) & 3]; }, fan); }
     if (W >= 120) hang('plantHang', seed, X(hashf(seed + 7) < 0.5 ? 0.14 : 0.86), D * 0.36, 2);
     // the back wall: posters and stickers above the furniture, a clock whose hands go round (a night in a minute)
     const nPost = Math.max(2, Math.round(W / 60));
@@ -198,8 +237,8 @@ export function attachDress(engine, game, opts = {}) {
       const cx0 = X(0.5 + (hashf(seed + 5) - 0.5) * 0.5), c = wall('clock', 0, cx0, R.back - 1, H - 24);
       if (c) {
         const cy0 = c.y / P(c.layer.z);
-        const hh = put('hourHand', 0, cx0 - 0.5, cy0, R.back - 1, { dz: -0.3 }), mm = put('minHand', 0, cx0 - 0.5, cy0, R.back - 1, { dz: -0.4 });
-        anim((t) => { mm.rot = -t * 0.25; hh.rot = -t * 0.25 / 12 - 1.3; });
+        const hh = put('hourHand', 0, cx0 - 0.5, cy0, R.back - 1, { dz: -0.3, part: c.dressPiece }), mm = put('minHand', 0, cx0 - 0.5, cy0, R.back - 1, { dz: -0.4, part: c.dressPiece });
+        anim((t) => { mm.rot = -t * 0.25; hh.rot = -t * 0.25 / 12 - 1.3; }, c);
       }
     }
     const side = hashf(seed + 7) < 0.5 ? 0 : 1, at = (k) => X(side ? 1 - k : k);
@@ -227,10 +266,22 @@ export function attachDress(engine, game, opts = {}) {
         const L = band(z), p = P(L.z);
         const c = L.add(atex, { frame: A.cat.sit[0], x: x * p, y: 0, scale: p, tint: [[0.95, 0.6, 0.3], [0.3, 0.3, 0.32], [0.9, 0.9, 0.88]][seed % 3], flipX: !side });
         d.sprites.push(c);
-        anim((t) => { c.frame = A.cat.sit[Math.floor(t * 0.6) & 1]; });
+        d.cat = { s: c, x0: x, x: x, p, run: 0, dir: side ? 1 : -1, edge: side ? X1 - 4 : X0 + 4 };
+        anim((t) => {
+          const k = d.cat;
+          if (!k.run) { c.frame = A.cat.sit[Math.floor(t * 0.6) & 1]; c.x = k.x0 * k.p; c.visible = true; return; }
+          // bolting to the nearest wall, out of sight behind the furniture there
+          c.frame = A.cat.walk[Math.floor(t * 16) & 3]; c.flipX = k.dir < 0;
+          k.x = Math.abs(k.edge - k.x) < 3 ? k.edge : k.x + k.dir * 3.2;
+          c.x = k.x * k.p; c.visible = k.x !== k.edge;
+        });
       }
     }
 
+    // ---------------------------------------------------------------------------------- the list, for the destruction
+    room.dress = d.pieces; b.dress = d.pieces;
+    d.calm = d.people.map((per) => ({ per, mode: per.mode, speed: per.speed, x0: per.x0, x1: per.x1, bounce: per.bounce, dir: per.dir, X: per.X }));
+    d.room = { x0: room.walk.x0 + 4, x1: room.walk.x1 - 4 };
     // ---------------------------------------------------------------------------------- the glow of the kit's cards
     d.glow = b.sprites.map((s) => [s, s.emissive]);
     for (const L of d.layers.values()) L.visible = false;
@@ -276,7 +327,43 @@ export function attachDress(engine, game, opts = {}) {
   }
 
   const find = (shop) => game.rooms.built.find((b) => b.slot === shop || (shop && b.slot.id === shop.id));
-  game.bus.on('enter', (e) => { const b = find(e.shop); if (!b) return; const d = dress(b); if (active && active !== d) show(active, false); active = d; show(d, true); });
+  game.bus.on('enter', (e) => {
+    const b = find(e.shop); if (!b) return;
+    const fresh = !dressings.has(b), d = dress(b);
+    if (active && active !== d) show(active, false);
+    active = d; show(d, true);
+    if (fresh) game.bus.emit('dressed', { shop: b.slot, room: b.room, pieces: d.pieces });
+  });
+
+  // ----------------------------------------------------------------------------------------------- the shooting
+  // Inside the room the player is in: the people behind a counter (front poses) and the seated crouch; the others
+  // run from the shot to the far wall and back and forth (inside the room); the cat bolts. PANIC_CALM seconds after
+  // the last shot everybody goes back to what they were doing.
+  const PANIC_CALM = 7;
+  const scare = (e) => {
+    const d = active;
+    if (!d || game.rooms.phase !== 'inside') return;
+    const sx = e && e.x !== undefined ? e.x : game.player.x;
+    if (!d.panic) {
+      for (const q of d.calm) {
+        const per = q.per;
+        if (per.mode === 'cook' || per.mode === 'serve' || per.mode === 'idleF' || per.mode === 'sit' || per.mode === 'eat') { per.mode = 'sit'; continue; }
+        per.mode = 'walk'; per.bounce = true; per.x0 = d.room.x0; per.x1 = d.room.x1; per.pause = 0; per.nextStop = 1e9;
+        per.speed = 95 * per.k; per.dir = per.X >= sx ? 1 : -1;
+      }
+      if (d.cat) d.cat.run = 1;
+    }
+    d.panic = PANIC_CALM;
+  };
+  for (const ev of ['shoot', 'impact', 'explode']) game.bus.on(ev, scare);
+  scene.onUpdate((t, dt) => {
+    const d = active;
+    if (!d || !d.panic) return;
+    d.panic = Math.max(0, d.panic - (dt || 0));
+    if (d.panic > 0) return;
+    for (const q of d.calm) Object.assign(q.per, { mode: q.mode, speed: q.speed, x0: q.x0, x1: q.x1, bounce: q.bounce, dir: q.dir, nextStop: 8 });
+    if (d.cat) { d.cat.run = 0; d.cat.x = d.cat.x0; }
+  });
   game.bus.on('exit', (e) => { const b = find(e.shop); const d = b && dressings.get(b); if (d) show(d, false); if (active === d) active = null; });
 
   scene.onUpdate((t, dt) => {
@@ -290,6 +377,8 @@ export function attachDress(engine, game, opts = {}) {
 
   return {
     dressings, dress, show, tune,
+    /** the pieces of a built room (dressed or not yet: []) */
+    pieces: (b) => (dressings.get(b) || { pieces: [] }).pieces,
     stats: () => ({ look: +look.toFixed(2), rooms: dressings.size, active: active ? active.b.slot.id : null, layers: active ? active.layers.size : 0, sprites: active ? active.sprites.length : 0,
       lights: active ? active.lights.length : 0, people: active ? active.people.length : 0, atlas: art.size.join('x'), cpuMs: +cpuMs.toFixed(3) }),
   };
@@ -322,11 +411,11 @@ const RECIPES = {
     [0.32, 0.56].forEach((k, i) => {
       const y = (kc && topOf(kc, X(k), 70)) || 40;
       const pot = put('pot', i, X(k), y - 1, kz);
-      anim((t) => { pot.frame = PF[Math.floor(t * 9 + i) % 3]; });
+      anim((t) => { pot.frame = PF[Math.floor(t * 9 + i) % 3]; }, pot);
       plumes.push(scene.addPlume({ x: X(k), y: y + 22, z: FAC + kz - 2, h: 80, w: 12, kind: 'steam', color: [0.86, 0.88, 0.92], density: 0.7, rise: 14, spread: 3.2, wind: 0.04, sheets: 2 }));
     });
     const fire = light(X(0.44), 44, kz - 2, LC.amber, 1.0, 55); anim((t) => { fire.intensity = 0.8 + 0.25 * Math.sin(t * 17) + 0.15 * Math.sin(t * 7.3); });
-    const nr = hang('noren', 0, X(0.86), back - 1); const NF = frames('noren'); anim((t) => { nr.frame = NF[Math.floor(t * 1.5) % 3]; });
+    const nr = hang('noren', 0, X(0.86), back - 1); const NF = frames('noren'); anim((t) => { nr.frame = NF[Math.floor(t * 1.5) % 3]; }, nr);
     if (hang('neon', 1, X(0.3), kz - 4, 8)) light(X(0.3), R.visTop(kz) - 8, kz - 6, LC.amber, 0.9, 60);
     hang('lantern', 0, X(0.2), D * 0.2, 2); hang('lantern', 1, X(0.5), D * 0.2, 2); hang('lantern', 0, X(0.8), D * 0.2, 2);
     light(X(0.5), R.visTop(D * 0.2) - 12, D * 0.2, LC.red, 0.7, 70);
@@ -350,12 +439,12 @@ const RECIPES = {
   recreativos(R) {
     const { X, D, H, put, hang, frontFill, light, anim, person, frames, card, back, walkZ } = R;
     const clawAt = (n, i, col) => (s, x, z) => {
-      const F = frames(n), head = put('clawHead', 0, x, 62, z, { dz: -0.2 });
+      const F = frames(n), head = put('clawHead', 0, x, 62, z, { dz: -0.2, part: s.dressPiece });
       anim((t) => {
         s.frame = F[Math.floor(t * 6 + i) & 3];
         const c = (t * 0.18 + i * 0.4) % 1, sx = Math.sin(c * Math.PI * 2) * 13, dip = c > 0.7 && c < 0.85 ? Math.sin((c - 0.7) / 0.15 * Math.PI) * 18 : 0;
         head.x = (x + sx) * P(head.layer.z); head.y = (62 - dip) * P(head.layer.z);
-      });
+      }, s);
       light(x, 50, z - 3, col, 0.9, 50);
     };
     frontFill([['claw', 0, { then: clawAt('claw', 0, LC.pink) }], ['claw2', 0, { then: clawAt('claw2', 1, LC.cyan) }], ['vending', 1], ['trash', 1], ['claw', 0, { then: clawAt('claw', 2, LC.pink) }], ['plant', 2]]);
@@ -367,8 +456,8 @@ const RECIPES = {
   salon(R) {
     const { X, hang, frontFill, light, anim, frames, back } = R;
     const PF = frames('pachinko');
-    frontFill([['pachinko', 0, { then: (s, x, z) => { anim((t) => { s.frame = PF[Math.floor(t * 5) & 1]; }); light(x, 40, z, LC.pink, 0.8, 50); } }],
-      ['pachinko', 1, { then: (s, x, z) => { anim((t) => { s.frame = PF[Math.floor(t * 5 + 1) & 1]; }); light(x, 40, z, LC.amber, 0.8, 50); } }], ['trash', 0]]);
+    frontFill([['pachinko', 0, { then: (s, x, z) => { anim((t) => { s.frame = PF[Math.floor(t * 5) & 1]; }, s); light(x, 40, z, LC.pink, 0.8, 50); } }],
+      ['pachinko', 1, { then: (s, x, z) => { anim((t) => { s.frame = PF[Math.floor(t * 5 + 1) & 1]; }, s); light(x, 40, z, LC.amber, 0.8, 50); } }], ['trash', 0]]);
     hang('neon', 4, X(0.5), back - 1, 6);
   },
   kiosco(R) { const { X, hang, frontFill, light, back } = R; if (hang('neon', 4, X(0.5), back - 3, 6)) light(X(0.5), R.visTop(back) - 8, back - 5, LC.green, 0.6, 40); frontFill([['mags', 0]]); },
@@ -388,16 +477,16 @@ const RECIPES = {
 function tank(R, tk, x, z) {
   const { put, anim, light, frames } = R;
   ['fishA', 'fishB', 'fishC'].forEach((n, i) => {
-    const F = frames(n), f = put(n, 0, x, 24 + i * 5, z, { dz: -0.3 });
+    const F = frames(n), f = put(n, 0, x, 24 + i * 5, z, { dz: -0.3, part: tk.dressPiece });
     anim((t) => {
       const a = t * (0.35 + i * 0.13) + i * 2.1, p = P(f.layer.z);
       f.x = (x + Math.sin(a) * 15) * p; f.y = (24 + i * 5 + Math.sin(t * 0.9 + i) * 2) * p;
       f.flipX = Math.cos(a) < 0; f.frame = F[Math.floor(t * 4 + i) & 1];
-    });
+    }, tk);
   });
   for (let i = 0; i < 4; i++) {
-    const s = put('bubble', 0, x - 12 + i * 6, 20, z, { dz: -0.5 });
-    anim((t) => { const c = (t * 0.4 + i * 0.27) % 1; s.y = (20 + c * 20) * P(s.layer.z); s.visible = c < 0.95; });
+    const s = put('bubble', 0, x - 12 + i * 6, 20, z, { dz: -0.5, part: tk.dressPiece });
+    anim((t) => { const c = (t * 0.4 + i * 0.27) % 1; s.y = (20 + c * 20) * P(s.layer.z); s.visible = c < 0.95; }, tk);
   }
   light(x, 30, z - 4, LC.cyan, 0.8, 45);
 }

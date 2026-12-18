@@ -237,3 +237,30 @@ Everything that stands proud of a wall is its own slab at its own depth, with ai
   between some of them.
 - In `climb` / `platforms` (section 11): the plaza deck ('plaza', y 320, z 0) and its edge ('ledge'), its stairs
   ('fireEscape', 0 .. 320), and every hold of the route.
+
+## 13. Depth for a far camera (market.js)
+- Background rows, far to near (unlit, every card baked and hazed by distance): wall5000, row3400 (new), row2200,
+  row1400 (new), row900, row560 (new), row2 (340, kit buildings with shafts baked, two more at the ends) — seven
+  planes with their own parallax behind the street. Every row now covers about u -1800 .. 2300 (layer px), i.e. the
+  frame of a camera at zoom 0.42 anywhere in x 300 .. 1300.
+- The front row does not end at the frame: five more kit buildings with shafts at both ends, each baked into one
+  pixel-volume card on the facade layer (no lights, no rooms, no floors / climb data); the road, sidewalk, near
+  pavement and kerb run from x -3072 to 5120.
+- Layer 'span' (z -100, in front of the street): two enclosed walkways crossing the frame high up (y 760, 1080) and
+  five cable bundles with festoons (y 420 .. 620).
+
+## 14. Loose things, room materials and connected buildings (interiors.js, floors.js, market.js)
+- LOOSE THINGS: every thing that can fall or break on its own is its own piece in the room's layers (`layer.loose =
+  piece.loose = { material, breaks }`), named `sala-<material>-<thing>`; materials (LOOSE_MATERIALS): vidrio,
+  ceramica, madera, papel, pantalla (break) and metal, plastico, tela (do not: a wrench falls whole). Today:
+  botella, taburete, bombilla, fluorescente, cartel, monitor (all rooms, through the painters), producto (a third of
+  the super's stock), caja-registradora, maceta, cestas, tele, portatil, movil, bote; in the storeys caja, tele,
+  monitor, maceta, herramienta, olla. Each sits 2 .. 4 px in front of its card. `loose(card, material, thing, x, y,
+  w, h, paint)` (interiors.js, also in ROOM_KIT) adds more; Vida names what it adds the same way.
+- ROOM CARDS by material: `sala-<material>-<card>` (shop rooms: ceramica, hormigon, madera, yeso, plastico by kind;
+  storeys: `sala-<material>-pared-<kind>` for the back wall, `-<kind>-medio`, `-<kind>-frente`).
+- CONNECTED: every stretch of every building has a vertical core (stairs or a lift, `floor.core`, x range
+  `floor.coreX`) on every storey, and every partition of a storey has a doorway. `buildMarket(...).cores = [{ id,
+  building, kind, x0, x1, y0, y1, z, floors }]`: one per stretch, from its lowest storey to its top; the plinths'
+  go down to the street (y0 0), so every building can be walked into and up (a shaft's core starts on its lowest
+  storey, over the plinth's top one).

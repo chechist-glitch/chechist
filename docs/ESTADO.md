@@ -1,29 +1,94 @@
-# Estado del proyecto (17-12-2026, noche)
+# Estado del proyecto (18-12-2026)
 
 Una demo jugable de un trocito de ciudad cyberpunk en pixel art fino, en WebGL2 y sin dependencias
 en tiempo de ejecución. El volumen se hace por capas planas apiladas ("lonchas").
 
-## Ramas
+## Cómo se trabaja ahora
 
-| Rama | Qué lleva |
-|---|---|
-| `claude/sleepy-bell-x45bpo` | Principal: motor, kit, calle cañón y referencias. Aquí se unen las demás. |
-| `claude/azahar-edificios-capas` | Kit de ciudad e interiores de los locales (`makeRoom`, `src/art/city/*`). |
-| `claude/azahar-jugabilidad` | Jugador, controles, cámara de juego y entrar en los locales (`src/game/*`). |
-| `claude/azahar-destruccion` | Materiales, fractura, física de escombros y explosiones (`src/destruct/*`). |
-| `claude/azahar-vida` | Gente, tráfico, coches voladores, humo, asfalto y shader (`src/life/*`). |
-| `claude/azahar-clima` | Partes meteorológicos: lluvia con paralaje, salpicaduras, mojado, niebla de frío, viento que balancea carteles, cables y árboles (`src/weather/*`). |
+Desde el 18-12-2026 el trabajo va en local, con una rama principal y un frente por rama. Cada frente trabaja en
+su propio worktree (`.claude/worktrees/<nombre>`) y hace commits en su rama. La principal une esas ramas en
+local, regenera `dist/play.html` (solo lo regenera ella) y sube a GitHub.
 
-Las cinco ramas hijas parten de la principal y hacen merge de ella. Para unirlas desde la principal:
+| Frente | Rama local | Dueño de |
+|---|---|---|
+| Principal | `claude/sleepy-bell-x45bpo` | `src/world/*` (comparte `market.js` y `towers.js` con Edificios), `docs/*`, `tools/*`, `src/engine/index.js` y `renderer.js`, `dist/play.html` |
+| Edificios en capas | `claude/azahar-edificios-6e2657` (también se sube a `claude/azahar-edificios-capas`) | `src/art/city/*`, `src/art/font.js`, interiores, salas de las plantas, estructura y verticalidad en `market.js` y `towers.js` |
+| Jugabilidad y cámara | `claude/azahar-jugabilidad-357409` | `src/game/*` (salvo `player.js` y `physics.js`), `src/dev/play_entry.js`, `lens.js`, `camera.js` y `cinecam.js` |
+| Destrucción | `claude/azahar-destruccion-357ff4` | `src/destruct/*`, `src/dev/destruct*_entry.js`, `scene.js`, `spritelist.js` |
+| Vida y ambiente | `claude/azahar-vida-1cc89d` | `src/life/*`, `src/art/people/*`, `src/art/traffic/*`, `src/art/dress/*`, `atmos.js` y shaders (salvo la profundidad de campo) |
+| Óptica y foco | `claude/azahar-optica-7c3f8d` | profundidad de campo, bokeh y brillos especulares (`atmos.js`, `shaders/dof.js`) |
+| Movimiento y escalada | `claude/agitated-kilby-ec94f4` | `src/game/player.js`, `src/game/physics.js`, `src/art/player/*` (clips nuevos en `poses.js`) |
+| Pantalla de carga | `claude/azahar-carga` | `src/ui/*` y el arranque por pasos de `play_entry.js` |
+
+En GitHub siguen las ramas de la etapa en la nube (`claude/azahar-jugabilidad`, `-destruccion` y `-vida`), ya
+unidas y sin uso. Hay anotada una rama de clima (`claude/azahar-clima`, `src/weather/*`) que todavía no existe.
+Choca con lo que lleva Vida (lluvia y mojado), así que hay que decidir quién la hace antes de empezarla.
+
+Normas de todas las ramas: nada de `dist/` en los commits de las ramas hijas; en los commits, ni identificadores
+de modelo ni líneas Co-Authored-By; capturas a 1280×536 en `out/` (que no se sube).
+
+Para unir una rama desde la principal:
 
 ```bash
-git fetch origin claude/azahar-edificios-capas && git merge --no-edit FETCH_HEAD
+git merge --no-edit claude/azahar-vida-1cc89d
+node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html --out dist/play.html --minify
 ```
 
-y lo mismo con cada rama. El reparto de ficheros entre ramas está pensado para que no haya
-conflictos: cada una tiene su carpeta, y en el motor solo hacen cambios aditivos.
+## Qué hay unido en la principal (18-12-2026, commit 7580378 y siguientes)
 
-## Qué hay hecho
+- **Calle y ciudad:**
+  - los 12 locales completos, con sala de verdad en cada hueco;
+  - salas detrás de todas las plantas, que se crean solo cuando se abre la fachada;
+  - estructura escondida en los muros (pilares, vigas, ferralla, cables y tubos) y cimientos;
+  - muros en lonchas con mapa de juntas;
+  - más volumen en las fachadas y un segundo nivel sobre la calle;
+  - plaza elevada con autovía y ruta de escalada (`climb` y `platforms` en `buildMarket()`);
+  - ciudad más honda para la cámara lejana;
+  - edificios conectados por núcleos de escalera o ascensor;
+  - rótulos en japonés y glifos inventados (`src/art/font.js`).
+- **Juego:**
+  - cámara de operador lejana (zoom 0,78, se ven cinco plantas): retraso, zoom dinámico y cámara al hombro
+    (`DIRECTOR_TUNING.handheld`, o `cam=handheld:x` en la URL);
+  - menú radial a cámara lenta (`src/game/wheel.js`): se abre manteniendo Tab, el botón central o LB; los
+    poderes que se registran en el arsenal salen solos (con `entry.desc` como descripción);
+  - apuntado libre con el ratón (`src/game/aim.js`), una mira animada por arma (`sights.js`) y ayuda con H;
+  - arsenal único (`arsenal.js`): 0 carabina, 1–6 poderes, 7 arpón, 8 imán, 9 mazo, y la onda y la sierra con
+    la rueda; clic derecho, granada a la mira;
+  - entrar en los locales con el personaje bien iluminado (la niebla y la exposición se adaptan);
+  - parámetro `ui=0` para grabar sin interfaz.
+- **Destrucción:**
+  - ladrillo a ladrillo, con escombros horneados;
+  - desgarro progresivo (`destruct.tear`), fragmentación en vuelo y `crush`;
+  - seis poderes que apuntan a la mira (`powers.js`);
+  - explosiones con humo de fluido en GPU (rejilla de vóxeles) que sube entre las torres, onda de polvo, brasas
+    y fuego que se propaga y chamusca; se pinta antes del DOF mediante `r.forwardHooks` de `atmos.js`, que
+    además exporta `PLIGHTS_GLSL`. Como mucho dos rejillas de humo a la vez;
+  - API en la cabecera de `src/destruct/index.js`.
+- **Vida:**
+  - gente, tráfico, coches voladores, animales, lluvia y asfalto;
+  - salas vestidas al entrar (`src/life/dress.js`): cada cosa es una pieza `sala-<material>-<cosa>`;
+  - la gente y el gato reaccionan a los tiros;
+  - gente a la escala nueva: adultos de 53, 57 y 61 px y niños de 42, en pixel art nativo (el jugador sigue en 74
+    hasta que Movimiento lo redibuje a ~58);
+  - textos en japonés.
+
+## Qué falta por terminar (en marcha)
+
+- **Óptica:** profundidad de campo más definida, bokeh cuadrado y brillos especulares que se conviertan en bokeh.
+- **Destrucción**, por este orden:
+  1. romper las cosas dentro de los locales (cada objeto con su física);
+  2. cráteres en el suelo;
+  3. seis poderes más;
+  4. volutas en lo alto de la columna de humo (ahora arriba parece un velo).
+- **Jugabilidad:** quitar el bloqueo de las armas dentro de los locales (cuando Destrucción lo tenga) y enganchar
+  el brazo al personaje nuevo de Movimiento.
+- **Movimiento:**
+  - personaje redibujado a unos 58 px, que quepa por una puerta de 68;
+  - saltos (doble, de pared y largo), agacharse, deslizarse, rodar y escalar;
+  - animación por partes con física (muelles, abrigo, pelo, IK y ragdoll).
+- **Pantalla de carga:** barra de neón, carga por pasos y minijuego con el ratón.
+
+## Qué había hecho la etapa en la nube
 
 - **Motor** (`src/engine/*`):
   - lonchas con aire entre capas (`sprite.gap`);
@@ -104,10 +169,8 @@ en calidad `medium` a 1920×804:
   1–2 luces más (una con sombra).
 - Pendiente: que el motor baje solo la calidad si una máquina no llega (`autoQuality`).
 
-## Pendiente
+## Pendiente de la etapa en la nube (sin revisar desde entonces)
 
-- Unir las cuatro ramas hijas cuando tengan avances.
-- Decidir si los rótulos del juego pasan de español a japonés y glifos futuristas.
 - Peticiones al motor que salieron de la calle:
   - poder excluir un objeto de la niebla o del desenfoque;
   - techo para las salas;

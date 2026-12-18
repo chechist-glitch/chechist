@@ -257,7 +257,10 @@ export function installAtmosphere(engine) {
   }
   for (const k in FOG_DEFAULTS) if (scene.fog[k] === undefined) scene.fog[k] = FOG_DEFAULTS[k];
   for (const v of VIEWS) if (!DEBUG_VIEWS.includes(v)) DEBUG_VIEWS.push(v);
-  r.foregroundInGBuffer = false;          // foreground layers (z < FG_Z) are lit apart and disc-blurred, see stageForeground
+  r.foregroundInGBuffer = false;
+  /** extra forward passes (src/destruct/smoke.js): fn(ctx) after the particles and plumes, into the lit HDR target */
+  r.forwardHooks = r.forwardHooks || [];
+  const hookCtx = { gl, glx, F: r.frame, r, setFog: (p) => setFog(p), setPLights: (p) => setPLights(p), setDof: (p) => setDof(p) };          // foreground layers (z < FG_Z) are lit apart and disc-blurred, see stageForeground
 
   // ------------------------------------------------------------------------------------------------ particles
   const particles = createParticles(scene);
@@ -612,6 +615,15 @@ export function installAtmosphere(engine) {
     }
 
     drawPlumes();
+
+    // forward passes of other systems (src/destruct/smoke.js), with the state of this stage
+    if (r.forwardHooks.length) {
+      Object.assign(hookCtx, { glowTex: glowPyr[0].tex[0], glowNorm: glowNormFrame, shaftsTex: T.vol2.tex[0], depthTex: T.gbuffer.tex[3], target: T.hdrB });
+      for (const fn of r.forwardHooks) fn(hookCtx);
+      glx.bindTarget(T.hdrB);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    }
 
     // rain
     const rain = scene.rain;

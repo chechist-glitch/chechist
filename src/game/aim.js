@@ -53,7 +53,8 @@ export function createAim(game, o = {}) {
       'APUNTAR     ratón (o stick derecho)',
       'DISPARAR    clic izquierdo  ·   mantener: cargar (mazo, imán...)',
       'GRANADA     clic derecho, al punto de la mira',
-      'CAMBIAR     rueda · 0 carabina · 1-6 poderes · 7 8 9 armas · Tab / Q',
+      'CAMBIAR     rueda · 0 carabina · 1-6 poderes · 7 8 9 armas · Q',
+      'MENÚ        mantén Tab o el botón central (cámara lenta), suelta para elegir',
       'AYUDA       H',
     ].join('\n');
     doc.body.appendChild(help);

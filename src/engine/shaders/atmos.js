@@ -48,7 +48,7 @@ float cocRef(float z) {
 `;
 
 /** Lights reaching particles and rain (evaluated per vertex). u_plN lights, at most 8. */
-const PLIGHTS_GLSL = `
+export const PLIGHTS_GLSL = `
 uniform vec4 u_plPos[8];    // xyz, radius
 uniform vec4 u_plCol[8];    // rgb x intensity, falloff length
 uniform vec4 u_plDir[8];    // spot direction, type (0 point, 1 spot)
