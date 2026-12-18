@@ -74,6 +74,7 @@ export function createGame(engine, o = {}) {
   bus.on('explode', (e) => { if ((+e.energy || 0) >= 90) director.reveal(Math.min(1, e.energy / 150)); });   // look what you did
   bus.on('camhit', (e) => game.cameraHit(e));
   let slowLeft = 0, slowScale = 1, flash = 0;
+  let dofBase = null;                              // engine.post.dof before the weapon menu softened it
   // slow motion has two owners: a camera hit (a moment) and the weapon menu (while it is open); the slower wins
   const baseExposure = engine.post.exposure === undefined ? 1 : engine.post.exposure;
 
@@ -136,7 +137,12 @@ export function createGame(engine, o = {}) {
       // dies per drawn frame, not game time)
       const mk = game.wheel ? game.wheel.k : 0;        // the weapon menu darkens and softens the scene
       engine.post.exposure = baseExposure * rooms.exposure * Math.max(0.35, 1 + flash) * (1 - 0.4 * mk);
-      if (mk > 0) engine.post.dof *= 1 + 2.5 * mk;
+      // the menu's softening scales the DOF it found when it opened (never the value of the last frame: that
+      // compounded frame after frame and left the whole street blurred once the menu had been open)
+      if (mk > 0) {
+        if (dofBase === null) dofBase = engine.post.dof;
+        engine.post.dof = dofBase * (1 + 2.5 * mk);
+      } else if (dofBase !== null) { engine.post.dof = dofBase; dofBase = null; }
       if (flash) flash = Math.abs(flash) < 0.01 ? 0 : flash * 0.72;
       avatar.place(alpha);
       game.aim.draw();
