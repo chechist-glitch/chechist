@@ -774,6 +774,7 @@ void main() {
 
 export const SPLASH_FS = `
 uniform sampler2D u_g3;
+uniform vec4 u_splashBox;
 in vec2 v_q;
 flat in vec4 v_s;
 flat in vec3 v_color;
@@ -797,7 +798,8 @@ void main() {
   }
   float v = (ring * 0.7 + drops) * (1.0 - a) * (1.0 - a);
   if (v < 0.01) discard;
-  o_color = vec4(v_color * v, 0.0);
+  // u_splashBox.z = 1: alpha = this depth where the splash is visible (blended with MIN by atmos.js)
+  o_color = vec4(v_color * v, u_splashBox.z > 0.5 && v > 0.12 ? v_s.z : 60000.0);
 }`;
 
 // ------------------------------------------------------------------------------------------------------ lens

@@ -98,13 +98,13 @@ void main() {
     }
     dens += u_wf.w;                                        // the rain veil: heavy rain hides the back of the street
     float a = 1.0 - exp(-dens * thick);
-    vec3 L = u_fogLit * (1.0 + 6.0 * u_wl.y) + glow;
+    vec3 L = u_fogLit * (1.0 + 1.5 * u_wl.y) + glow;
     acc += T * a * L;
     // the curtain of this sheet (two interleaved sets of columns), lit by the light around it
     if (rain > 0.0) {
       float coc = abs(cocRef(z));
       float s = streaks(f, p, coc, fi * 31.0 + 3.0, u_wn.y) + streaks(f + vec2(0.37, 0.0), p, coc, fi * 31.0 + 17.0, u_wn.y * 0.6);
-      acc += T * frac * s * u_wr.w * (L * 1.4 + glow * 2.5 + vec3(0.02, 0.025, 0.03) * (1.0 + 20.0 * u_wl.y));
+      acc += T * frac * s * u_wr.w * (L * 1.4 + glow * 2.5 + vec3(0.02, 0.025, 0.03) * (1.0 + 3.0 * u_wl.y));
     }
     T *= 1.0 - a;
   }

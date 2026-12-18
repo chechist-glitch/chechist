@@ -39,7 +39,9 @@ export function installWeatherRender(engine, look) {
   const fogLit = (p) => p.f3('u_fogLit', look.fogLit[0], look.fogLit[1], look.fogLit[2]);
 
   function forward(a) {
+    look.cpuDraw = 0;
     if (!look.enabled) return;
+    const c0 = performance.now();
     programs();
     const T = a.T;
     let draws = 0;
@@ -81,10 +83,12 @@ export function installWeatherRender(engine, look) {
       glx.drawCalls++; draws++;
     }
     look.draws = draws;
+    look.cpuDraw += performance.now() - c0;
   }
 
   function lens(a) {
     if (!look.enabled || !(look.drops > 0)) return;
+    const c0 = performance.now();
     programs();
     glx.bindTarget(a.T.hdrA);
     glx.bindTex(5, a.glowTex());
@@ -101,6 +105,7 @@ export function installWeatherRender(engine, look) {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, look.drops);
     glx.drawCalls++;
     look.draws++;
+    look.cpuDraw += performance.now() - c0;
   }
 
   api.hooks.forward.push(forward);

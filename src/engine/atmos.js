@@ -57,6 +57,8 @@ export const POST_DEFAULTS = {
   /** rain extras, all 0 = off (as before): splashes on the ground at intensity 1, their period (s), crown size
    *  (world px) and brightness; rain curtains inside the light shafts (0..1) */
   splashes: 0, splashPeriod: 0.5, splashSize: 3.2, splashBrightness: 3.0, rainCurtains: 0,
+  /** 1 = splashes carry their own depth to the lens (sharp on puddles that mirror far lights); 0 = as before */
+  splashDepth: 0,
   /** look 2 (all 0 = the look as before): specular model with fresnel and wet darkening (0..1), contact shadow
    *  between layers (0..1) and its radius (ref px), emissive bleed into the haze, drifting fog banks, grading LUT
    *  mix (0..1, engine.setLut(fn) changes it), film-like grain distribution (0 / 1) */
@@ -652,10 +654,15 @@ export function installAtmosphere(engine) {
       setFog(p);
       setPLights(p);
       p.f4('u_splash', post.splashPeriod, post.splashSize, post.splashBrightness, 420);
-      p.f4('u_splashBox', -330, 1.08, 0, 0);
+      // splashDepth (weather): a splash writes its own depth where it shows (MIN on the alpha = optical depth), so
+      // the lens keeps it sharp on a puddle that mirrors far lights
+      const ownDepth = post.splashDepth > 0;
+      p.f4('u_splashBox', -330, 1.08, ownDepth ? 1 : 0, 0);
       gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE);
+      if (ownDepth) gl.blendEquationSeparate(gl.FUNC_ADD, gl.MIN);
       gl.bindVertexArray(emptyVao);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nSplash);
+      if (ownDepth) gl.blendEquation(gl.FUNC_ADD);
       glx.drawCalls++;
     }
     // weather (src/weather/render.js): rain curtains and fog sheets, water on the glass ... into hdrB

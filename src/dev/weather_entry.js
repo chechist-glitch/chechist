@@ -6,7 +6,9 @@
 //   auto=1                 automatic forecast
 //   strike=<s>             a lightning strike at that time (for a shot: t = strike + 0.03)
 //   life=0                 the bare street (no people, traffic, smoke)
+//   wx=off                 no weather at all (to measure its cost)
 //   panel=0                no on-screen panel
+//   focus=<near>,<far>     zone in focus, world z (close-ups)
 // Keys: 1..9, 0, ' (and the panel buttons) = the forecasts in order; A = automatic forecast on/off; L = lightning;
 // [ / ] = shorter / longer transition (default 6 s); W = flip the wind.
 // Example: node tools/shot.cjs --entry src/dev/weather_entry.js --out /tmp/wx --series "a:wx=tormenta&x=800&t=4;b:wx=niebla&x=800&t=4"
@@ -20,9 +22,13 @@ startDev((engine) => {
   const q = new URLSearchParams(location.search);
   const info = buildMarket(engine);
   if (q.get('life') !== '0') info.life = installLife(engine, info);
+  if (q.get('wx') === 'off') return info;               // the street without weather, to measure what it costs
   const wx = installWeather(engine, info, { preset: q.get('wx') || 'noche-humeda' });
   wx.set(q.get('wx') || 'noche-humeda', { transition: 0 });
   info.weather = wx;
+
+  // focus=<near>,<far>: the zone in focus (world z), e.g. a close-up of the puddles
+  if (q.get('focus')) { const [a, b] = q.get('focus').split(',').map(Number); Object.assign(engine.post, { focusNear: a, focusFar: b }); }
 
   // scripted moments (deterministic, for shots and clips)
   const at = [];

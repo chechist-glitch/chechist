@@ -141,11 +141,13 @@ export function installWeather(engine, info = {}, opts = {}) {
     scene.rain.intensity = rain;
     scene.rain.wind = Math.max(-1.1, Math.min(1.1, wx * 0.7));
     post.rainDrops = 6000;
-    post.rainBrightness = 0.45 + 0.2 * R;
+    // (the lightning is one of the lights the streaks pick up: keep them from turning into a white sheet)
+    post.rainBrightness = (0.45 + 0.2 * R) / (1 + 7 * flash);
     post.splashes = rain > 0.01 ? 2600 + 3600 * R : 0;
     post.splashSize = 2.4 + 2.8 * R;
     post.splashPeriod = 0.6 - 0.25 * R;
-    post.splashBrightness = 2.4 + 2.0 * R;
+    post.splashBrightness = (1.9 + 1.5 * R) / (1 + 5 * flash);
+    post.splashDepth = 1;
     post.rainCurtains = 0.9 * clamp01(rain * 1.6);
     scene.rain.ripples = rain > 0.01 ? 0.3 + 0.55 * R : 0.08 * wet;
     scene.rain.rippleCell = 7 - 2.5 * R;
@@ -153,7 +155,7 @@ export function installWeather(engine, info = {}, opts = {}) {
     // wet street
     for (const b of base.grounds) {
       const g = b.g;
-      g.puddles = Math.min(0.97, b.puddles * (0.3 + 0.85 * wet) + 0.28 * wet * wet);
+      g.puddles = Math.min(0.9, b.puddles * (0.3 + 0.8 * wet) + 0.22 * wet * wet);
       g.gloss = b.gloss * (0.5 + 0.7 * wet);
       const k = 1 - 0.25 * wet;
       g.tint[0] = b.tint[0] * k; g.tint[1] = b.tint[1] * k; g.tint[2] = b.tint[2] * k;
@@ -168,7 +170,7 @@ export function installWeather(engine, info = {}, opts = {}) {
     // fog and haze; the cold turns the haze grey-white; the lightning lights it up
     scene.fog.density = base.fog * (1 + 5 * Math.pow(fog, 1.3) + 0.9 * R);
     const fc = scene.fog.color, coldC = [0.075, 0.088, 0.105];
-    for (let i = 0; i < 3; i++) fc[i] = lerp(base.fogColor[i], coldC[i], clamp01(fog * (0.4 + 0.6 * cold))) * (1 + 0.25 * R) + flash * [0.22, 0.25, 0.32][i];
+    for (let i = 0; i < 3; i++) fc[i] = lerp(base.fogColor[i], coldC[i], clamp01(fog * (0.4 + 0.6 * cold))) * (1 + 0.25 * R) + flash * [0.06, 0.07, 0.095][i];
     post.scatter = base.scatter * (1 + 1.8 * fog + 0.3 * R);
     post.fogNoise = Math.max(base.fogNoise, 0.7 * fog);
     const sk = scene.sky;
@@ -180,8 +182,9 @@ export function installWeather(engine, info = {}, opts = {}) {
       scene.ambient.ground[i] = base.ambGround[i] + flash * [0.04, 0.045, 0.06][i];
     }
     bolt.enabled = flash > 0.01;
-    bolt.intensity = flash * 2.2;
-    bolt.x = d.strikeX; bolt.y = 1500;
+    // high over the street and a little in front of the facades, so that it lights their faces and the wet ground
+    bolt.intensity = flash * 1.5;
+    bolt.x = d.strikeX; bolt.y = 700; bolt.z = -260;
 
     // the sheets, the drops on the lens, the glass
     look.rain = rain;
@@ -242,7 +245,7 @@ export function installWeather(engine, info = {}, opts = {}) {
   d.bolt = bolt;
   d.stats = () => ({
     preset: d.name, rain: +d.rain.toFixed(3), wet: +d.wet.toFixed(3), wind: +d.wind.x.toFixed(3), fog: +d.fog.density.toFixed(3), flash: +d.flash.toFixed(3),
-    draws: look.draws, cpuMs: +cpu.toFixed(3), cpuLastMs: +last.toFixed(3), sway: sway ? sway.items.length : 0, swayKinds: sway ? sway.count : null,
+    draws: look.draws, cpuMs: +cpu.toFixed(3), cpuDrawMs: +(look.cpuDraw || 0).toFixed(3), cpuLastMs: +last.toFixed(3), sway: sway ? sway.items.length : 0, swayKinds: sway ? sway.count : null,
     emitters: drips.length + spouts.length + gutter.length, particles: engine.particles ? engine.particles.count : 0,
   });
   return d;
