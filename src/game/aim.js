@@ -1,7 +1,7 @@
 // AZAHAR game - AIM: the mouse (or the gamepad's right stick) points anywhere on screen; the player turns to it, the
 // arms and the gun follow it, shots and weapons go exactly there.
 //
-//   MOUSE   the cursor is replaced by a pixel-art SIGHT. The point under it is found at the DEPTH OF WHAT IS THERE
+//   MOUSE   the cursor is replaced by the SIGHT of the active weapon or power (sights.js, animated pixel art). The point under it is found at the DEPTH OF WHAT IS THERE
 //           (aim.pick, given by whoever knows the scene: play_entry hands it destruct.pick), else on the player's
 //           plane. Two points come out of it every step:
 //             plane   the point of the player's plane under the sight (z = the plane): shots fly along it
@@ -16,27 +16,16 @@
 //   const aim = createAim(game);   aim.pick = (cssX, cssY) => ({ x, y, z, ...}) | null
 //   every step: aim.update(dt)  (after the player, before the arsenal and the weapon)   every frame: aim.draw()
 
+import { createSights } from './sights.js';
+
 export const AIM_TUNING = {
   reach: 260,                 // pad: distance of the sight from the shoulder, px
-  up: 85, down: -70,          // degrees the arm reaches up / down from the horizontal
+  up: 88, down: -84,          // degrees the arm reaches up / down from the horizontal (behind: the player turns round)
   pickEvery: 3,               // steps between two picks of the scene under the sight (it scans the destructibles)
   idle: 1.5,                  // seconds without moving the mouse before the camera's rest moves (crane, rack) come back
 };
 
 const DEG = Math.PI / 180;
-
-/** The sight: 15 x 15 pixel art, a ring of four ticks and a dot, light with a dark outline (reads on neon and dark). */
-function drawSight(cv, color, locked) {
-  const g = cv.getContext('2d'), N = 15, c = 7;
-  g.clearRect(0, 0, N, N);
-  const px = (x, y, col) => { g.fillStyle = col; g.fillRect(x, y, 1, 1); };
-  const on = [];
-  for (let i = 2; i <= 4; i++) on.push([c, c - i - 1], [c, c + i + 1], [c - i - 1, c], [c + i + 1, c]);
-  if (locked) for (const [x, y] of [[c - 3, c - 3], [c + 3, c - 3], [c - 3, c + 3], [c + 3, c + 3]]) on.push([x, y]);
-  on.push([c, c]);
-  for (const [x, y] of on) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) px(x + dx, y + dy, 'rgba(8,10,16,0.85)');
-  for (const [x, y] of on) px(x, y, color);
-}
 
 /**
  * @param {Object} game  createGame(...)
@@ -46,19 +35,12 @@ export function createAim(game, o = {}) {
   const T = { ...AIM_TUNING, ...(o.tune || {}) };
   const engine = game.engine, canvas = engine.gl.canvas;
   const doc = typeof document !== 'undefined' ? document : null;
-  let mode = 'keys', cx = 0, cy = 0, moved = 99, n = 0, pickHit = null, sightKey = '';
+  let mode = 'keys', cx = 0, cy = 0, moved = 99, n = 0, pickHit = null;
   const target = { x: 0, y: 0, z: 0, hit: null }, plane = { x: 0, y: 0 };
 
-  // ---- the sight (DOM, on top of the canvas; the system cursor is hidden over the game)
-  let sight = null;
-  if (o.sight !== false && doc) {
-    sight = doc.createElement('canvas');
-    sight.width = sight.height = 15;
-    sight.style.cssText = 'position:fixed;left:0;top:0;width:45px;height:45px;margin:-22px 0 0 -22px;image-rendering:pixelated;'
-      + 'pointer-events:none;z-index:6;display:none;';
-    doc.body.appendChild(sight);
-    canvas.style.cursor = 'none';
-  }
+  // ---- the sights (sights.js: one per weapon and power, on an overlay; the system cursor is hidden over the game)
+  const sights = o.sight !== false && doc ? createSights(game) : null;
+  if (sights) canvas.style.cursor = 'none';
   // ---- the help panel (H)
   let help = null;
   if (o.help !== false && doc) {
@@ -131,21 +113,17 @@ export function createAim(game, o = {}) {
     },
     /** Every drawn frame: the sight follows the cursor (or the stick's point). */
     draw() {
-      if (!sight) return;
-      if (mode === 'keys') { sight.style.display = 'none'; return; }
-      let sx, sy;
+      if (!sights) return;
+      let sx = 0, sy = 0;
       const r = canvas.getBoundingClientRect();
-      if (mode === 'mouse') { sx = r.left + cx; sy = r.top + cy; } else {
+      if (mode === 'mouse') { sx = r.left + cx; sy = r.top + cy; } else if (mode === 'pad') {
         const q = engine.project(plane.x, plane.y, game.rooms ? game.rooms.z : 0);
         sx = r.left + q.x; sy = r.top + q.y;
       }
-      const w = game.arsenal ? game.arsenal.active : null;
-      const color = !w || w.carbine ? '#f4f7ff' : /^poder/.test(w.id) ? '#8ff4ff' : '#ffd27a';
-      const key = color + (target.hit ? 1 : 0);
-      if (key !== sightKey) { drawSight(sight, color, !!target.hit); sightKey = key; }
-      sight.style.display = '';
-      sight.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px)`;
+      sights.draw(sx, sy, mode);
     },
+    /** the sights (sights.js): aim.sights.find = (x, y, z) => the neon nearest a point (the storm's sight) */
+    get sights() { return sights; },
   };
   return aim;
 }

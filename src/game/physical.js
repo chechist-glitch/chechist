@@ -175,6 +175,8 @@ export function attachPhysicalWeapons(engine, game, bridge) {
   const M = { on: false, pulled: 0, cool: 0, spin: 0, ball: [] };
   const magnet = {
     id: 'iman', key: '8', name: 'IMÁN', glyph: '磁',
+    fieldR: 70,                                        // (sights.js: the field drawn around the hand, at the ball's size)
+    get pulling() { return M.on; },
     fire() { M.on = true; M.pulled = 0; M.cool = 0; },
     hold(dt, c) {
       const C = { x: P.x + c.facing * 6, y: P.y + 50, z: c.z - 6 };
@@ -239,6 +241,7 @@ export function attachPhysicalWeapons(engine, game, bridge) {
   const K = { charge: 0, on: false };
   const hammer = {
     id: 'mazo', key: '9', name: 'MAZO', glyph: '槌',
+    get charge() { return K.on ? K.charge : 0; },       // (sights.js: the impact zone fills with it)
     fire() { K.on = true; K.charge = 0; },
     hold(dt, c) {
       if (!K.on) return;
@@ -287,6 +290,7 @@ export function attachPhysicalWeapons(engine, game, bridge) {
   let gust = 0;
   const wave = {
     id: 'onda', key: null, name: 'ONDA', glyph: '波',
+    range: 560,                                        // (sights.js: the cone)
     fire(c) {
       if (waveCool > 0) return;
       waveCool = 0.8;

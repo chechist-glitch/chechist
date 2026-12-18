@@ -139,6 +139,16 @@ function main() {
   const gear = attachPhysicalWeapons(engine, game, destruct);   // 7 harpoon, 8 magnet, 9 hammer; wave and saw on the wheel
   // the sight finds what is under it at its own depth (the nearest destructible texel along the view ray)
   game.aim.pick = (cx, cy) => destruct.destruct.pick(cx, cy);
+  // the storm's sight brackets the neon nearest the point under it (what the storm strikes first)
+  if (game.aim.sights) game.aim.sights.find = (x, y, z) => {
+    let best = null, bd = 260;
+    for (const t of destruct.destruct.targets) {
+      if ((t.kind !== 'sign' && t.kind !== 'screen') || t.popped || (t.group && t.group.popped)) continue;
+      const d = Math.hypot((t.X0 + t.X1) / 2 - x, (t.Y0 + t.Y1) / 2 - y);
+      if (d < bd) { bd = d; best = t; }
+    }
+    return best && { X0: best.X0, X1: best.X1, Y0: best.Y0, Y1: best.Y1, z: (best.zFront + best.zBase) / 2 };
+  };
   // right button: a grenade lobbed to the point under the sight, going off where it lands
   game.secondary = (c) => {
     const T = c.target, hx = c.x, hy = c.y, hz = c.z - 2;
