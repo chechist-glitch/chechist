@@ -109,7 +109,10 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
   antena con física, inclinación y peso, pies y brazo por IK, y, si queda presupuesto, ragdoll con las explosiones.
 - **Jugabilidad y Destrucción:** marcar sus luces de fogonazo y explosión con `lookFree`, para que no les afecte el
   alcance corto de la luz nueva de Vida y destaquen.
-- **Pantalla de carga:** barra de neón, carga por pasos y minijuego con el ratón.
+- **Pantalla de carga:** HECHA y unida (Carga, 572fcd0). Es una ciudad de neón en 3D con paralaje que gana calidad con
+  el porcentaje, con carga por pasos y progreso real, y juego con el ratón (`src/ui/loader.js`, con cambios mínimos en
+  `market.js` y `atlas.js`). Se dibuja en un worker. Parámetros: `loader=0` sin pantalla, `loader=page` en la propia
+  página, `loader=demo:0.62` congelada en un porcentaje y `loaderDebug=1`.
 
 ## Qué había hecho la etapa en la nube
 
