@@ -257,7 +257,7 @@ export function createFx(sys, o = {}) {
       f.t += dt;
       if (f.t >= f.life) { fires.splice(i, 1); continue; }
       const fade = Math.min(1, (f.life - f.t) / 1.5);
-      if (sys.smoke && (f.smokeT = (f.smokeT || 0) - dt) <= 0) { f.smokeT = 0.25; sys.smoke.emit({ x: f.x, y: f.y + 10 * f.size, z: f.z - 2, r: 12 + 8 * f.size, soot: 5 * f.size * fade, heat: 12 * f.size * fade, up: 20, dur: 0.3 }); }
+      if (sys.smoke && (f.smokeT = (f.smokeT || 0) - dt) <= 0) { f.smokeT = 0.25; sys.smoke.emit({ x: f.x, y: f.y + 10 * f.size, z: f.z - 2, r: 12 + 8 * f.size, soot: 5 * f.size * fade, heat: 4 * f.size * fade, up: 20, dur: 0.3 }); }
       // a fire is made of FLAME VOXELS (opaque, glowing, cooling to smoke voxels) and a few soft sparks of glow
       f.acc += dt * (sys.flame ? 16 : 40) * f.size * fade;
       while (f.acc >= 1) {

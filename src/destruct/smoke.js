@@ -305,7 +305,7 @@ void main() {
   vec3 col = u_soot * (light * (0.3 + 0.7 * shade) + glow);
   // fire inside: hot smoke glows orange, burning fuel white-yellow (it lights the smoke round it too)
   float T = d.g, fuel = d.b;
-  col += (vec3(1.0, 0.33, 0.06) * smoothstep(9.0, 24.0, T) * 2.2 + vec3(1.2, 0.8, 0.4) * min(fuel * 0.9, 3.0)) * u_look.w;
+  col += (vec3(1.0, 0.33, 0.06) * smoothstep(12.0, 30.0, T) * 2.0 * (1.0 - smoothstep(0.22, 0.38, q.y / u_n.y)) * clamp(d.r * 0.4, 0.0, 1.0) + vec3(1.2, 0.8, 0.4) * min(fuel * 0.9, 3.0)) * u_look.w;
   float tr = fogTransmittance(v_P);
   col = col * tr + u_fogColor * (1.0 - tr) * 0.6;
   o_color = vec4(col * a, a);
@@ -377,9 +377,16 @@ export function createSmoke(engine, sys, o = {}) {
   }
   /** the grid for a point of the street: one that covers it well, else a new one (2 at most: the oldest moves) */
   function gridFor(X, Z) {
-    for (const g of grids) if (X > g.x0 + g.nx * g.cell * 0.12 && X < g.x0 + g.nx * g.cell * 0.88 && Z > g.zN - 20 && Z < g.zF + 10) return g;
+    // the same wall behind (smoke made inside a building belongs to the grid in front of its facade)
+    const zw = wallBehind(X, Z) + 2;
+    for (const g of grids) if (X > g.x0 + g.nx * g.cell * 0.12 && X < g.x0 + g.nx * g.cell * 0.88 && Math.abs(g.zF - zw) < 12) return g;
     if (grids.length < 2) { const g = makeGrid(X, Z); clear(g); return g; }
+    // both in use: only one quiet for a while moves here (never wipe smoke still being made); else the nearest
     const g = grids[0].lastEmit < grids[1].lastEmit ? grids[0] : grids[1];
+    if (g.live && time - g.lastEmit < 4) {
+      const c = (q) => Math.abs(q.x0 + q.nx * q.cell / 2 - X);
+      return c(grids[0]) < c(grids[1]) ? grids[0] : grids[1];
+    }
     place(g, X, Z);
     wallOf(g);
     clear(g);
@@ -425,7 +432,7 @@ export function createSmoke(engine, sys, o = {}) {
     glx.bindTex(0, g.vel[0].tex[0]); glx.bindTex(1, g.vel[0].tex[0]); p.f4('u_keep', 0.82, 0.82, 0.82, 1); pass(p, g.vel[1]);
     glx.bindTex(1, g.dens[0].tex[0]); p.f4('u_keep', 1, 1, 1, 1); pass(p, g.dens[1]);
     p = prog('maccormack', FULLSCREEN_VS, MACCORMACK_FS).use(); setGrid(p, g);
-    p.i1('u_vel', 0); p.i1('u_src', 1); p.i1('u_fwd', 2); p.f4('u_keep', 0.9, 0.8, 0.4, 1);
+    p.i1('u_vel', 0); p.i1('u_src', 1); p.i1('u_fwd', 2); p.f4('u_keep', 0.9, 0.55, 0.4, 1);
     glx.bindTex(2, g.dens[1].tex[0]); pass(p, g.mc);
     // sources, combustion, losses
     p = prog('emit', FULLSCREEN_VS, EMIT_FS).use(); setGrid(p, g); setEmitters(p, g);
