@@ -473,24 +473,37 @@ layout(location = 0) in vec4 a_pos;
 layout(location = 1) in vec4 a_color;
 layout(location = 2) in vec4 a_misc;
 uniform vec3 u_ambient;
+uniform vec2 u_pbk;    // bokeh of the additive particles in front of the focus: (radius scale, cap ref px), 0 = off
 out vec2 v_q;
 flat out vec4 v_color;
 flat out vec4 v_misc;
 flat out float v_z;
+flat out float v_def;
 ${FRAME_GLSL}
 ${FOG_GLSL}
+${COC_GLSL}
 ${PLIGHTS_GLSL}
 void main() {
   vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
   vec3 P = a_pos.xyz;
   float p = u_cam.w / max(u_cam.w + P.z, 1.0);
-  vec2 fr = frameFromWorld(P) + corner * a_pos.w * 0.5 * p;
+  // ADDITIVE particles out of focus (sparks, tracers, bullets) open into their own disc: grown by their blur, the
+  // energy spread over it (dof.js turns the same thing into bokeh for the lights of the layers)
+  float half0 = a_pos.w * 0.5 * p, def = 0.0;
+  if (a_misc.z > 0.5 && u_pbk.x > 0.0) {
+    float raw = u_dof.x * (u_dof.y - 1.0 / max(u_cam.w + P.z, 1.0));
+    def = raw < 0.0 ? min(-raw * u_pbk.x, u_pbk.y) : abs(cocRef(P.z));
+  }
+  float half1 = half0 + def;
+  vec2 fr = frameFromWorld(P) + corner * half1;
   gl_Position = vec4(fr * u_view.zw, 0.0, 1.0);
   v_q = corner;
   vec3 light = vec3(1.0);
   if (a_misc.y > 0.5) light = u_ambient + lightsAt(P);
   float T = fogTransmittance(P);
   v_color = vec4(a_color.rgb * light * T + u_fogColor * (1.0 - T) * (1.0 - a_misc.z) * a_misc.y, a_color.a);
+  v_def = def / max(half1, 1e-3);
+  if (def > 0.0) v_color.rgb *= (half0 * half0) / (half1 * half1) * 1.27;   // the same energy on the disc (square -> disc)
   v_misc = a_misc;
   v_z = P.z;
 }`;
@@ -501,11 +514,17 @@ in vec2 v_q;
 flat in vec4 v_color;
 flat in vec4 v_misc;
 flat in float v_z;
+flat in float v_def;
 out vec4 o_color;
 ${NOISE_GLSL}
 void main() {
   float a = 1.0;
-  if (v_misc.x > 0.5) {
+  if (v_def > 0.25) {
+    // out of focus: a round disc with the bright rim of the lens (energy-neutral profile)
+    float r = length(v_q);
+    if (r >= 1.0) discard;
+    a = (1.0 - smoothstep(0.9, 1.0, r)) * (0.75 + 0.5 * smoothstep(0.55, 0.95, r)) * mix(1.0, 0.85, v_def);
+  } else if (v_misc.x > 0.5) {
     float r = length(v_q);
     if (r >= 1.0) discard;
     float n = vnoise(v_q * 1.6 + v_misc.w * 61.0, 3) + 0.5 * vnoise(v_q * 3.7 - v_misc.w * 23.0, 5);

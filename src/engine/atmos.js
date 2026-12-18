@@ -640,6 +640,8 @@ export function installAtmosphere(engine) {
       r.setFrameUniforms(p);
       setFog(p);
       setPLights(p);
+      setDof(p);
+      lensStage.setPointBokeh(p);
       gl.bindVertexArray(partVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, partVbo);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, instData, 0, n * 12);
