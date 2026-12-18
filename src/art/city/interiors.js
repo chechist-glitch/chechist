@@ -1471,7 +1471,7 @@ export function makeRoom(kind, slot, seed = 1) {
   // to one layer per depth, where every sprite is a draw (one piece per depth: +1 draw a room, not +2)
   const cardZ = [...new Set(layers.map((l) => l.zRel))].filter((z) => z >= zF);
   const wallZ = [...new Set([D * 0.5].map((t) => cardZ.reduce((a, b) => (Math.abs(b - t) < Math.abs(a - t) ? b : a), cardZ[0])))];
-  for (const z of wallZ) layers.push({ piece: partyWalls(W, H), x: X0 - 4, y: 0, zRel: z });
+  for (const z of wallZ) layers.push({ piece: partyWalls(W, H, slot.id), x: X0 - 4, y: 0, zRel: z });
   layers.push({ piece: backFill(W, H), x: X0, y: 0, zRel: D + 30 });
   layers.push(...looseLayers);
   // the light of the room falling out onto the pavement
@@ -1508,11 +1508,11 @@ export function makeRoom(kind, slot, seed = 1) {
 
 const WALLS = new Map();
 /** The party walls of a room w x h: two brick strips 8 px wide at x 0 and w, on one piece w + 8 wide, with their
- *  bonds ('sala-ladrillo-medianera'). Cached. */
-function partyWalls(w, h) {
-  const key = 'm' + w + ':' + h;
+ *  bonds ('muro-local-<shop>': src/destruct registers it as the building, brick by brick). Cached. */
+function partyWalls(w, h, id = 'x') {
+  const key = 'm' + w + ':' + h + ':' + id;
   if (!WALLS.has(key)) {
-    const b = new Slab('sala-ladrillo-medianera', w + 8, h), s = b.s, B = PAL.brick;
+    const b = new Slab('muro-local-' + id, w + 8, h), s = b.s, B = PAL.brick;
     for (const x of [0, w]) {
       s.rect(x, 0, 8, h, { c: mix(B[0], PAL.concrete[1], 0.6), h: 4, g: GLOSS.concrete, e: 0 });          // one level: one loncha, one draw
       s.bricks(x, 0, 8, h, 8, 4, (cx, cy, cw, ch, col, row, r) => s.rect(cx, cy, Math.max(1, cw - 1), Math.max(1, ch - 1), { c: B[r > 0.82 ? 3 : r < 0.18 ? 1 : 2], h: 4, g: GLOSS.concrete, e: 0 }), { seed: w + x, offset: 0.5 });

@@ -170,3 +170,14 @@ agujero en esa planta). El kit está en `src/art/city/floors.js`.
 - Las tiendas de la calle llevan sus medianeras y su relleno en `room.layers`, igual que sus cartas.
 - Puertas en altura: `buildMarket(engine).entrances`, cada una con la sala a la que da (`floor`). El detalle está en
   `docs/kit_api.md`, sección 15.
+
+## Entrar a distintas alturas (para Jugabilidad y Destrucción)
+
+- `buildMarket(engine).entrances`: cada entrada tiene su punto de paso (x, y del suelo, z), su tipo (`pasarela`,
+  `terraza`, `balcon`, `escalera`, `ventana`) y la sala de detrás (`room`). Es el mismo registro de planta que abre
+  Destrucción: la misma sala sirve para entrar y para reventar.
+- Las que llevan `to` comunican dos salas: una puerta en el tabique, una puerta a través de la medianera entre dos
+  edificios o el núcleo (escalera o ascensor) entre una planta y la siguiente.
+- Hay patios de luces de tres o cuatro plantas, naves con altillo, balcones corridos, azoteas en todas las bases y
+  todas las torres, y la plaza en altura abre a los edificios de detrás. El detalle está en `docs/kit_api.md`,
+  sección 16.

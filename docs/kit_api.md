@@ -310,3 +310,22 @@ Everything that stands proud of a wall is its own slab at its own depth, with ai
   (`makeSignPole`, 'banderola-brazo') at the depths between: the parallax spreads them into a rod.
 - DRAWS: a kit piece high up on the layer fg1 costs some forty draws in the far camera (three short bars there: +123;
   the props on the ground of fg1 cost about one each); the poles stay on the layer span.
+
+## 16. Ways in at height and levels inside (market.js, floors.js)
+- `buildMarket(...).entrances = [{ x, y, z, kind, room, floor, x0, x1, to?, toRoom? }]`: the point of passage (y =
+  its floor, x0 .. x1 its width) and `room`, the floor record behind it (the same one src/destruct opens:
+  `placeFloorRoom(engine, room).room.walk` = { floorY, x0, x1, zRel, levels, stairs }). `room` is null where nothing
+  is behind (4 of 72: over a double-height shop).
+  - from outside (no `to`): 'pasarela' (two doors on every gallery), 'terraza' (the plinth roof into the shaft, the
+    elevated plaza into b3, b4, b5, the roof of every tower into its top storey), 'balcon' (the balcony doors of the
+    climbing routes and of the balconies running along a storey of b0, b1, b3, b5), 'escalera' (every short fire
+    escape of a route ends at a door), 'ventana' (the big window of every mirador: jump or climb through);
+  - between rooms (with `to` = the other room's id, `toRoom` the record): 'puerta' (the doorway between two rooms of
+    a storey, and through the party wall between two plinths side by side, on their second storey: `floor.ends`
+    'medianera-puerta'), 'escalera' / 'ascensor' (the core, from each storey to the next).
+- PLATFORMS added: 'balcon' (the running balconies), 'azotea' (the roof of every tower).
+- LIGHT WELLS: `floor.size 'patio'`, kind 'patio': a narrow room (48 .. 64 px) three or four storeys high, the
+  outside walls of the block round it with small windows storey after storey, a drain pipe, washing across.
+- `floor.top`: the room's ceiling is the roof of its stretch (an attic; the topmost of a tower has the roof door).
+- Sprites of `placeFloorRoom` carry `kitPiece` (the name of their piece) and, for a loose thing, `kitLoose`.
+- Shop party walls are named `muro-local-<shop>` (brick, with their bonds).

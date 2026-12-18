@@ -35,7 +35,7 @@ const { Card, lit, sil, person, tubeLamp, bulb, poster, tiles, wisps, monitor, c
 
 /** The kinds of floor room. */
 export const FLOOR_KINDS = ['vivienda', 'abarrotada', 'oficina', 'almacen', 'hotel', 'capsulas', 'taller', 'servidores', 'gimnasio',
-  'karaoke', 'cocina', 'escalera', 'consulta'];
+  'karaoke', 'cocina', 'escalera', 'consulta', 'patio'];
 
 // per kind: wall colour, floor tile, floor tint, unit width (px; 0 = one room across the storey), light colour
 const LOOK = {
@@ -52,6 +52,7 @@ const LOOK = {
   cocina: [mix(PAL.tileWhite[2], PAL.winWarm[1], 0.25), 'slabs', [0.55, 0.52, 0.46], 0, 'warm'],
   escalera: [mix(PAL.concrete[2], PAL.winGreen[0], 0.25), 'concrete', [0.44, 0.48, 0.44], 0, 'fluor'],
   consulta: [mix(PAL.tileWhite[1], PAL.verdigris[0], 0.35), 'slabs', [0.5, 0.58, 0.56], 120, 'cool'],
+  patio: [mix(PAL.plaster[1], PAL.coat[1], 0.35), 'concrete', [0.4, 0.4, 0.42], 0, 'warm'],
 };
 
 const IR = PAL.iron;
@@ -271,6 +272,25 @@ const PAINT = {
     return [{ x: sx + 10, d: 0.55, pose: 'subiendo' }];
   },
 
+  // a light well (three or four storeys high): the outside walls of the block round a narrow shaft, small windows
+  // storey after storey, a drain pipe, washing across, a bin and boxes at the bottom
+  patio(C, a, b, H, rnd, G) {
+    const w = b - a;
+    C.bk.r(a, 0, w, H, lit(mix(PAL.plaster[1], PAL.coat[1], 0.35), 0.1, 0));
+    for (let y = 30; y < H - 20; y += 81) for (let x = a + 5; x < b - 13; x += rnd.int(18, 26)) {
+      const gl = rnd.chance(0.45) ? rnd.pick([PAL.winWarm, PAL.winCool, PAL.winAmber]) : null;
+      C.bk.r(x - 1, y - 1, 12, 16, lit(IR[2], 0.06, 1)).r(x, y, 10, 14, gl ? { c: gl[2], e: dim(gl[3], 0.6), h: 1 } : lit(PAL.coat[0], 0.04, 1));
+    }
+    C.md.r(a + rnd.int(3, Math.max(3, w - 6)), 0, 2, H - 4, lit(M.metal[2], 0.12, 3));
+    for (let y = 60; y < H - 30; y += 81) {
+      C.md.hl(a + 2, y, w - 4, lit(PAL.paper[1], 0.08, 3));
+      for (let x = a + 4; x < b - 8; x += rnd.int(6, 10)) if (rnd.chance(0.6)) C.md.r(x, y - rnd.int(5, 9), rnd.int(3, 5), rnd.int(5, 8), lit(rnd.pick([PAL.clothWhite, PAL.denim, PAL.burgundy, PAL.olive])[2], 0.1, 3));
+    }
+    C.fr.r(a + 3, 0, 10, 12, lit(M.metal[1], 0.1, 3)).r(a + 3, 12, 10, 2, lit(M.metal[2], 0.14, 4));
+    if (w > 40) box(C.fr, b - 16, 0, 10, 8, rnd);
+    return [{ x: (a + b) / 2, d: 0.5, pose: 'de pie' }];
+  },
+
   consulta(C, a, b, H, rnd, G) {
     const w = b - a, white = mix(PAL.clothWhite[2], PAL.verdigris[1], 0.25);
     tiles(C.bk, a, 0, w, 28, lit(mix(PAL.tileWhite[1], PAL.verdigris[1], 0.3), 0.12, 0, GLOSS.tile), lit(PAL.coat[1], 0.06), 6, rnd);
@@ -463,8 +483,9 @@ export function makeFloorRoom(kind, slot, seed = 1) {
   // its own; a partition between two rooms is painted on the right room's cards (a doorway through it), no sprites
   const walls = [];
   for (const [end, x] of [[left, X0], [right, X0 + W]]) {
-    if (end !== 'medianera') continue;
-    for (const z of [zs[2] - 2, D - 3]) walls.push({ piece: strip('ladrillo', 'sala-ladrillo-medianera', H, v), x: x - 4, y: Y0, zRel: z });
+    if (end !== 'medianera' && end !== 'medianera-puerta') continue;
+    const door = end === 'medianera-puerta';                           // a doorway into the next building: the front strip is a lintel
+    for (const z of [zs[2] - 2, D - 3]) walls.push({ piece: strip('ladrillo', 'sala-ladrillo-medianera', door && z < D - 3 ? H - 62 : H, v), x: x - 4, y: Y0 + (door && z < D - 3 ? 62 : 0), zRel: z });
   }
   // behind the back wall one opaque piece more, so a hole in the back never shows the far rows: the corridor of the
   // storey (doors along it), or for a hall the fill of cast concrete
@@ -505,6 +526,7 @@ export function placeFloorRoom(engine, slot, o = {}) {
   const sprites = [];
   for (const L of room.layers) {
     const r = placePiece(layer, L.piece, L.x * p, L.y * p, { dz: zF - layer.z + L.zRel, scale: p, lights: false });
+    for (const s of r.sprites) { s.kitPiece = L.piece.name; if (L.loose) s.kitLoose = L.loose; }
     if (L.piece.bonds) for (const s of r.sprites) { s.kitBonds = L.piece.bonds; s.kitTrim = { x: 0, y: 0 }; }
     sprites.push(...r.sprites);
   }
@@ -564,27 +586,32 @@ export function floorSlots(o) {
     const zones = free(k).flatMap(([s, e]) => zonesOf(s, e, rnd, coreX));
     zones.forEach(([x0, x1], i) => {
       const w = x1 - x0, hasCore = x0 <= coreX[0] + 0.5 && x1 >= coreX[1] - 0.5, clear = x1 <= coreX[0] - 2 || x0 >= coreX[1] + 2;
-      // a hall: two (now and then three) storeys high, never where the core goes up
-      let storeys = 1;
-      if (clear && w >= 80 && k + 1 < o.floors && rnd.chance(w >= 120 ? 0.55 : 0.3) && fits(k + 1, x0, x1)) {
+      // a light well (patio): a narrow room three or four storeys high; a hall: two (now and then three) storeys high
+      // with mezzanines. Never where the core goes up
+      let storeys = 1, patio = false;
+      if (clear && w <= 72 && k + 2 < o.floors && rnd.chance(0.22) && fits(k + 1, x0, x1) && fits(k + 2, x0, x1)) {
+        storeys = k + 3 < o.floors && rnd.chance(0.5) && fits(k + 3, x0, x1) ? 4 : 3;
+        patio = true;
+      } else if (clear && w >= 80 && k + 1 < o.floors && rnd.chance(w >= 120 ? 0.55 : 0.3) && fits(k + 1, x0, x1)) {
         storeys = w >= 150 && k + 2 < o.floors && rnd.chance(0.4) && fits(k + 2, x0, x1) ? 3 : 2;
-        for (let j = 1; j < storeys; j++) (claimed[k + j] = claimed[k + j] || []).push([x0, x1]);
       }
+      for (let j = 1; j < storeys; j++) (claimed[k + j] = claimed[k + j] || []).push([x0, x1]);
       const wk = Math.round(w);
-      let kind = storeys > 1 ? pick(rnd, HALL_KINDS) : byWidth.get(wk);
+      let kind = patio ? 'patio' : storeys > 1 ? pick(rnd, HALL_KINDS) : byWidth.get(wk);
       if (!kind) byWidth.set(wk, kind = w < 72 && rnd.chance(0.6) ? pick(rnd, SMALL_KINDS) : i && rnd.chance(0.45) ? kindAt(floor + i) : base);
       const rec = {
         id: `${o.id}-p${floor}${zones.length > 1 ? String.fromCharCode(97 + i) : ''}`, building: o.building, floor, storeys,
         x0: +x0.toFixed(1), x1: +x1.toFixed(1), y0, y1: +(y0 + storeys * o.floorH).toFixed(1), zFacade: o.zFacade, depth: o.depth || 150, kind,
         // the seed picks one of two card variants per width (seed % 3): rooms of a size share their cards
-        size: storeys > 1 ? 'nave' : w < 72 ? 'chica' : w < 145 ? 'media' : 'grande', seed: rnd.int(1, 333333) * 3 + ((wk + rnd.int(0, 1)) % 3),
+        size: patio ? 'patio' : storeys > 1 ? 'nave' : w < 72 ? 'chica' : w < 145 ? 'media' : 'grande', seed: rnd.int(1, 333333) * 3 + ((wk + rnd.int(0, 1)) % 3),
+        top: k + storeys >= o.floors,                  // its ceiling is the roof of the stretch (an attic: a door onto the roof)
         core: hasCore ? core : null, coreX: hasCore ? coreX : null,
         // the walls at its ends: a partition on the left between rooms, the party wall at the ends of the stretch
         ends: [x0 - o.x0 < 0.5 ? 'medianera' : 'tabique', o.x1 - x1 < 0.5 ? 'medianera' : null],
         wall: { skin: (o.wall && o.wall.skin) || null, inner: (o.wall && o.wall.inner) || 'bloque', finish: FINISH[kind] || 'yeso' },
       };
       // the mezzanines of a hall, one per storey above its floor, on alternate sides, each a room of another kind
-      if (storeys > 1) {
+      if (storeys > 1 && !patio) {
         rec.mezz = [];
         for (let j = 1; j < storeys; j++) {
           const mw = Math.round((w * rnd.range(0.42, storeys > 2 ? 0.48 : 0.62)) / 8) * 8, onLeft = (j + rec.seed) % 2 === 0;

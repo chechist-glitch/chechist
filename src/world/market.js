@@ -189,7 +189,10 @@ function haze(sd, rgb, k, kb, e) {
  *          on demand -> { sprites, pieces, structure, remove() }; foundations: the cimiento-<building> band of every
  *          front building (always there); climb: [{ kind: 'ladder'|'ledge'|'pipe'|'fireEscape'|'wall', x0, x1, y0, y1, z }]
  *          what can be grabbed or climbed; platforms: [{ x0, x1, y, z, kind }] what can be stood on (world px)
- *          entrances: [{ x0, x1, y, z, floor }] the doors at height (galleries, plinth roofs) and the room they open into
+ *          entrances: [{ x, y, z, kind, room, floor, x0, x1, to?, toRoom? }] the ways in at height (kind 'pasarela',
+ *          'terraza', 'balcon', 'ventana', 'escalera'; y: the floor of the way in; room: the floor record behind, as
+ *          placeFloorRoom takes it) and, with to (the other room's id), the ways between rooms ('puerta', 'escalera',
+ *          'ascensor')
  * o.onProgress(p, step): called between the steps of the build, p 0..1 (a loading screen; marketSteps lets it draw
  * between them)
  */
@@ -376,8 +379,14 @@ export function* marketSteps(engine) {
   const front = [], shops = [], rooms = [], cutaways = [], doors = [], floors = [], foundations = [];
   // for the climber (src/game): what can be grabbed or climbed, and what can be stood on up there (world px)
   const climb = [], platforms = [];
-  // doors at height (galleries, terraces) into a storey: [{ x0, x1, y, z, floor }]; the plinth roofs
+  // the ways in at height (doors off galleries, terraces, balconies, fire escapes, big windows) and the ways between
+  // rooms (with to): [{ x, y, z, kind, room, floor, x0, x1, to?, toRoom? }]  room: the floor record behind; the
+  // plinth roofs
   const entrances = [], terraces = [];
+  // the storey room at (X, Y) (Y: the floor of a way in; a hall counts up to below its roof)
+  const roomAt = (X, Y, test) => floors.find((f) => (!test || test(f)) && X >= f.x0 - 0.5 && X <= f.x1 + 0.5 && Y >= f.y0 - 14 && Y < f.y1 - 24) || null;
+  const enter = (kind, X, Y, z, room, o = {}) => entrances.push({ x: +X.toFixed(1), y: +Y.toFixed(1), z: +z.toFixed(1), kind, room, floor: room ? room.id : null,
+    x0: +(X - 13).toFixed(1), x1: +(X + 13).toFixed(1), ...o });
   // the foundation band of a front building: at ground level, hidden behind its ground storey, it stays when all falls
   const foundation = (id, u0, W) => {
     const h = A.place(facade, makeFoundation(id, W), u0, 0, { dz: 3, lights: false, each: () => ({ tags: { foundation: id } }) });
@@ -477,6 +486,32 @@ export function* marketSteps(engine) {
     if (!c) cores.push(c = { id, building: f.building, kind: f.core, x0: f.coreX[0], x1: f.coreX[1], y0: /-base$/.test(id) ? 0 : f.y0, y1: f.y1, z: f.zFacade + 32, floors: [] });
     c.y0 = Math.min(c.y0, /-base$/.test(id) ? 0 : f.y0); c.y1 = Math.max(c.y1, f.y1); c.floors.push(f.id);
   }
+  // the ways between rooms (entrances with to): the doorway between two rooms of a storey, the core from each storey
+  // to the next, and a door through the party wall between two plinths side by side (their second storey)
+  {
+    const link = (kind, X, Y, z, a, b) => enter(kind, X, Y, z, a, { to: b.id, toRoom: b });
+    const byStretch = new Map();
+    for (const f of floors) { const k = f.id.replace(/-p[0-9]+[a-z]?$/, ''); if (!byStretch.has(k)) byStretch.set(k, []); byStretch.get(k).push(f); }
+    for (const list of byStretch.values()) for (const f of list) {
+      if (!f.ends || f.ends[0] !== 'tabique') continue;
+      const l = list.find((q) => Math.abs(q.x1 - f.x0) < 0.6 && q.y0 <= f.y0 + 0.5 && q.y1 > f.y0 + 1);
+      if (l) link('puerta', f.x0, f.y0, f.zFacade + Math.round(f.depth * 0.42), l, f);
+    }
+    for (const c of cores) {
+      const fl = c.floors.map((id) => floors.find((f) => f.id === id)).sort((a, b) => a.y0 - b.y0);
+      for (let i = 1; i < fl.length; i++) link(c.kind, (c.x0 + c.x1) / 2, fl[i - 1].y0, c.z, fl[i - 1], fl[i]);
+    }
+    for (let i = 0; i + 1 < FRONT.length; i++) {
+      const fa = front.find((q) => q.id === FRONT[i].id), fb = front.find((q) => q.id === FRONT[i + 1].id);
+      if (Math.abs(fa.x1 - fb.x0) > 0.6) continue;                          // an alley between them
+      const y = (GROUND_H + FLOOR_H) / pF + 1;
+      const l = floors.find((f) => f.building === fa.id && /-base-/.test(f.id) && Math.abs(f.x1 - fa.x1) < 0.6 && f.y0 <= y && f.y1 > y);
+      const r = floors.find((f) => f.building === fb.id && /-base-/.test(f.id) && Math.abs(f.x0 - fb.x0) < 0.6 && f.y0 <= y && f.y1 > y);
+      if (!l || !r) continue;
+      l.ends = [l.ends[0], 'medianera-puerta']; r.ends = ['medianera-puerta', r.ends[1]];
+      link('puerta', fa.x1, Math.max(l.y0, r.y0), l.zFacade + Math.round(l.depth * 0.42), l, r);
+    }
+  }
   // the floor line of every upper storey is a ledge to grab (one storey = 74 px)
   for (const f of floors) climb.push({ kind: 'ledge', x0: f.x0, x1: f.x1, y0: f.y0 - 4, y1: f.y0, z: f.zFacade });
   // beyond both ends of the front row (out of the static views, in the far camera's): kit buildings with shafts,
@@ -496,6 +531,12 @@ export function* marketSteps(engine) {
   const F = (id) => front.find((f) => f.id === id);
   // the climbing routes up the plinths and shafts: [building, x from its left edge, first step y, top y]
   const ROUTES = [['b5', 60, 104, 1360], ['b1', 50, 178, 1500], ['b3', 210, 320, 1240]];
+  // a door at height on the facade, centred on X, its floor at Y, and the way in it is
+  const door = makeHighDoor(340);
+  const doorAt = (kind, X, Y, dz = -2, room = roomAt(X, Y)) => {
+    A.place(facade, door, (X - 17) * pF, Y * pF, { dz, lights: false });
+    enter(kind, X, Y, facade.z + dz, room);
+  };
   const alley = { x0: F('b2').x1, x1: F('b3').x0 };
   const alleyMid = (alley.x0 + alley.x1) / 2;
 
@@ -545,11 +586,6 @@ export function* marketSteps(engine) {
   //      that climb to them, a stall up there with its light
   {
     const pP = P(props.z);
-    const door = makeHighDoor(340), doorAt = (X, Y) => {
-      A.place(facade, door, X * pF, Y * pF, { dz: -2, lights: false });
-      const fl = floors.find((f) => X >= f.x0 && X <= f.x1 && Math.abs(f.y0 - Y) < 40);
-      entrances.push({ x0: X + 4, x1: X + 30, y: Y, z: facade.z - 2, floor: fl ? fl.id : null });
-    };
     // [building, from, to, stall at, stall kind, deck height, stairs on the left]
     const galY = {};
     [['b0', 0.06, 0.66, 0.34, 'noodles', 104, true], ['b3', 0.12, 0.92, 0.6, 'grill', 104, false], ['b5', 0.04, 0.9, null, null, 104, true],
@@ -565,7 +601,7 @@ export function* marketSteps(engine) {
       climb.push({ kind: 'fireEscape', x0: stX, x1: stX + 70 / pP, y0: 0, y1: GY, z: props.z - 6 });
       climb.push({ kind: 'ledge', x0: X0, x1: X1, y0: GY - 4, y1: GY, z: props.z - 6 });
       if (kind) { const st = makeFoodStall(330 + i, { kind, w: 96 }); put(props, st, X0 + (X1 - X0) * sx, GY, { lights: strongest(st, 1), dz: -10 }); }
-      for (const t of [0.22, 0.78]) doorAt(X0 + (X1 - X0) * t, GY);
+      for (const t of [0.22, 0.78]) doorAt('pasarela', X0 + (X1 - X0) * t, GY);
     });
     // the plinth roofs are terraces: a railing at the edge, a door into the shaft, a platform and its ledge
     const tRail = new Map();
@@ -576,10 +612,8 @@ export function* marketSteps(engine) {
       platforms.push({ kind: 'terraza', x0: t.u / pF, x1: (t.u + t.W) / pF, y: Y, z: facade.z + 4 });
       climb.push({ kind: 'ledge', x0: t.u / pF, x1: (t.u + t.W) / pF, y0: Y - 4, y1: Y, z: facade.z - 4 });
       if (fr && fr.tower) {
-        const X = fr.tower.x0 / pF + 12;
-        A.place(facade, door, X * pF, t.top - 8, { dz: fr.tower.dz - 2, lights: false });
-        const fl = floors.find((q) => q.building === t.id && /-t0-/.test(q.id) && X >= q.x0 && X <= q.x1 && Math.abs(q.y0 - Y) < 60);
-        entrances.push({ x0: X + 4, x1: X + 30, y: Y, z: facade.z + fr.tower.dz - 2, floor: fl ? fl.id : null });
+        const X = fr.tower.x0 / pF + 30;
+        doorAt('terraza', X, (t.top - 8) / pF, fr.tower.dz - 2, roomAt(X, Y, (q) => q.building === t.id && /-t0-/.test(q.id)));
       }
     }
     // bay windows (miradores) standing out of the plinths above the galleries, their caps to stand on; none where
@@ -595,6 +629,9 @@ export function* marketSteps(engine) {
         if (by + 56 > f.h - 10 || !free(X)) return;
         A.place(facade, makeBay(350 + i * 3 + j, { w: 60, h: 56 }), X * pF, by, { dz: -16, lights: false });
         platforms.push({ kind: 'mirador', x0: X, x1: X + 60 / pF, y: (by + 56) / pF, z: facade.z - 16 });
+        // its big window is a way in (jumping or climbing through), onto the sill
+        const XW = X + 30 / pF, YW = by / pF + 8;
+        enter('ventana', XW, YW, facade.z - 16, roomAt(XW, YW));
       });
     });
   }
@@ -646,11 +683,44 @@ export function* marketSteps(engine) {
     for (let k = 1, y = Y0 + 74; y < Y1; k++, y += 74) {
       if (Math.abs(y - PLAZA_Y) < 30) continue;                                 // the plaza is this step
       const X = RX + (k % 2 ? 0 : 74), kind = k % 3;
-      if (kind === 0) { A.place(facade, bal, (X - 28) * pF, y * pF, { dz: dzR, lights: false }); platforms.push({ kind: 'balcon', x0: X - 28, x1: X + 28, y, z: zR }); }
-      else if (kind === 1) { A.place(facade, ac, X * pF, (y - 16) * pF, { dz: dzR, lights: false }); platforms.push({ kind: 'aire', x0: X - 12, x1: X + 12, y, z: zR }); }
-      else { A.place(facade, fe, (X - 30) * pF, (y - 74) * pF, { dz: dzR, lights: false }); climb.push({ kind: 'fireEscape', x0: X - 30, x1: X + 30, y0: y - 74, y1: y, z: zR }); platforms.push({ kind: 'escalera', x0: X - 30, x1: X + 30, y, z: zR }); }
+      if (kind === 0) {
+        A.place(facade, bal, (X - 28) * pF, y * pF, { dz: dzR, lights: false }); platforms.push({ kind: 'balcon', x0: X - 28, x1: X + 28, y, z: zR });
+        doorAt('balcon', X, y);                                          // the balcony door
+      } else if (kind === 1) { A.place(facade, ac, X * pF, (y - 16) * pF, { dz: dzR, lights: false }); platforms.push({ kind: 'aire', x0: X - 12, x1: X + 12, y, z: zR }); }
+      else {
+        A.place(facade, fe, (X - 30) * pF, (y - 74) * pF, { dz: dzR, lights: false }); climb.push({ kind: 'fireEscape', x0: X - 30, x1: X + 30, y0: y - 74, y1: y, z: zR }); platforms.push({ kind: 'escalera', x0: X - 30, x1: X + 30, y, z: zR });
+        doorAt('escalera', X, y);                                        // the fire escape ends at a door
+      }
       if (k % 4 === 0) put(wiresHigh, makeLaundryLine(930 + k, { w: Math.round(74 * P(wiresHigh.z)), drop: 6, fill: 0.6 }), RX, y + 30, { lights: false });
     }
+  }
+
+  // ---- balconies running along a storey of four plinths (balcones corridos), a door every 120 px into the rooms
+  //      behind; none where a climbing route goes up
+  [['b0', 3], ['b1', 4], ['b3', 4], ['b5', 4]].forEach(([id, s], i) => {
+    const f = F(id), Y = (GROUND_H + (s - 1) * FLOOR_H) / pF;
+    if (Y * pF > f.h - 40) return;
+    let spans = [[f.x0 + 8, f.x1 - 8]];
+    for (const [rid, dx] of ROUTES) if (rid === id) {
+      const R = f.x0 + dx;
+      spans = spans.flatMap(([a, b]) => (R + 110 <= a || R - 40 >= b ? [[a, b]] : [[a, R - 40], [R + 110, b]])).filter(([a, b]) => b - a >= 60);
+    }
+    spans.forEach(([a, b], j) => {
+      A.place(facade, makeBalcony(940 + i * 3 + j, { w: Math.round((b - a) * pF), clutter: 0.4 }), a * pF, Y * pF, { dz: -12, lights: false });
+      platforms.push({ kind: 'balcon', x0: a, x1: b, y: Y, z: facade.z - 12 });
+      climb.push({ kind: 'ledge', x0: a, x1: b, y0: Y - 4, y1: Y, z: facade.z - 12 });
+      for (let X = a + 40; X < b - 30; X += 120) doorAt('balcon', X, Y);
+    });
+  });
+  // ---- the elevated plaza opens into b3, b4 and b5 at its level
+  for (const X of [F('b3').x0 + 60, (F('b4').x0 + F('b4').x1) / 2, F('b5').x1 - 60]) doorAt('terraza', X, PLAZA_Y);
+  // ---- the roof of every front tower is a terrace with a door into its top storey (an attic)
+  for (const d of FRONT) {
+    const tops = floors.filter((f) => f.building === d.id && /-t[0-9]+-/.test(f.id) && f.top);
+    if (!tops.length) continue;
+    const hi = Math.max(...tops.map((f) => f.y1)), row = tops.filter((f) => Math.abs(f.y1 - hi) < 0.5).sort((a, b) => a.x0 - b.x0);
+    platforms.push({ kind: 'azotea', x0: row[0].x0, x1: row[row.length - 1].x1, y: hi, z: row[0].zFacade + 4 });
+    doorAt('terraza', row[0].x0 + 30, hi, row[0].zFacade - facade.z - 2, row[0]);
   }
 
   // ---- signs that cross the street towards the camera: blade signs out on poles in front of the facade (layer kerb,
