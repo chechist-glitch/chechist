@@ -150,3 +150,22 @@ cached and shared (3 variants), so many storeys share textures (destruct copies 
 - `floorSlots(o)`: the records of one stretch of facade (used by buildMarket and src/dev/floors_scene.js).
 - Test page: `node tools/shot.cjs --entry src/dev/floors_entry.js --out <png> --query "x=615&y=1300&zoom=0.2&shift=0&t=1"`
   (towers=b1,b3,b5 without facades, every room built; the log prints the count and the cost).
+
+## 9. Structure inside the walls and foundations (src/art/city/structure.js)
+The bones of every storey, hidden in the thickness of the wall (between the facade face and the room's front card,
+dz 4 .. 23 behind `zFacade`), built lazily WITH the floor room: `placeFloorRoom` returns `structure`
+(`{ sprites, pieces, parts, remove() }`; `placeFloorStructure(engine, floor)` builds it alone). Flat slabs with
+integer levels; the pieces of a stretch are cached by size and shared by its storeys.
+- Piece names (for the materials of src/destruct): `estructura-pilar-*` (rusty I columns seen web-on, rivets),
+  `estructura-viga-*` (I beam under every ceiling), `estructura-forjado-*` (broken slab edge with rebar ends),
+  `estructura-ferralla-*` (loose bent rebar) and `estructura-ferralla-malla-*` (slab mesh), `estructura-tubo-agua-*`
+  / `-gas-*`, `estructura-conducto-*`, `estructura-cable-bandeja-*` (tray), `estructura-cable-*` (drooping loose
+  bundle), `estructura-cable-caja-*` (junction box), `estructura-escalera-*` / `estructura-ascensor-*` (a piece of
+  the stair core or lift shaft, the same up a whole stretch, one stretch in three each), `cimiento-<building>`.
+- Every placed sprite carries `structure = { floor, kind, id, loose }`; `loose: true` on the rebar and the cable
+  bundles (they should stick out once free); columns have `id`.
+- Floor records now carry `pillars: [{ id, x }]` (the columns of the storey, world x), `core` and `supports`: the ids
+  of the columns of the storey below under it, or `cimiento-<building>` for the first storey (`linkSupports`).
+- `buildMarket(...).foundations`: `[{ id: 'cimiento-<building>', building, x0, x1, sprites }]`, one concrete band per
+  front building at ground level (12 px below, 4 above), placed at load behind the ground storey: it is always there.
+- Test page: `src/dev/floors_entry.js` (struct=0 hides the structure).

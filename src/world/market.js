@@ -31,6 +31,7 @@ import { createPlacer } from './atlas.js';
 import { stripGround, planGround, buildGroundStorey, slotRecord } from './storefront.js';
 import { makeRoom, placeRoom } from '../art/city/interiors.js';
 import { floorSlots, placeFloorRoom } from '../art/city/floors.js';
+import { linkSupports, makeFoundation } from '../art/city/structure.js';
 import { makeNewsBox, makeVendingBox, makeBikeRack, makeCardboard, makeLitter } from './clutter.js';
 import { makeBuilding, GROUND_H, FLOOR_H } from '../art/city/buildings.js';
 import { flattenPiece, pieceFx, LIGHT, M } from '../art/city/core.js';
@@ -179,7 +180,9 @@ function haze(sd, rgb, k, kb, e) {
  * @param {Object} engine  from createEngine
  * @returns {Object} { camera, bounds, shots, anchors, shops, cutaways, doors, lanes, rooms, floors, placeFloorRoom }
  *          floors: one record per storey and stretch of facade of every front building (floors.js floorSlots);
- *          placeFloorRoom(engine, floor, o): builds the room behind that storey on demand -> { sprites, pieces, remove() }
+ *          placeFloorRoom(engine, floor, o): builds the room behind that storey and the structure inside its walls,
+ *          on demand -> { sprites, pieces, structure, remove() }; foundations: the cimiento-<building> band of every
+ *          front building (always there)
  */
 export function buildMarket(engine) {
   const scene = engine.scene;
@@ -302,7 +305,12 @@ export function buildMarket(engine) {
     while (k > 0 && Math.min(...flattenPiece(b, undefined, k).map((n) => n.dz)) + dz0 < FACADE_FRONT) k = Math.max(0, +(k - 0.05).toFixed(2));
     return k;
   };
-  const front = [], shops = [], rooms = [], cutaways = [], doors = [], floors = [];
+  const front = [], shops = [], rooms = [], cutaways = [], doors = [], floors = [], foundations = [];
+  // the foundation band of a front building: at ground level, hidden behind its ground storey, it stays when all falls
+  const foundation = (id, u0, W) => {
+    const h = A.place(facade, makeFoundation(id, W), u0, 0, { dz: 3, lights: false, each: () => ({ tags: { foundation: id } }) });
+    foundations.push({ id: 'cimiento-' + id, building: id, x0: u0 / pF, x1: (u0 + W) / pF, sprites: h.sprites });
+  };
   // the storeys of a front building, plinth and shaft (descriptions only: placeFloorRoom builds one on demand)
   const addFloors = (id, u0, W, nBase, tw, doubles) => {
     const K = FLOOR_KINDS_OF[id] || FLOOR_KINDS_OF.closer;
@@ -358,6 +366,7 @@ export function buildMarket(engine) {
     }
     const tw = tower(d, b, u, d.id === 'b1' || d.id === 'b3' || d.id === 'b5' ? 1 : 0);
     front.push({ ...d, u0: u, u1: u + W, x0: u / pF, x1: (u + W) / pF, h: b.h, tower: tw });
+    foundation(d.id, u, W);
     addFloors(d.id, u, W, b.info.floors - 1, tw, segs.filter((g) => g.t === 'slot' && g.h > GROUND_H).map((g) => [(u + g.x) / pF, (u + g.x + g.w) / pF]));
     u += W;
   }
@@ -368,8 +377,10 @@ export function buildMarket(engine) {
     const u0 = FRONT_U0 - b.w;
     A.place(facade, b, u0, 0, { lights: strongest(b, 2, (l) => l.tag === 'shop' || l.tag === 'sign'), radiusGain: 1.4, gap: gapFor(b) });
     front.unshift({ ...d, u0, u1: FRONT_U0, x0: u0 / pF, x1: FRONT_U0 / pF, h: b.h, tower: tower(d, b, u0, 0) });
+    foundation('closer', u0, b.w);
     addFloors('closer', u0, b.w, b.info.floors - 1, front[0].tower, []);
   }
+  linkSupports(floors);
   const F = (id) => front.find((f) => f.id === id);
   const alley = { x0: F('b2').x1, x1: F('b3').x0 };
   const alleyMid = (alley.x0 + alley.x1) / 2;
@@ -593,7 +604,7 @@ export function buildMarket(engine) {
     },
     anchors: { alley: [alleyMid, 0, 60] },
     shops, rooms, lanes: LANES,
-    floors, placeFloorRoom: (eng, fl, o = {}) => placeFloorRoom(eng, fl, { layer: facade, ...o }),
+    floors, foundations, placeFloorRoom: (eng, fl, o = {}) => placeFloorRoom(eng, fl, { layer: facade, ...o }),
     cutaways: cutaways.map((c) => ({ id: c.id, sprites: c.sprites })),
     doors: doors.map((c) => ({ id: c.id, sprites: c.sprites })),
   };
