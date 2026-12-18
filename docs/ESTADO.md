@@ -185,13 +185,15 @@ Pendiente:
 - **Óptica:** investigar las mejores técnicas de DOF cinematográfico (y optimizarlo); arreglar que los objetos no se
   desenfoquen igual que el suelo a la misma distancia; y bokeh ORGÁNICO y redondo, con texturas de diafragma (deja de
   ser cuadrado).
-- **Jugabilidad:** cámara más desde abajo, en contrapicado más marcado.
+- **Jugabilidad:** cámara más desde abajo, en contrapicado más marcado. Mecánica nueva: al apuntar por debajo del
+  personaje, el tiro se curva hacia la cámara (z negativa), más cuanto más abajo, y las balas pasan silbando por el
+  primer plano con estela, desenfoque y zumbido. Destrucción tiene que cubrir esas profundidades en su `hitTest`.
 - **Vida:** textura del suelo mucho mejor, luz de borde en todo lo que tiene volumen, y luz frontal sutil, por zonas y con
   tonos distintos. Los elementos del suelo pasan a la sesión nueva.
 - **Suelo y primer plano (sesión nueva, `claude/azahar-suelo-*`):** muchos elementos en el suelo y en la acera de
   delante, en muchas capas, horneados para no bajar los fps.
 
-**Carga, encargo nuevo: opciones de cámara en el menú.** Distancia o zoom, FOV y ojo de pez, inclinación, órbita,
+**Carga: opciones de cámara en el menú, HECHO (676d7e0): pestañas, y una pestaña «Cámara» con modo, encuadre, seguimiento, desenfoque y efectos, en vivo y con valores por defecto por pestaña.** Encargo: Distancia o zoom, FOV y ojo de pez, inclinación, órbita,
 seguimiento de la mira, retraso, intensidad y modo de la cámara a mano, fuerza del DOF, bokeh delante, caída hacia
 arriba y forma del bokeh, y fuerza de los golpes de cámara y de la cámara lenta. Con valores por defecto y en vivo.
 
