@@ -109,6 +109,11 @@ export function createAim(game, o = {}) {
       a = Math.max(T.down * DEG, Math.min(T.up * DEG, a));
       p.aimLocal = a;
       p.aimAng = p.facing > 0 ? a : Math.PI - a;
+      // while the sight is in use the arms stay up, the gun on it: a shot always leaves the muzzle towards the sight
+      // (player.js lowers them while the hands are busy: hanging, climbing, sliding, rolling, flipping)
+      const busy = p.mode === 'hang' || p.mode === 'climb' || p.mode === 'mantle' || p.mode === 'slide' || p.mode === 'roll' ||
+        p.state === 'flip' || p.state === 'wallSlide';
+      if (aim.recent && p.control && !busy && p.tune) p.aim = Math.min(p.aim, p.tune.aimHold * 0.5);
       p.aimHit = target.hit ? target : null;
       p.aimPlane = [plane.x, plane.y];
     },

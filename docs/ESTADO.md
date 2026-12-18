@@ -166,13 +166,43 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 - Poderes meteorológicos potentes.
 - Vehículos que se despiezan, con piezas por dentro (los de Vida).
 
-**Jugabilidad:**
-- Cámara un poco más cerca, y ajustar el foco con Óptica para que no se desenfoque tanto.
-- FALLO: el fogonazo a veces sale hacia un lado y no sale de la boca del arma hacia la mira.
-- Mira y menú radial mucho más espectaculares, dinámicos y sorprendentes.
-- Entrar y salir de los locales también por los agujeros.
-- Entrar en los edificios a cualquier altura, fácil e intuitivo: indicación clara junto a cada entrada, la E o entrar
-  directo saltando o trepando, cámara bien colocada en cada interior, y moverse dentro como en un nivel.
+**Jugabilidad: bloque 1 hecho y unido (898da06 y c534a68):**
+- el fogonazo sale de la boca del arma hacia la mira;
+- la cámara está más cerca;
+- mira y menú nuevos;
+- se entra por los agujeros;
+- el humo del cañón usa el de Destrucción (`muzzleSmoke`, si está) y el mazo explota en ámbar.
+
+Pendiente:
+- Bloque 2: entrar en los edificios a cualquier altura, fácil e intuitivo (indicación clara junto a cada entrada, la E o
+  entrar directo saltando o trepando, cámara bien colocada en cada interior y moverse dentro como en un nivel). Espera a
+  las `entrances` de Edificios.
+- Encargo nuevo: cámara de seguimiento a mano, como un operador corriendo detrás (pasos, inercia humana, reencuadres
+  torpes y caza del foco). Modos `fija`, `operador` y `a mano corriendo`, y todos los parámetros de cámara expuestos en
+  `DIRECTOR_TUNING` para el menú de opciones.
+
+**Encargos añadidos el 18-12-2026 (segunda ronda de notas del propietario):**
+- **Óptica:** investigar las mejores técnicas de DOF cinematográfico (y optimizarlo); arreglar que los objetos no se
+  desenfoquen igual que el suelo a la misma distancia; y bokeh ORGÁNICO y redondo, con texturas de diafragma (deja de
+  ser cuadrado).
+- **Jugabilidad:** cámara más desde abajo, en contrapicado más marcado.
+- **Vida:** textura del suelo mucho mejor, luz de borde en todo lo que tiene volumen, y luz frontal sutil, por zonas y con
+  tonos distintos. Los elementos del suelo pasan a la sesión nueva.
+- **Suelo y primer plano (sesión nueva, `claude/azahar-suelo-*`):** muchos elementos en el suelo y en la acera de
+  delante, en muchas capas, horneados para no bajar los fps.
+
+**Carga, encargo nuevo: opciones de cámara en el menú.** Distancia o zoom, FOV y ojo de pez, inclinación, órbita,
+seguimiento de la mira, retraso, intensidad y modo de la cámara a mano, fuerza del DOF, bokeh delante, caída hacia
+arriba y forma del bokeh, y fuerza de los golpes de cámara y de la cámara lenta. Con valores por defecto y en vivo.
+
+**Óptica, trazado de rayos: HECHO (72d3dc5):**
+- reflejos trazados en cristal, metal, chapa, azulejo, plástico y pantallas (`src/engine/ssr.js` y `shaders/ssr.js`):
+  a media resolución, con rayos contra la pila de lonchas, cono por rugosidad, fundido en los bordes y acumulación
+  temporal. Se controla con `post.reflectionsTraced`; el suelo mojado mantiene su reflejo exacto;
+- sombras trazadas: la sombra corta de las lonchas para todas las luces (`post.tracedShadows`, solo en high);
+- reflectancia y rugosidad salen del `gloss` de cada pieza (vidrio ~0,95, metal 0,8–0,9, azulejo y plástico 0,6–0,7,
+  mate ≤ 0,3), pactado con Vida sin canal nuevo;
+- presets: low apagado; medium con reflejos de 8 pasos; high con 14 pasos más las sombras (~0,8 + 0,4–1 ms).
 
 **Movimiento: CERRADO (5acd1a2 y a079dd1, avisos de agarre y llegada en el bus y `player.place`):**
 - personaje laminado como la ciudad: cada parte es una pila de cartas planas con un nivel entero por elemento y aire

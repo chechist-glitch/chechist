@@ -55,7 +55,7 @@ const DEG = Math.PI / 180;
 
 export const DIRECTOR_TUNING = {
   // framing (the base camera: far back, low, looking up at the city, soft fisheye)
-  y: 40, shiftY: 80, zoom: 0.62, pitch: 7, fisheye: 0.11,
+  y: 40, shiftY: 80, zoom: 0.72, pitch: 7, fisheye: 0.11,
   followFreq: 0.95, followZeta: 0.85,          // x follow spring (Hz, damping): the operator a step behind
   keepIn: 0.34,                                // the player never further from the centre than this x half width
   lead: 18, leadIdle: 10, leadFreq: 0.45,      // look-ahead px when moving / standing (towards facing)
@@ -83,7 +83,7 @@ export const DIRECTOR_TUNING = {
   pitchVy: 2.2, pitchFreq: 1.2,
   // focus (world z) and f-number of the lens; running opens the aperture (f-number / (1 + runDof)); a focus zone
   // wider than 1 (the sight away from the player, a whole room inside a shop) stops down by as much
-  fStop: 1.4, runDof: 0.6,
+  fStop: 2, runDof: 0.35,
   rackAfter: 1.1, rackFreq: 0.55, rackBack: 1.5, rackZone: 0.7, // seconds still before racking; rack speed out / back
   poiRange: 260,                               // px: points of interest closer than this compete for the rack
   sightLead: 0.28, sightLeadMax: 120, sightLeadY: 0.2, sightFocus: 0.75,   // the frame towards the sight; focus share

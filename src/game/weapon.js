@@ -50,7 +50,7 @@ export const WEAPON_TUNING = {
   // the rim light on the shooter: intensity, radius, depth behind the shooter's plane
   rimIntensity: 2.4, rimRadius: 70, rimBack: 10,
   // particles per shot: sparks, smoke ring puffs; barrel smoke: heat a shot adds, how fast it cools (per s)
-  sparks: 9, ring: 9, barrelHeat: 1, barrelCool: 1.4,
+  sparks: 9, ring: 9, barrelHeat: 1, barrelCool: 0.9,
   // heat haze: strength (internal uv offset), radius (fraction of the screen height), how long (s)
   heat: 0.0017, heatRadius: 0.075, heatTime: 0.14,
 };
@@ -264,6 +264,7 @@ export function createWeapon(engine, o) {
     flame.s = T.flameScale * (0.82 + 0.45 * rnd());
     flame.peak = 0.8 + 0.4 * rnd();
     muzzleBurst(mx, my, z, dx, dy);
+    if (w.smoke) w.smoke(mx + dx * 4, my + dy * 4, z, [dx, dy], 1);
     shots++;
     barrel += T.barrelHeat; sinceShot = 0;
     // the casing: a little brass spark thrown up and back
@@ -287,14 +288,16 @@ export function createWeapon(engine, o) {
     tune: T, layer,
     /** null, or (x, y, z, dx, dy, maxT) => { t, x, y, z?, normal?, target? } | null (see the header) */
     hitTest: null,
+    /** null, or (x, y, z, [dx, dy], k) => the destruction's smoke out of the barrel (src/destruct/game.js
+     *  muzzleSmoke: wisps of 3-6 s); while it is set the weapon's own barrel wisps stay off */
+    smoke: null,
     get shots() { return shots; },
     /** one simulation step */
     update(dt, player, avatar, input, enabled = true) {
       cool -= dt;
       if (enabled && input.a.shoot.held && cool <= 0 && player.control) {
         cool = 1 / T.rate;
-        player.aim = 0;
-        avatar.update(player, 0);          // the aiming arms, so the muzzle is right on the first shot
+        player.aim = 0;                    // the arms come up (avatar.muzzle(p) is already the raised gun's)
         fire(player, avatar, player.facing);
       }
       const z = o.getZ(), pz = CAM_D / (CAM_D + z);
@@ -327,12 +330,13 @@ export function createWeapon(engine, o) {
       }
       // barrel smoke: a burst heats the barrel; once it stops, a thin wisp rises from the muzzle while it cools
       sinceShot += dt;
+      // (a single shot smokes for half a second, a long burst for ~8 s; each wisp lives 2-3.5 s)
       barrel = Math.max(0, Math.min(8, barrel - T.barrelCool * dt));
-      if (sinceShot > 0.12 && barrel > 1.5) {
-        smokeAcc += dt * (8 + 4 * barrel);
+      if (!w.smoke && sinceShot > 0.12 && barrel > 0.55) {
+        smokeAcc += dt * (5 + 2.5 * barrel);
         for (; smokeAcc >= 1; smokeAcc--) {
-          scene.spawn({ x: mx + (rnd() - 0.5) * 2, y: my + 1, z: z - 4, vx: (rnd() - 0.5) * 8, vy: 16 + 14 * rnd(), life: 1.1 + 0.8 * rnd(),
-            size: [1.5, 6 + 3 * rnd()], color: [0.13, 0.13, 0.14], alpha: [0.45 * Math.min(1, barrel / 5), 0], blend: 'add', shape: 'soft', gravity: -28, drag: 1.2, turbulence: 14 });
+          scene.spawn({ x: mx + (rnd() - 0.5) * 2, y: my + 1, z: z - 4, vx: (rnd() - 0.5) * 7, vy: 12 + 12 * rnd(), life: 2 + 1.5 * rnd(),
+            size: [1.5, 8 + 4 * rnd()], color: [0.13, 0.13, 0.14], alpha: [0.4 * Math.min(1, 0.3 + barrel / 4), 0], blend: 'add', shape: 'soft', gravity: -18, drag: 1, turbulence: 12 });
         }
       } else smokeAcc = 0;
       // heat haze: the flash, then (milder) the hot barrel
