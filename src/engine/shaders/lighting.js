@@ -67,6 +67,7 @@ uniform vec4 u_ldir;
 uniform vec4 u_lcone;
 uniform vec4 u_lmisc;
 uniform vec4 u_contact;
+uniform float u_trace;      // 1 = the short traced shadow of the layers for EVERY light, not only the shadow casters
 out vec4 o_color;
 ${FRAME_GLSL}
 ${SHADOW_GLSL}
@@ -169,7 +170,7 @@ void main() {
   if (u_lcone.z > 0.5) {
     sh = castShadow(P, Lp, u_lcolor.w);
     if (u_contact.x > 0.5 && ndl > 0.02 && sh > 0.02) cs = contactShadow(P, Ld, sqrt(d2));
-  }
+  } else if (u_trace > 0.5 && u_contact.x > 0.5 && ndl > 0.02) cs = contactShadow(P, Ld, sqrt(d2));   // neons, signs ...
 
   o_color = vec4(u_lcolor.rgb * (att * sh) * (alb * (diff * cs + rim) + vec3(spec * cs)), 0.0);
 }`;

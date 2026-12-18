@@ -28,6 +28,7 @@ import {
 } from './shaders/atmos.js';
 import { installLens } from './dof.js';
 import { installLooks } from './looks.js';
+import { installReflections } from './ssr.js';
 
 /** Lottes' filmic curve x^a / (x^(a d) b + c) through (0.18, mid) and (white, 1): [a, d, b, c] for FINAL_FS. */
 function filmicCurve(a, d, white, mid) {
@@ -316,6 +317,7 @@ export function installAtmosphere(engine) {
   ], 0.5);
   r.addTarget('fgHDR', HDR, 0.5);
   const lensStage = installLens(engine);
+  const tracedReflections = installReflections(engine);   // ssr.js: glass, metal, car paint ... (the ground: below)
   const pyramid = (name, n) => {
     const a = [];
     for (let i = 0; i < n; i++) a.push(r.addTarget(name + i, HDR, 0.5 / (1 << i)));
@@ -808,6 +810,7 @@ export function installAtmosphere(engine) {
     stageFog(glowNorm);
     if (view === 'haze') return show(T.hdrA.tex[0], ex, false);
     stageReflect();
+    tracedReflections.run();
     if (view === 'reflect') return show(T.hdrB.tex[0], ex, false);
     stageForward(F.time);
     if (view === 'coc') return show(T.hdrB.tex[0], ex, true);
