@@ -1236,3 +1236,68 @@ export function makeMetalStair(seed, o = {}) {
   edges(s);
   return b.done();
 }
+
+/**
+ * A bay window box (mirador) standing out of a facade, w x h: glazed front with mullions and a lit room behind,
+ * a cap you can stand on, a sill, brackets under it. Anchor: bottom-left. Each part at its own depth: the box
+ * front (this slab), the cap and the sill (parts in front).
+ * @param {number} seed @param {{w?: number, h?: number, R?: string[], glow?: string}} [o]
+ * @returns {Object} Piece
+ */
+export function makeBay(seed, o = {}) {
+  const rnd = new Rng(seed);
+  const w = Math.round(o.w || 60), h = Math.round(o.h || 56), R = o.R || rnd.pick([M.paintCream, M.paintWhite, M.metalPale, M.paintGreen]);
+  const G = GLOWS[o.glow || rnd.pick(['warm', 'amber', 'cool', 'tv'])] || GLOWS.warm;
+  const b = new Slab(o.name || 'mirador', w, h, { casts: true });
+  const s = b.s;
+  s.rect(0, 0, w, h, { c: R[2], h: 5, g: GLOSS.paint, e: 0 }).frame(0, 0, w, h, { c: R[3], h: 6, g: GLOSS.paint, e: 0 }, 2);
+  const gx = 4, gy = 6, gw = w - 8, gh = h - 16;
+  s.rect(gx, gy, gw, gh, { c: mix(G[1], PAL.coat[0], 0.5), e: dim(G[1], 0.55), h: 1, g: GLOSS.glass });
+  for (let x = gx + Math.round(gw / 3); x < gx + gw - 2; x += Math.round(gw / 3)) s.vline(x, gy, gh, { c: R[3], h: 4, e: 0 });
+  s.hline(gx, gy + Math.round(gh * 0.3), gw, { c: R[3], h: 4, e: 0 });
+  if (rnd.chance(0.5)) s.rect(gx + 2, gy + gh - 10, 8, 10, { c: PAL.coat[0], e: dim(G[0], 0.25), h: 2 });     // someone inside
+  s.rect(0, h - 8, w, 8, { c: R[1], h: 5, g: GLOSS.paint, e: 0 });
+  edges(s);
+  const cap = new Slab('mirador-techo', w + 6, 4);
+  cap.s.rect(0, 0, w + 6, 4, { c: R[3], h: 5, g: GLOSS.metal, e: 0 }).hline(0, 0, w + 6, { c: R[4], h: 6, e: 0 });
+  b.attach(cap.done(), -3, 0, -6);
+  const sill = new Slab('mirador-repisa', w + 4, 6);
+  sill.s.rect(0, 0, w + 4, 3, { c: R[3], h: 5, g: GLOSS.paint, e: 0 });
+  for (const x of [4, w - 2]) sill.s.line(x, 3, x - 3, 5, { c: PAL.iron[2], h: 5, e: 0 });
+  b.attach(sill.done(), -2, h + 3, -4);
+  return b.done();
+}
+
+/**
+ * A door at height (onto a gallery, a terrace, a fire escape landing): steel door in its frame, a lamp over it,
+ * a number plate. Anchor: bottom-left. Light: the lamp (tag 'lamp').
+ * @param {number} seed @param {{w?: number, h?: number}} [o] @returns {Object} Piece
+ */
+/**
+ * A short bar of a sign's pole: a row of them at several depths reads as a pole reaching out of a wall towards the
+ * camera (the parallax spreads them). Anchor: centre.
+ * @param {number} seed @param {{w?: number, name?: string}} [o]  w: bar length (default 12)
+ * @returns {Object} Piece
+ */
+export function makeSignPole(seed, o = {}) {
+  const w = Math.round(o.w || 12);
+  const b = new Slab(o.name || 'banderola-brazo', w, 4, { ax: 'center', ay: 2 });
+  b.s.rect(0, 0, w, 4, { c: M.metal[2], h: 3, g: GLOSS.metal, e: 0 }).hline(0, 0, w, { c: M.metalPale[3], h: 4, g: GLOSS.metal, e: 0 }).hline(0, 3, w, { c: PAL.iron[0], h: 2, e: 0 });
+  return b.done();
+}
+
+export function makeHighDoor(seed, o = {}) {
+  const rnd = new Rng(seed);
+  const w = Math.round(o.w || 26), h = Math.round(o.h || 50);
+  const R = rnd.pick([M.metal, M.paintGreen, M.paintRed, M.paintBlack]);
+  const b = new Slab(o.name || 'puerta-alta', w + 8, h + 10);
+  const s = b.s;
+  s.rect(0, 10, w + 8, h, { c: M.frame[2], h: 6, g: GLOSS.metal, e: 0 }).rect(4, 12, w, h - 2, { c: R[2], h: 3, g: GLOSS.metal, e: 0 });
+  for (let y = 16; y < h + 6; y += 9) s.hline(6, y, w - 4, { c: R[1], h: 3, e: 0 });
+  s.rect(w - 2, 10 + Math.round(h * 0.55), 3, 2, { c: M.metalPale[3], h: 5, e: 0 });
+  s.rect(Math.round(w / 2) - 1, 2, 10, 5, { c: M.metal[1], h: 7, e: 0 }).rect(Math.round(w / 2), 6, 8, 2, { c: PAL.paper[4], e: GLOWS.warm[3], h: 7 });
+  s.rect(4, 4, 7, 5, { c: PAL.tileBlue[2], h: 6, e: 0 });
+  edges(s);
+  b.light(Math.round(w / 2) + 4, 8, { color: LIGHT.warm, intensity: 0.5, radius: 50, dz: -4, tag: 'lamp' });
+  return b.done();
+}

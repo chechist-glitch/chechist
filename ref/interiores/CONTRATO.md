@@ -139,7 +139,7 @@ agujero en esa planta). El kit está en `src/art/city/floors.js`.
   bloque o baldosa.
 - Aparejos según el edificio: ladrillo visto, bloque de hormigón, azulejo, chapa ondulada, panel prefabricado,
   cristal con montantes, papel pintado y enfoscado. El detalle está en `docs/kit_api.md`, sección 10.
-
+
 ## Objetos sueltos, materiales y edificios conectados
 
 - Todo lo que puede caer o romperse por su cuenta es una pieza suelta en las capas de la sala, con
@@ -156,3 +156,38 @@ agujero en esa planta). El kit está en `src/art/city/floors.js`.
 - `buildMarket(engine).cores`: un núcleo por tramo, de la planta más baja a la más alta. El de las bases baja hasta
   la calle, así que se puede entrar y subir por todos los edificios. El detalle está en `docs/kit_api.md`,
   sección 14.
+
+## Salas por zonas, naves y muros entre salas (para Destrucción)
+
+- Cada planta de cada tramo se reparte a su manera en salas chicas, medianas y grandes, cada una con su registro
+  en `floors` y su tipo. A veces la planta entera es una sola sala.
+- Las naves (`size: 'nave'`) ocupan dos o tres plantas (`storeys`), con un altillo por planta (`floor.mezz`), su
+  barandilla y una escalera desde el suelo. `walk.levels` y `walk.stairs` dicen por dónde se anda arriba.
+- Entre dos salas hay un tabique con puerta, pintado en las cartas de la sala de la derecha. En los extremos del
+  tramo hay una medianera de ladrillo maciza, que es pieza propia (`sala-ladrillo-medianera`, con su mapa de juntas).
+- Detrás de cada sala de planta hay una pieza opaca más: un pasillo (`sala-<material>-pasillo-<tipo>`), o un relleno
+  de hormigón en las naves (`sala-hormigon-relleno`). Así un agujero en el fondo nunca enseña las filas lejanas.
+- Las tiendas de la calle llevan sus medianeras y su relleno en `room.layers`, igual que sus cartas.
+- Puertas en altura: `buildMarket(engine).entrances`, cada una con la sala a la que da (`floor`). El detalle está en
+  `docs/kit_api.md`, sección 15.
+
+## Entrar a distintas alturas (para Jugabilidad y Destrucción)
+
+- `buildMarket(engine).entrances`: cada entrada tiene su punto de paso (x, y del suelo, z), su tipo (`pasarela`,
+  `terraza`, `balcon`, `escalera`, `ventana`) y la sala de detrás (`room`). Es el mismo registro de planta que abre
+  Destrucción: la misma sala sirve para entrar y para reventar.
+- Las que llevan `to` comunican dos salas: una puerta en el tabique, una puerta a través de la medianera entre dos
+  edificios o el núcleo (escalera o ascensor) entre una planta y la siguiente.
+- Hay patios de luces de tres o cuatro plantas, naves con altillo, balcones corridos, azoteas en todas las bases y
+  todas las torres, y la plaza en altura abre a los edificios de detrás. El detalle está en `docs/kit_api.md`,
+  sección 16.
+
+## Salas en profundidad y la última capa (para Destrucción)
+
+- Cada sala de planta de los edificios de delante tiene tres espacios hacia dentro, cada uno a su z: la sala, el
+  pasillo (`sala-<mat>-pasillo-<tipo>`) y la sala de atrás, horneada en una carta (`sala-<mat>-trasera-<tipo>`:
+  una sala, dos o una entreplanta). Se rompen como el edificio.
+- La última capa es gruesa y lleva nombre propio, para que Destrucción la deje en pie: `estructura-muro-carga`,
+  `estructura-nucleo-escalera` / `estructura-nucleo-ascensor` y `estructura-medianera-ladrillo`. Detrás de las
+  tiendas también hay `estructura-muro-carga`.
+- Todo se crea al abrir la fachada. El detalle está en `docs/kit_api.md`, sección 17.

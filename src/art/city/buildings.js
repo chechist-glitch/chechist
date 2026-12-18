@@ -362,6 +362,8 @@ function portalWood(ctx, x, w) {
  */
 function homeCells(ctx, cfg) {
   const { b, g, nUp, rnd } = ctx;
+  // the columns are not all alike: now and then a wider window, or a narrow tall one (a stair, a bathroom)
+  const cr = rnd.fork('cols'), colScale = Array.from({ length: g.n }, () => cr.pick([1, 1, 1, 1, 1.35, 0.6]));
   for (let f = 1; f <= nUp; f++) {
     const y = ctx.yF(f);
     ctx.cells[f] = [];
@@ -371,8 +373,10 @@ function homeCells(ctx, cfg) {
       const cell = ctx.cells[f][i] = { f, i, bx: g.x(i), bw: g.w(i), cx: g.cx(i), sp: ctx.spec.get(f * 100 + i) };
       if (cfg.back) cfg.back(cell, y, r);
       if (cell.sp) continue;
-      const w = cfg.win(cell, r);
+      let w = cfg.win(cell, r);
       if (!w) continue;
+      const sc = colScale[i];
+      if (sc !== 1 && !w.french && w.kind !== 'arch') w = { ...w, w: Math.max(8, Math.min(cell.bw - 6, Math.round(w.w * sc))), h: sc < 1 ? w.h + 4 : w.h, y: sc < 1 ? w.y - 2 : w.y };
       const state = pickState(ctx.isLit(i, f), r, { derelict: cfg.derelict, work: w.work });
       const wx = cell.cx - (w.w >> 1);
       paintWindow(b, wx, y + w.y, w.w, w.h, { kind: w.kind, state, rnd: r, deep: r.chance(ctx.deep), shutter: ctx.PR, sash: ctx.SR, sill: w.sill, surround: w.surround });
