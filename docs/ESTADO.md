@@ -55,7 +55,10 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
   - arsenal único (`arsenal.js`): 0 carabina, 1–6 poderes, 7 arpón, 8 imán, 9 mazo, y la onda y la sierra con
     la rueda; clic derecho, granada a la mira;
   - entrar en los locales con el personaje bien iluminado (la niebla y la exposición se adaptan);
-  - parámetro `ui=0` para grabar sin interfaz.
+  - parámetro `ui=0` para grabar sin interfaz;
+  - movimiento nuevo (Movimiento, 0fc9a45): saltos, deslizamiento, derrape, rebote en paredes, escalada y una pista
+    de parkour en x 660–980 (`src/game/course.js`, `course=0|1`, `script=parkour`). El mundo recibe `ledges`,
+    `climbs` (los de `buildMarket().climb` más los de la pista) y `platforms`.
 - **Destrucción:**
   - ladrillo a ladrillo, con escombros horneados;
   - desgarro progresivo (`destruct.tear`), fragmentación en vuelo y `crush`;
@@ -75,6 +78,12 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
 ## Qué falta por terminar (en marcha)
 
 - **Óptica:** profundidad de campo más definida, bokeh cuadrado y brillos especulares que se conviertan en bokeh.
+  Su primer commit (85e2dc2) no está unido: el shader `lensSplit` usa 8 salidas MRT y no compila donde
+  `MAX_DRAW_BUFFERS` es menor (WebGL2 solo garantiza 4). Al unirla, el bloque `r.forwardHooks` de Destrucción va
+  delante de su comentario «the rain is drawn after the lens» en `atmos.js`.
+- **Vida:** menos luz general, caída de luces más corta, más contraste, exposición, tonemap y bloom.
+- **Jugabilidad:** fogonazo mucho más bestia con luz fuerte que proyecte sombras y dé especulares, y el fallo del
+  círculo oscuro en el centro al disparar.
 - **Destrucción**, por este orden:
   1. romper las cosas dentro de los locales (cada objeto con su física);
   2. cráteres en el suelo;
@@ -84,7 +93,6 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
   el brazo al personaje nuevo de Movimiento.
 - **Movimiento:**
   - personaje redibujado a unos 58 px, que quepa por una puerta de 68;
-  - saltos (doble, de pared y largo), agacharse, deslizarse, rodar y escalar;
   - animación por partes con física (muelles, abrigo, pelo, IK y ragdoll).
 - **Pantalla de carga:** barra de neón, carga por pasos y minijuego con el ratón.
 
