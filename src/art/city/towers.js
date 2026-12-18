@@ -26,7 +26,7 @@ import { recordBond } from './bond.js';
 import { BUILDING_GAP, FLOOR_H } from './buildings.js';
 import { makeBladeSign, makeAdPanel, AD_BRANDS, SIGN_TEXTS } from './signs.js';
 import { makeFireEscape, makeBalcony, makeACUnit } from './attachments.js';
-import { drainpipe, conduit, cable, junctionBox, vent, grime, streaks, windowSpill as spillOn, washGlow } from './fixtures.js';
+import { drainpipe, conduit, cable, junctionBox, vent, grime, streaks, windowSpill as spillOn, washGlow, poolGlow } from './fixtures.js';
 
 const IR = PAL.iron;
 const GL = PAL.glass;
@@ -46,8 +46,10 @@ const SMALL_WORDS = ['クリニック', 'タロット', 'デンタル', 'ホケ�
   'ローン', 'ネイル', 'エイゴ', 'ホンヤク', 'ゴールド', 'コピー', 'インプラント', 'カウンセラー', 'メガネ', 'ジムショ'];
 
 // lit-room colours (GLOWS keys) and how often they come up: warm homes most, then neon tints
-const ROOM_COLS = ['warm', 'warm', 'warm', 'amber', 'amber', 'cool', 'fluor', 'fluor', 'tv', 'magenta', 'magenta', 'cyan', 'violet', 'red', 'green'];
-const OFFICE_COLS = ['white', 'cool', 'fluor', 'fluor', 'white', 'cyan', 'magenta', 'violet'];
+const ROOM_COLS = ['warm', 'warm', 'warm', 'warm', 'amber', 'amber', 'amber', 'cool', 'cool', 'fluor', 'tv', 'tv', 'magenta', 'cyan'];
+const OFFICE_COLS = ['white', 'cool', 'cool', 'fluor', 'white', 'cool', 'cyan'];
+// the street's neon on the towers keeps to its three colours
+const WASH_COLS = ['cyan', 'magenta', 'amber', 'cyan', 'magenta'];
 const SIGN_COLS = ['magenta', 'cyan', 'amber', 'red', 'green', 'violet', 'white', 'blue'];
 // short neons hung inside a window (a clinic, a bar, a fortune teller on the seventh floor)
 const SMALL_NEON = ['バー', '占', '薬', '酒', '宿', '湯', 'ネイル', 'ゴールド', '24', 'OPEN', '麻雀', '茶', '鍵', '金'];
@@ -173,7 +175,7 @@ function roomArt(s, x, y, w, h, gname, rnd, o = {}) {
   const k = o.k === undefined ? 0.55 : o.k;
   const bg = ROOM_BACK || s, m = ROOM_BACK ? 4 : 0;
   const X = x - CM.x - m, Y = y - CM.t - m, Wd = w + 2 * CM.x + 2 * m, Hd = h + CM.t + CM.b + 2 * m;
-  bg.rect(X, Y, Wd, Hd, glow(G[1], k * 0.82, 0));
+  bg.rect(X, Y, Wd, Hd, glow(mix(G[1], PAL.coat[1], 0.32), k * 0.6, 0));
   // side walls on the margins (darker), ceiling band, floor
   bg.rect(X, Y, CM.x + m - 1, Hd, glow(G[0], k * 1.2, 0)).rect(X + Wd - CM.x - m + 1, Y, CM.x + m - 1, Hd, glow(G[0], k * 1.2, 0));
   bg.rect(X, Y, Wd, CM.t + m + 2, glow(G[2], k * 0.9, 0));
@@ -181,7 +183,13 @@ function roomArt(s, x, y, w, h, gname, rnd, o = {}) {
   bg.rect(X, fy, Wd, Y + Hd - fy, glow(G[0], k * 1.05, 0));
   if (ROOM_BACK && w > 10 && rnd.chance(0.5)) bg.rect(x + rnd.int(1, Math.max(1, w - 9)), y + 3, 7, 5, glow(rnd.pick([G[2], G[0], PAL.paper[2]]), k * 1.1, 0));   // a picture
   const dark = { c: PAL.coat[0], e: dim(G[0], 0.22), g: 0.1 };
-  const q = o.kind || rnd.pick(['lamp', 'shelf', 'person', 'tv', 'plant', 'bed', 'empty', 'person', 'lamp']);
+  // the room's light is not even: a pool of light from its lamp (or the ceiling), sometimes a second, cooler one
+  poolGlow(bg, x + rnd.int(2, Math.max(2, w - 2)), Y + 4, Wd * 0.55, Hd * 0.85, G[2], 0.46);
+  if (rnd.chance(0.4)) poolGlow(bg, rnd.chance(0.5) ? X + 3 : X + Wd - 3, fy - 4, Wd * 0.3, Hd * 0.45, rnd.pick([GLOWS.tv[2], PAL.winCool[1], PAL.winAmber[1]]), 0.26);
+  // two things in it, not one
+  const items = o.kind ? [o.kind] : [rnd.pick(['lamp', 'shelf', 'person', 'tv', 'plant', 'bed', 'person', 'lamp'])];
+  if (!o.kind && rnd.chance(0.6)) items.push(rnd.pick(['shelf', 'plant', 'bed', 'tv', 'person']));
+  for (const q of items) {
   if (q === 'lamp' || q === 'person') {
     const lx = x + rnd.int(3, Math.max(3, w - 5));
     s.vline(lx, Y, rnd.int(3, 6), { c: IR[1], e: 0 });
@@ -209,6 +217,7 @@ function roomArt(s, x, y, w, h, gname, rnd, o = {}) {
     for (let i = 0; i < 9; i++) s.px(px + rnd.int(0, 6), fy - 6 - rnd.int(0, 8), { c: PAL.leaf[1], e: dim(G[0], 0.3) });
   } else if (q === 'bed') {
     s.rect(X + 2, fy - 6, Math.min(Wd - 4, 26), 6, { c: M.canvasCream[1], e: dim(G[1], 0.45) });
+  }
   }
 }
 
@@ -345,7 +354,7 @@ function paintFloors(ctx) {
         s.hline(x, y + (hh >> 1), ww, fm2);
       } else if (q < 0.33 && ww >= 14) {
         const words = SMALL_NEON.filter((t) => textSize(t, FONT_SMALL).w <= ww - 4);
-        if (words.length) neonText(s, rnd.pick(words), x + (ww >> 1), y + 3, { font: FONT_SMALL, color: rnd.pick(SIGN_COLS), level: LV.leaf, align: 'center' });
+        if (words.length) neonText(s, rnd.pick(words), x + (ww >> 1), y + 3, { font: FONT_SMALL, color: rnd.pick(['magenta', 'cyan', 'amber', 'red']), level: LV.leaf, align: 'center' });
       }
       windowSpill(s, x, y, ww, hh, gname);
     }
@@ -728,10 +737,10 @@ function segmentPieces(seed, seg, o, i, nSeg) {
   {
     const lr = rnd.fork('neonwash');
     if (lr.chance(0.7)) {
-      const G = GLOWS[lr.pick(SIGN_COLS)] || GLOWS.magenta, left = lr.chance(0.5), bw = Math.min(w >> 2, 26);
-      washGlow(s, left ? 0 : w - bw, cap, bw, H - cap, G[2], 0.32, left ? 'left' : 'right');
+      const G = GLOWS[lr.pick(WASH_COLS)] || GLOWS.magenta, left = lr.chance(0.5), bw = Math.min(w >> 2, 26);
+      washGlow(s, left ? 0 : w - bw, cap, bw, H - cap, G[2], 0.18, left ? 'left' : 'right');
     }
-    if (i === 0) washGlow(s, 0, H - 110, w, 110, (GLOWS[lr.pick(['magenta', 'amber', 'cyan', 'red', 'amber'])] || GLOWS.amber)[2], 0.22, 'down');
+    if (i === 0) washGlow(s, 0, H - 110, w, 110, (GLOWS[lr.pick(['amber', 'amber', 'magenta'])] || GLOWS.amber)[2], 0.12, 'down');
   }
   // vertical signs, a screen or an advert, a fire escape (lowest segment)
   const r = rnd.fork('dress');

@@ -48,7 +48,7 @@ const MOODS = {
   neon: [MAG, PAL.neonCyan, WARM, MAG, PAL.neonViolet, AMB],
 };
 // the street's neon, washing the faces of the towers
-const WASH = ['neonMagenta', 'neonCyan', 'neonAmber', 'neonBlue', 'neonRed', 'neonViolet', 'neonMagenta'];
+const WASH = ['neonCyan', 'neonMagenta', 'neonAmber', 'neonCyan'];
 
 const depthOf = (d) => (typeof d === 'string' ? Math.max(0, DEPTHS.indexOf(d)) : Math.max(0, Math.min(2, d === undefined ? 1 : Math.round(d))));
 
@@ -82,7 +82,7 @@ function windowAt(s, x, y, px, py, on, W, r, T, D) {
     const wh = py - 3;
     if (!on) { s.rect(x, y, ww, wh, T(0)); return; }
     const k = r.pick(C.e);
-    s.rect(x, y, ww, wh, { c: W[0], e: W[k] });
+    s.rect(x, y, ww, wh, { c: W[0], e: W[Math.max(0, k - 1)] }).hline(x, y, ww, { c: W[0], e: W[k] });
     if (r.chance(0.3)) s.hline(x, y + wh - 1, ww, { c: W[0], e: W[0] });
     else if (r.chance(0.2)) s.vline(x + r.int(0, ww - 1), y, wh, { c: W[0], e: W[0] });
     return;
@@ -103,7 +103,9 @@ function windowAt(s, x, y, px, py, on, W, r, T, D) {
     return;
   }
   const k = r.pick(C.e);
-  s.rect(x, y, ww, wh, { c: W[0], e: W[k] });
+  // not one flat colour: dimmer ground, the lamp's light on one side of the top
+  s.rect(x, y, ww, wh, { c: W[0], e: W[Math.max(0, k - 1)] });
+  s.rect(x + (r.chance(0.5) ? 0 : ww >> 1), y, Math.max(2, ww >> 1), Math.max(2, Math.round(wh * 0.6)), { c: W[0], e: W[k] });
   const soft = { c: W[0], e: W[Math.max(0, k - 1)] };
   const q = r.int(0, 8);
   if (q === 0) for (let yy = y + 1; yy < y + wh; yy += 2) s.hline(x, yy, ww, soft);
@@ -137,13 +139,13 @@ function shaft(s, x, yt, w, hh, T, rnd, D, o = {}) {
     const lr = rnd.fork('wash');
     if (lr.chance(0.5)) {
       const N = PAL[lr.pick(WASH)], right = lr.chance(0.6), bw = Math.max(2, Math.round(w * 0.24));
-      washGlow(s, right ? x + w - bw : x, yt, bw, hh, N[2], D === 2 ? 0.34 : 0.42, right ? 'right' : 'left');
+      washGlow(s, right ? x + w - bw : x, yt, bw, hh, N[2], D === 2 ? 0.2 : 0.26, right ? 'right' : 'left');
     }
-    const N = PAL[lr.pick(['neonMagenta', 'neonAmber', 'neonAmber', 'neonRed', 'neonCyan'])];
-    washGlow(s, x, yt + hh - Math.round(hh * 0.3), w, Math.round(hh * 0.3), N[2], 0.26, 'down');
+    const N = PAL[lr.pick(['neonAmber', 'neonAmber', 'neonMagenta'])];
+    washGlow(s, x, yt + hh - Math.round(hh * 0.3), w, Math.round(hh * 0.3), N[2], 0.15, 'down');
   }
   if (o.bare) return;
-  const mood = o.mood || rnd.pick(['homes', 'homes', 'offices', 'mixed', 'neon']);
+  const mood = o.mood || rnd.pick(['homes', 'homes', 'homes', 'offices', 'mixed']);
   // how the windows of this volume go: a grid, continuous ribbons, narrow slots, pairs, a mix of widths
   const ws = D === 0 ? 'grid' : rnd.pick(['grid', 'grid', 'ribbon', 'slot', 'pairs', 'mixed']);
   const seedL = rnd.int(1, 9999);

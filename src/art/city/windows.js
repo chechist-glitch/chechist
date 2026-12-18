@@ -6,10 +6,11 @@
 // "Deep" lit windows go one step further: the opening is a real HOLE in the wall and the room is a separate
 // card a few px BEHIND the wall (positive dz), with its side walls and floor painted on the card's margins.
 
+import { mix } from '../pix.js';
 import { PAL, GLOSS } from '../palette.js';
 import { FONT_TINY, toGlyphs } from '../font.js';
 import { M, LV, LIGHT, GLOWS, Rng, Slab, glow, dim, led } from './core.js';
-import { poster, windowSpill } from './fixtures.js';
+import { poster, windowSpill, poolGlow } from './fixtures.js';
 
 const G = PAL.glass;
 
@@ -96,10 +97,13 @@ function paintRoom(s, x, y, w, h, state, rnd) {
       s.px(side ? sx + 8 : sx + 4, y + h - 11, { e: dim(W[2], 0.8), atop: true });
       return;
     }
-    s.rect(x, y, w, h, glow(W[1], 0.62, 0));
-    s.rect(x, y, w, Math.max(2, Math.round(h * 0.2)), glow(W[2], 0.58, 0));
+    // not a flat block of colour: a dim ground, the lamp's pool of light on it (below), things in the half-light
+    s.rect(x, y, w, h, glow(mix(W[1], PAL.coat[1], 0.35), 0.36, 0));
+    s.rect(x, y, w, Math.max(2, Math.round(h * 0.2)), glow(mix(W[2], PAL.coat[1], 0.3), 0.4, 0));
     const dado = Math.round(h * 0.3);
-    s.rect(x, y + h - dado, w, dado, glow(W[1], 0.45, 0));
+    s.rect(x, y + h - dado, w, dado, glow(mix(W[1], PAL.coat[0], 0.45), 0.26, 0));
+    const clip = [x, y, w, h];
+    if (rnd.chance(0.5)) poolGlow(s, rnd.chance(0.5) ? x + w - 3 : x + 3, y + h * 0.6, w * 0.4, h * 0.5, rnd.pick([PAL.winCool[2], PAL.winCool[1], PAL.winAmber[1]]), 0.24, clip);
     if (state === 'cold') {
       for (let xx = x + 3; xx < x + w; xx += 4) s.vline(xx, y + h - dado, dado, { e: dim(W[0], 0.9), atop: true });
       s.hline(x, y + h - dado + 3, w, { e: dim(W[0], 0.9), atop: true });
@@ -125,8 +129,14 @@ function paintRoom(s, x, y, w, h, state, rnd) {
     } else {
       s.vline(lx, y, 3, dark).rect(lx - 2, y + 3, 5, 1, { c: PAL.paper[2], e: W[2], h: LV.leaf }).rect(lx - 3, y + 4, 7, 2, { c: PAL.paper[3], e: W[3], h: LV.leaf, g: GLOSS.glass });
     }
+    poolGlow(s, lx, y + 6, w * 0.65, h * 0.8, W[2], 0.5, clip);
     const px = lx > x + (w >> 1) ? x + 3 : x + w - 10;
     s.rect(px, y + 11, 7, 6, glow(W[0], 0.9, 0)).frame(px, y + 11, 7, 6, dark);
+    // one more thing in the half-light: a tall cabinet, a coat on a hook, a poster
+    const q2 = rnd.int(0, 3), ox = lx > x + (w >> 1) ? x + 1 : x + w - 8;
+    if (q2 === 0 && h > 20) s.rect(ox, y + h - 19, 7, 19, dark).vline(ox + (lx > ox ? 6 : 0), y + h - 19, 19, { e: dim(W[1], 0.4), atop: true });
+    else if (q2 === 1) s.rect(ox + 2, y + 8, 4, 10, { c: rnd.pick([M.canvasRed[0], M.canvasBlue[0], M.cloth[1]]), e: dim(W[0], 0.35), h: LV.leaf });
+    else if (q2 === 2 && w > 16) s.rect(x + (w >> 1) - 3, y + 4, 6, 8, { c: PAL.paper[1], e: dim(rnd.pick([W[1], PAL.winCool[1], PAL.winMagenta[0]]), 0.4), h: 0 });
     if (rnd.chance(0.6)) {
       const sx = x + rnd.int(1, Math.max(1, w - 12));
       s.hline(sx, y + h - dado - 3, 10, dark);
@@ -142,7 +152,7 @@ function paintRoom(s, x, y, w, h, state, rnd) {
 function roomCard(w, h, state, rnd) {
   const c = new Slab('room', w + 2 * CARD.mx, h + CARD.mt + CARD.mb);
   const W = GLOWS[ROOM_GLOW[state] || 'warm'];
-  c.s.rect(0, 0, c.w, c.h, glow(W[0], 0.85, 0));
+  c.s.rect(0, 0, c.w, c.h, glow(mix(W[0], PAL.coat[0], 0.3), 0.55, 0));
   c.s.rect(0, c.h - CARD.mb, c.w, CARD.mb, glow(W[1], 0.4, 0));
   paintRoom(c.s, CARD.mx, CARD.mt, w, h, state, rnd);
   return c.done();
@@ -295,20 +305,22 @@ export function paintWindow(b, x, y, w, h, o = {}) {
       folds(s, ix + iw - cw, iy, cw, ih, mats, rnd);
     }
   } else if (state === 'sheer') {
-    const mats = [dim(W[1], 0.85), dim(W[2], 0.8), dim(W[2], 0.98)].map((e, i) => ({ c: M.canvasCream[1 + i], e, h: LV.leaf, g: GLOSS.glass }));
+    const mats = [dim(W[1], 0.5), dim(W[2], 0.48), dim(W[2], 0.6)].map((e, i) => ({ c: M.canvasCream[1 + i], e, h: LV.leaf, g: GLOSS.glass }));
     folds(s, x, y, w, h, mats, rnd);
+    poolGlow(s, x + rnd.int(2, Math.max(2, w - 2)), y + h * rnd.range(0.3, 0.6), w * 0.45, h * 0.45, W[2], 0.5, [x, y, w, h]);     // the lamp behind the sheer
     if (rnd.chance(0.4)) s.clipped(x, y, w, h, () => bust(s, x + rnd.int(7, Math.max(7, w - 7)), y + h, { e: dim(W[0], 0.9), atop: true }));
     s.rect(x, y, w, 3, { e: dim(W[1], 0.7), atop: true });
   } else if (state === 'blind') {
     const open = rnd.chance(0.5) ? rnd.int(4, Math.max(4, h >> 2)) : 0;
-    const gapM = { c: PAL.paper[2], e: dim(W[2], 0.9), h: LV.leaf, g: GLOSS.glass };
+    const gapM = { c: PAL.paper[2], e: dim(W[2], 0.55), h: LV.leaf, g: GLOSS.glass };
     const slatM = { c: M.paintCream[2], e: dim(W[0], 0.7), h: LV.leaf, g: GLOSS.paint };
     for (let j = 0; j < h - open; j++) s.hline(x, y + j, w, j & 1 ? gapM : slatM);
     if (rnd.chance(0.6)) { const by = y + rnd.int(4, Math.max(4, h - open - 6)); const bx = x + rnd.int(2, Math.max(2, w - 9)); s.rect(bx, by, 6, 2, gapM); }
     s.vline(x + w - 3, y, h - open + 2, { c: M.paintCream[0], e: 0 });
+    poolGlow(s, x + rnd.int(2, Math.max(2, w - 2)), y + h * 0.4, w * 0.5, h * 0.5, W[2], 0.42, [x, y, w, h]);
   } else if (state === 'shade') {
     const cover = Math.round(h * rnd.range(0.4, 0.7));
-    s.rect(x, y, w, cover, { c: M.canvasCream[2], e: dim(W[1], 0.85), h: LV.leaf, g: GLOSS.cloth });
+    s.rect(x, y, w, cover, { c: M.canvasCream[2], e: dim(W[1], 0.55), h: LV.leaf, g: GLOSS.cloth });
     s.hline(x, y + cover - 1, w, { c: M.canvasCream[0], e: dim(W[0], 0.8) }).px(x + (w >> 1), y + cover, { c: M.canvasCream[0], e: 0, h: LV.leaf });
   } else if (state === 'litshutter') {
     s.rect(x, y, w, h, { c: G[0], h: LV.glass, e: 0 });

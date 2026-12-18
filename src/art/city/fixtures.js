@@ -44,6 +44,22 @@ export function windowSpill(s, x, y, w, h, hex, o = {}) {
 }
 
 /**
+ * A pool of light round (cx, cy), rx x ry, strongest at its centre: a lamp in a room seen through a window.
+ * @param {Surface} s @param {number} cx @param {number} cy @param {number} rx @param {number} ry @param {string} hex
+ * @param {number} k  strength at the centre @param {number[]} [clip]  [x, y, w, h]: only inside it
+ */
+export function poolGlow(s, cx, cy, rx, ry, hex, k, clip = null) {
+  const rgb = rgbOf(hex), c = clip || [0, 0, s.w, s.h];
+  const x0 = Math.max(0, c[0], Math.floor(cx - rx)), x1 = Math.min(s.w, c[0] + c[2], Math.ceil(cx + rx));
+  const y0 = Math.max(0, c[1], Math.floor(cy - ry)), y1 = Math.min(s.h, c[1] + c[3], Math.ceil(cy + ry));
+  for (let py = y0; py < y1; py++) for (let px = x0; px < x1; px++) {
+    const f = 1 - Math.hypot((px - cx) / Math.max(1, rx), (py - cy) / Math.max(1, ry));
+    if (f > 0) addGlow(s, px, py, rgb, k * f);
+  }
+  return s;
+}
+
+/**
  * A wash of coloured light over a rectangle, strongest on the side it comes from ('left' | 'right' | 'up' |
  * 'down' = from below), falling off with the square of the distance.
  * @param {Surface} s @param {number} x @param {number} y @param {number} w @param {number} h

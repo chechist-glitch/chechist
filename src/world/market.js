@@ -162,9 +162,9 @@ function strongest(piece, n, ok = () => true) {
 function haze(sd, rgb, k, kb, e) {
   // aerial perspective without flattening the row into one blue: two thirds of the old haze, the emission (windows,
   // neon) kept nearly whole, and low down the smog lit from below by the city (warm magenta) instead of the sky's blue
-  const H = sd.h, SMOG = [112, 54, 92];
+  const H = sd.h, SMOG = [96, 62, 82];
   for (let y = 0; y < H; y++) {
-    const v = y / Math.max(1, H - 1), t = (k + (kb - k) * v) * 0.66, g = v * v * v * 0.28;
+    const v = y / Math.max(1, H - 1), t = (k + (kb - k) * v) * 0.66, g = v * v * v * 0.18;
     let i = y * sd.w * 4;
     for (let x = 0; x < sd.w; x++, i += 4) {
       if (!sd.albedo[i + 3]) continue;
