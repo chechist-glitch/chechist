@@ -21,10 +21,10 @@ import { canvas, packSheet } from '../art/traffic/fleet.js';
 import { GLOSS } from '../art/palette.js';
 import { lifeFont } from './texts.js';
 import { createPlacer } from '../world/atlas.js';
-import { makeBollard, makeLampPost, makeVendingMachine, makePottedPlant, makeBench, makeRubbishPile, makeCrates, makeGasBottles, makeMenuBoard } from '../art/city/props.js';
+import { makeBollard, makeLampPost, makeTrafficLight, makeVendingMachine, makePottedPlant, makeBench, makeRubbishPile, makeCrates, makeGasBottles, makeMenuBoard } from '../art/city/props.js';
 import { makeNewsBox, makeBikeRack, makeCardboard } from '../world/clutter.js';
 import { makeScooter, makeBicycle } from '../art/city/vehicles.js';
-import { makeFgFoliage, makeFgRailing, makeFgMotorbike } from '../art/city/foreground.js';
+import { makeFgFoliage, makeFgRailing, makeFgMotorbike, makeFgCables } from '../art/city/foreground.js';
 import { P as parallax } from '../world/layout.js';
 
 const G = (k) => Math.round(GLOSS[k] * 255);
@@ -145,6 +145,8 @@ export function installFront(engine, info, opts = {}) {
   [[-300, 0], [-40, 1], [612, 2], [1440, 3], [1730, 4], [2200, 5], [2560, 6]].forEach(([X, s]) => placeKit(kerb, makeBollard(300 + s), X));
   for (const X of [250, 1260, 2080]) put(kerb, 'sign', X, { dz: -0.3 });
   for (const X of [720, 1900]) put(kerb, 'pole', X, { dz: 0.5 });
+  // traffic lights at the crossing of the road (the zebra of the asphalt at 600 .. 740) and further on
+  for (const [X, s, flip] of [[586, 421, false], [1640, 422, true]]) placeKit(kerb, makeTrafficLight(s, { state: s % 2 ? 'red' : 'green' }), X, { lights: true, prio: 0.9, flip, k: 1.1 });
   // lamps of the near kerb between the market's own (380, 1420): the near pavement gets its pools of light
   for (const [X, s] of [[930, 411], [2060, 412]]) placeKit(kerb, makeLampPost(s, { style: 'cobra' }), X, { lights: true, prio: 1.1 });
   // a roadworks corner: cones round an open trench, a barrier with its lamp
@@ -176,12 +178,11 @@ export function installFront(engine, info, opts = {}) {
   }
 
   // ---- the street's glow on the near pavement: soft lights over the road (the shopfronts and the neon across it,
-  //      bounced), BEHIND the things of the near pavement: their faces stay dark, their cut edges light up (the
+  //      bounced; shortened by the look like every light), BEHIND the things of the near pavement: their faces stay dark, their cut edges light up (the
   //      claroscuro of shaders/gbuffer.js), and a little of it reaches the slabs
   for (let X = -200, k = 0; X < 2800; X += 460, k++) {
     const l = budget.add(scene.addLight({ x: X, y: 70, z: -86, color: [[1.0, 0.55, 0.85], [0.55, 0.8, 1.0], [1.0, 0.75, 0.45]][k % 3], intensity: 0.55,
       radius: 300, size: 80, castShadow: false }), 0.8);
-    l.lookFree = true;
     lights.push(l);
   }
 
@@ -199,6 +200,9 @@ export function installFront(engine, info, opts = {}) {
   placeKit(near, makeFgMotorbike(602, { layer: 'fg1' }), 1880, { k: 0.7 / KIT });
   for (const [X, dz] of [[1150, 0], [1176, -0.2]]) put(near, 'cone', X, { dz });
   placeKit(near, makeCrates(603, { w: 50 }), 2410);
+  // cables with their lamps sagging across the top of the frame (the game's camera looks up: at this depth the frame
+  // reaches about y 250; they hang from a little below it)
+  for (const [X, s, n] of [[180, 611, 2], [1260, 612, 3], [2150, 613, 2]]) placeKit(near, makeFgCables(s, { w: 380, lamps: n, bare: s % 2 === 0, layer: 'fg1' }), X, { y: 214, k: 0.9 / KIT, lights: true, prio: 0.7 });
 
   // ---- the courier drone, low across the street, its light on the pavement
   const dr = band('front_drone', -236);
@@ -213,7 +217,7 @@ export function installFront(engine, info, opts = {}) {
 
   // ---- right in front of the lens
   const lens = band('front_lens', -268);
-  placeKit(lens, makeFgFoliage(701, { from: 'top', w: 160, h: 70, layer: 'fg2' }), 1500, { y: 210, k: 1 / KIT });
+  placeKit(lens, makeFgFoliage(701, { from: 'top', w: 160, h: 70, layer: 'fg2' }), 1500, { y: 182, k: 1 / KIT });
   placeKit(lens, makeFgRailing(702, { w: 220, style: 'pipes', layer: 'fg2' }), 2240, { k: 0.6 / KIT });
   placeKit(lens, makeCrates(703, { w: 40 }), 640);
 

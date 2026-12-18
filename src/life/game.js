@@ -8,7 +8,8 @@
 //     street    pigeons, cats, rats, litter, steam drifting past the lens, people passing in front of the camera
 // Left out on purpose: the rain (off in the game), the street crowd and the room people of installLife (the rooms are
 // dressed by src/life/dress.js), the market's smoke (the market has its own).
-// It emits 'vehicles' { vehicles } on game.bus once everything is placed (the destruction session takes them).
+// It emits 'vehicles' { vehicles } on game.bus once everything is placed (the destruction session takes them), and
+// a shot under the sight at a moving vehicle stops it ('vehicle-stopped').
 // URL ?vida=0 leaves it all out (to measure).
 
 import { createLightBudget } from './budget.js';
@@ -28,6 +29,14 @@ export function installGameLife(engine, info, game, opts = {}) {
   engine.scene.onUpdate(() => budget.update());
   if (game) {
     game.traffic = systems.traffic;
+    // a shot at a car: the sight only knows the targets of the destruction session (the lanes are not among them),
+    // so at each shot the vehicle under the sight stops ('vehicle-stopped': from then on its parts are targets)
+    if (game.aim && game.aim.pick && game.bus) {
+      const pick0 = game.aim.pick;
+      let last = null;
+      game.aim.pick = (x, y) => { last = [x, y]; return pick0(x, y); };
+      game.bus.on('shoot', () => { if (last) systems.traffic.hitAt(last[0], last[1]); });
+    }
     if (game.bus) game.bus.emit('vehicles', { vehicles: systems.traffic.vehicles });
   }
   return {

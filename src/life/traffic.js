@@ -196,6 +196,19 @@ export function installTraffic(engine, info, opts = {}) {
     for (const l of lights) budget.want(l, on);
     for (const p of plumes) p.enabled = on;
   }
-  return { set, vehicles, layers, stats: () => ({ vehicles: vehicles.length, fliers: fliers.length, lights: lights.length,
+  /** The nearest moving vehicle under a point of the canvas (css px): it stops (and the bus says so). */
+  function hitAt(cssX, cssY) {
+    if (!enabled) return null;
+    for (const v of vehicles.slice().sort((a, b) => a.layer.z - b.layer.z)) {
+      if (v.stopped) continue;
+      const P = engine.unproject(cssX, cssY, v.layer.z), b = v.bounds();
+      if (P.x < b.X0 || P.x > b.X1 || P.y < b.Y0 || P.y > b.Y1) continue;
+      v.stop();
+      if (bus) bus.emit('vehicle-stopped', { vehicle: v });
+      return v;
+    }
+    return null;
+  }
+  return { set, vehicles, layers, hitAt, stats: () => ({ vehicles: vehicles.length, fliers: fliers.length, lights: lights.length,
     parts: vehicles.reduce((a, v) => a + v.sprites.length, 0), atlas: `${fleet.sd.w}x${fleet.sd.h}`, stopped: vehicles.filter((v) => v.stopped).length, cpuMs: +cpuMs.toFixed(3) }) };
 }

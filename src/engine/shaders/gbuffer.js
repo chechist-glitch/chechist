@@ -331,7 +331,8 @@ void main() {
   // THE CUT EDGE of a flat card: a card has a thickness, and the texels along its outline are that cut, facing out
   // sideways. Their normal turns to the outline (4 alpha reads of the frame's own texels, outside the frame = air),
   // so a light behind or beside the card draws its outline (back light, claroscuro), and a flag in RT3.b carries the
-  // gain of that rim to the light pass (0.02 + gain / 40: still a FACE for every other reader of the flags).
+  // gain of that rim to the light pass (0.02 + gain / 40: still a FACE for every other reader of the flags). The cut
+  // is matte: a highlight on a one-texel sliver would sparkle as the camera moves (the sides of the volumes are too).
   float cutF = 0.0;
   if (u_cut > 0.0) {
     ivec2 c = ivec2(floor(tf)), lo = ivec2(v_frame.xy), hi = lo + ivec2(v_frame.zw) - 1;
@@ -343,7 +344,7 @@ void main() {
     float el = length(ed);
     if (el > 0.5) { nxy = ed / el * 0.93; cutF = 0.02 + min(u_cut, 4.0) / 40.0; }
   }
-  finish(alb, em, nxy, n.b, 0.0);
+  finish(alb, em, nxy, cutF > 0.0 ? 0.0 : n.b, 0.0);   // the cut is matte, like the sides of the volumes
   if (cutF > 0.0) o_depth.b = cutF * o_depth.a;
 #endif
 }`;
