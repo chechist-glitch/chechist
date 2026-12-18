@@ -25,6 +25,7 @@ import { hash2, valueNoise2, mix } from '../pix.js';
 import { FONT_TINY, FONT_SMALL, FONT_BOLD, toGlyphs } from '../font.js';
 import { Rng, Slab, dim, textSize } from './core.js';
 import { createSpriteData } from '../spritedata.js';
+import { washGlow } from './fixtures.js';
 
 const CLS = [
   { key: 'far', R: PAL.nightFar, FH: [3, 4], col: [3, 4], u: 1 },
@@ -236,9 +237,22 @@ const WTYPES = [
  * The face of one volume x .. x + w, rows yt .. yt + hh: cladding, a lit left face and a dark right edge, then the
  * storeys cut into zones (own cladding tone, window type, rhythm), each window in its own state.
  * o: { mood, lit (share of lit windows), lw (left face width), bare, round, hive, eK (emission gain) }
+ * Last, the neon of the street on it (as skyline.js): a coloured light down one edge, the city's glow at its foot.
  */
 function facade(s, x, yt, w, hh, T, r, D, out, o = {}) {
   if (w < 2 || hh < 2) return;
+  faceBody(s, x, yt, w, hh, T, r, D, out, o);
+  if (D === 0 || w < 6) return;
+  const lr = r.fork('wash'), eK = o.eK === undefined ? 1 : o.eK;
+  if (lr.chance(0.5)) {
+    const N = PAL[lr.pick(['neonCyan', 'neonMagenta', 'neonAmber', 'neonCyan'])], right = lr.chance(0.6), bw = Math.max(2, Math.round(w * 0.24));
+    washGlow(s, right ? x + w - bw : x, yt, bw, hh, N[2], (D === 2 ? 0.2 : 0.26) * eK, right ? 'right' : 'left');
+  }
+  const N = PAL[lr.pick(['neonAmber', 'neonAmber', 'neonMagenta'])];
+  washGlow(s, x, yt + hh - Math.round(hh * 0.3), w, Math.round(hh * 0.3), N[2], 0.15 * eK, 'down');
+}
+
+function faceBody(s, x, yt, w, hh, T, r, D, out, o) {
   const C = CLS[D], u = C.u;
   const lw = o.lw === undefined ? Math.max(1, Math.round(w * (D === 0 ? 0.1 : 0.13))) : o.lw;
   const body = T(1);
