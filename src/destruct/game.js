@@ -6,13 +6,12 @@
 // - registers the street (street.js) and parks three cars at the edge of the road; the debris land on the ground
 // - runs destruct.update ONCE per rendered frame (it wraps game.draw): the game steps at 120 Hz, up to 12 steps per
 //   frame, and the destruction budgets are per update
-// - BULLETS: the game's ray only knows the game's colliders, so on 'shoot' the same ray is marched over the
-//   destructible slabs near the walk plane (texels within 30 of its z: the market, the props against the facades,
-//   the kerb; 20 for buildings); the first solid texel before the game's own hit is struck when the tracer gets
-//   there (distance / tracer speed), and the game's own 'impact' of that shot is then ignored. Other 'impact's
-//   (crates, walls) go through.
-//   (The tracer itself still flies on to the game's hit: the weapon is the gameplay session's.)
-// - UNITS: game bullet energy 1 -> 30 here, game explode energy 3 -> 100 (a grenade)
+// - BULLETS: the game's ray only knows the game's colliders, so the bridge fills game.weapon.hitTest: the same ray
+//   marched over the destructible slabs near the walk plane (texels within 30 of its z: the market, the props
+//   against the facades, the kerb; 20 for buildings). The tracer stops on the first solid texel and the game's
+//   'impact' carries that Target (surface 'target'): only that slab is struck. Other 'impact's (crates, walls) hit
+//   whatever is there.
+// - UNITS: the game speaks those of src/destruct (a bullet 30, a grenade 100)
 // - EVENTS back to the bus: every explosion of the destruction (grenades, gas bottles, cars) as 'explode'
 //   { x, y, z, radius, energy, source: 'destruct' } (ignored by this bridge) and its shakes as 'shake' (0..1)
 // - GRENADES: an ability (game.abilities): G (keyboard) or Y (gamepad) throws one from the hand, low into the depth
@@ -21,12 +20,8 @@
 
 import { createDestruct, placeDestructible } from './index.js';
 import { makeSceneDestructible } from './street.js';
-import { raycast } from '../game/physics.js';
 import { makeCar } from '../art/city/vehicles.js';
 import { parallax } from '../constants.js';
-
-// the game already speaks destruct units (energy 30 = a bullet, 100 = a hand grenade), so nothing is rescaled
-const BULLET = 30, EXPLODE = 100;
 
 /**
  * @param {Object} engine
@@ -52,12 +47,10 @@ export function attachDestruction(engine, game, o = {}) {
   const GR = { energy: 150, radius: 80, fuse: 1.5, ...(o.grenade || {}) };
 
   // ---- one destruction update per rendered frame, on the game clock
-  const timers = [];
   let last = game.time;
   const draw = game.draw;
   game.draw = function () {
     const now = game.time;
-    for (let i = timers.length - 1; i >= 0; i--) if (timers[i].t <= now) { const fn = timers[i].fn; timers.splice(i, 1); fn(); }
     // one update per frame; a long gap (a capture that jumps ahead, a stall) is caught up in steps of 1/60 s
     let dt = Math.max(0, now - last);
     if (dt <= 1 / 30) destruct.update(dt);
@@ -72,26 +65,20 @@ export function attachDestruction(engine, game, o = {}) {
   bus.on('explode', (e) => {
     if (e.source === 'destruct') return;
     quiet++;
-    try { destruct.explode({ x: e.x, y: e.y, z: e.z || 0, radius: e.radius, energy: e.energy === undefined ? EXPLODE : e.energy }); } finally { quiet--; }
+    try { destruct.explode({ x: e.x, y: e.y, z: e.z || 0, radius: e.radius, energy: e.energy === undefined ? 100 : e.energy }); } finally { quiet--; }
   });
-  const skips = [];             // game impacts to ignore: shots that a destructible stopped first
+  const isTarget = (t) => !!t && typeof t === 'object' && typeof t.solidAt === 'function';
   bus.on('impact', (e) => {
-    const now = game.time;
-    const k = skips.findIndex((s) => Math.abs(s - now) < 0.05);
-    if (k >= 0) { skips.splice(k, 1); return; }
     const d = e.dir || [1, 0];
-    destruct.impact({ x: e.x, y: e.y, z: e.z || 0, dir: [d[0], d[1], 0], energy: e.energy || BULLET });
+    destruct.impact({ x: e.x, y: e.y, z: e.z || 0, dir: [d[0], d[1], 0], energy: e.energy === undefined ? 30 : e.energy, target: isTarget(e.target) ? e.target : undefined });
   });
-  bus.on('shoot', (e) => {
-    const T = game.weapon.tune, d = e.dir || [1, 0], z = e.z || 0;
-    const h = raycast(game.player.world, e.x, e.y, d[0], d[1], T.range);
-    const tGame = h ? h.t : T.range;
-    const hit = march(e.x, e.y, z, d[0], d[1], tGame);
-    if (!hit) return;
-    const now = game.time;
-    if (h) skips.push(now + tGame / T.speed);
-    timers.push({ t: now + hit.t / T.speed, fn: () => destruct.impact({ x: hit.x, y: hit.y, z: hit.z, dir: [d[0], d[1], 0], energy: T.energy || BULLET, target: hit.target }) });
-  });
+  // the bullets stop on what breaks (see the header)
+  if (game.weapon && 'hitTest' in game.weapon) {
+    game.weapon.hitTest = (x, y, z, dx, dy, maxT) => {
+      const h = march(x, y, z, dx, dy, maxT);
+      return h && { t: h.t, x: h.x, y: h.y, z: h.z, normal: [-dx, -dy], target: h.target };
+    };
+  }
 
   // ---- events: destruction -> game
   destruct.on('shake', (e) => { if (!quiet) bus.emit('shake', { strength: Math.min(1, e.strength) }); });

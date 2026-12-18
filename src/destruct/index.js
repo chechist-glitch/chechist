@@ -658,8 +658,15 @@ export function createDestruct(engine, opts = {}) {
     near.sort((a, b) => a.dz - b.dz);
     const job = { near, i: 0, X, Y, Z, R, E, isImpact, dir, any: false };
     if (deferred) { jobs.push(job); return true; }
+    // a hit now (a bullet): a big slab whose cells are not built yet (a wall behind a sign: ~20 ms) is left to a
+    // budgeted job of the next frames, the rest is hit at once
+    const later = near.filter((q) => !q.t.ready && q.t.fw * q.t.fh > 20000);
+    if (later.length) {
+      job.near = near.filter((q) => !later.includes(q));
+      jobs.push({ near: later, i: 0, X, Y, Z, R, E, isImpact, dir, any: false });
+    }
     runJob(job, Infinity);
-    return job.any;
+    return job.any || later.length > 0;
   }
 
   /** Work through a blast job, nearest slab first, until the time budget is spent. Returns true when done. */
