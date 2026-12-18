@@ -128,8 +128,8 @@ function levelsOf(tex, fr, step) {
 }
 
 /**
- * A reusable list of sprite instances + draw items (batches of consecutive instances that share a layer and the GL
- * textures - one texture, or one texture page of index.js - and ground / wall planes in between), in draw order.
+ * A reusable list of sprite instances + draw items (batches of consecutive instances that share a layer and a
+ * texture, and ground / wall planes in between), in draw order. Zero allocations once warmed up.
  */
 export class SpriteList {
   /** @param {WebGL2RenderingContext} gl */
@@ -200,9 +200,7 @@ export class SpriteList {
     const hw = F.halfW * cullScale + 2, hh = F.halfH * cullScale + 2;
     // farthest frame corner from the camera axis, in target px (drives the LOD of the stacks)
     const maxOff = Math.sqrt(F.halfW * F.halfW + (F.halfH + Math.abs(shiftY)) * (F.halfH + Math.abs(shiftY))) * pxPerRef;
-    // a batch = consecutive sprites whose textures are the same GL textures (one texture, or one texture page of
-    // index.js: then the frames carry the page offset tex.ox / tex.oy)
-    let curTex = null, curGL = null, curVol = false, start = this.count;
+    let curTex = null, curVol = false, start = this.count;
     for (let i = 0; i < n; i++) {
       const s = sprites[i];
       if (!s.visible || s.alpha <= 0) continue;
@@ -210,7 +208,6 @@ export class SpriteList {
       else if (mode === 1) { if (!(s.caster >= 0 && s.caster <= 3)) continue; }
       else if (s.blend === 'opaque') continue;
       const tex = s.tex;
-      if (tex._pack) tex._pack();                             // first time drawn: a small texture moves into a page
       const frames = tex._frames;
       let fi = s.frame | 0;
       if (fi < 0) fi = 0; else if (fi >= frames.length) fi = frames.length - 1;
@@ -260,9 +257,9 @@ export class SpriteList {
       if ((L * k0 > hw && L * k1 > hw) || (R * k0 < -hw && R * k1 < -hw)
         || (B * k0 - shiftY > hh && B * k1 - shiftY > hh) || (T * k0 - shiftY < -hh && T * k1 - shiftY < -hh)) continue;
 
-      if (tex.albedo !== curGL) {
+      if (tex !== curTex) {
         if (curTex && this.count > start) this._item(KIND_FLAT, layer, curTex, start, this.count - start, curVol);
-        curTex = tex; curGL = tex.albedo; curVol = false; start = this.count;
+        curTex = tex; curVol = false; start = this.count;
       }
       if ((this.count + nS) * INSTANCE_FLOATS > this.data.length) {
         let len = this.data.length * 2;
@@ -274,7 +271,7 @@ export class SpriteList {
       const d = this.data;
       const o = this.count * INSTANCE_FLOATS;
       d[o] = s.x; d[o + 1] = s.y; d[o + 2] = ax; d[o + 3] = ay;
-      d[o + 4] = fr.x + (tex.ox | 0); d[o + 5] = fr.y + (tex.oy | 0); d[o + 6] = fr.w; d[o + 7] = fr.h;
+      d[o + 4] = fr.x; d[o + 5] = fr.y; d[o + 6] = fr.w; d[o + 7] = fr.h;
       if (rot === 0) { d[o + 8] = 1; d[o + 9] = 0; } else { d[o + 8] = Math.cos(rot); d[o + 9] = Math.sin(rot); }
       d[o + 10] = s.flipX ? -sc : sc; d[o + 11] = 0;
       const tint = s.tint;

@@ -345,24 +345,11 @@ export function createRenderer(engine) {
    * @param {number} ndcY       ndc per reference px, y
    * @param {number} pxPerRef   target px per reference px
    */
-  // the textures and samplers of units 0..3 as drawList left them (a batch binds only what changed: most of the GL
-  // calls of a frame are these binds); unknown at the start of every drawList (other passes bind freely)
-  const boundTex = [null, null, null, null], boundSamp = [null, null, null, null];
-  let activeUnit = -1;
-  const bindU = (unit, tex, samp) => {
-    if (boundTex[unit] === tex && boundSamp[unit] === samp) return;
-    if (activeUnit !== unit) { gl.activeTexture(gl.TEXTURE0 + unit); activeUnit = unit; }
-    if (boundTex[unit] !== tex) { gl.bindTexture(gl.TEXTURE_2D, tex); boundTex[unit] = tex; }
-    if (boundSamp[unit] !== samp) { gl.bindSampler(unit, samp); boundSamp[unit] = samp; }
-  };
-  const forgetBinds = () => { for (let u = 0; u < 4; u++) { boundTex[u] = undefined; boundSamp[u] = undefined; } activeUnit = -1; };
-
   r.drawList = (list, mask, ndcX, ndcY, pxPerRef) => {
     const scene = engine.scene;
     const variant = mask ? 0 : F.variant;
     const vols = engine.volumes;
     let cur = null, curLayer = null, planeReady = false;
-    forgetBinds();
     for (let i = 0; i < list.items; i++) {
       const kind = list.kind[i];
       const tex = list.tex[i];
@@ -382,9 +369,9 @@ export function createRenderer(engine) {
           const pl = CAM_D / (CAM_D + layer.z);
           p.f4('u_layer', F.camX * pl, F.camY * pl, layer.z, layer.lit ? 1 : 0);
         }
-        bindU(0, tex.albedo, null);
-        if (!mask) { bindU(1, tex.normal, null); bindU(2, tex.emissive, null); }
-        if (vol) bindU(3, tex.reliefMap, null);
+        glx.bindTex(0, tex.albedo);
+        if (!mask) { glx.bindTex(1, tex.normal); glx.bindTex(2, tex.emissive); }
+        if (vol) glx.bindTex(3, tex.reliefMap);
         list.drawBatch(i);
         glx.drawCalls++;
       } else {
@@ -394,7 +381,7 @@ export function createRenderer(engine) {
           cur = p; p.use();
           if (!planeReady) { r.setFrameUniforms(p); planeReady = true; }
         }
-        if (!tex._mips) { tex.ensureMips(); forgetBinds(); }         // (it binds the maps to make their mipmaps)
+        tex.ensureMips();
         const sx = tex.w / g.tileW;
         if (kind === KIND_GROUND) {
           p.f3('u_origin', g.x0, g.y, g.z0);
@@ -418,9 +405,9 @@ export function createRenderer(engine) {
           p.f2('u_ripple', 0, 7);
         }
         p.v3('u_tint', g.tint);
-        bindU(0, tex.albedo, r.tileSampler);
-        bindU(1, tex.normal, r.tileSampler);
-        bindU(2, tex.emissive, r.tileSampler);
+        glx.bindTex(0, tex.albedo, r.tileSampler);
+        glx.bindTex(1, tex.normal, r.tileSampler);
+        glx.bindTex(2, tex.emissive, r.tileSampler);
         gl.bindVertexArray(r.planeVao);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         glx.drawCalls++;
@@ -543,7 +530,6 @@ export function createRenderer(engine) {
     const shadows = q.shadows !== false;
     const cSteps = shadows && q.contactShadows !== false ? Math.min(32, Math.max(0, q.contactSteps | 0)) : 0;
     lp.f4('u_contact', cSteps, q.contactLength || 24, q.contactThickness || 12, q.contactStrength === undefined ? 0.8 : q.contactStrength);
-    lp.f1('u_trace', q.name === 'high' && (post.tracedShadows === undefined || post.tracedShadows > 0) ? 1 : 0);   // ssr.js / lighting.js
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE);

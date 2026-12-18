@@ -36,9 +36,6 @@
 //                      in a worker; loader=demo: only the loading screen, the load faked (demo:0.47 frozen at 47 %);
 //                      loaderDebug=1: window.__loader tells its state and frame rate (scripted captures)
 //   options=0          no options menu (src/ui/options.js; Esc opens it)
-//   formato=16:9|2.39:1|16:10|libre   res=540|720|900|1080|1440|0 (0 = native)   escalado=fsr|bicubic   nitidez=0..1
-//                      the display (src/engine/display.js; default 16:9, 900p, FSR 1; manual=1: libre and native)
-//   auto=0             no autoQuality (the internal resolution never drops by itself)
 //
 // window.__azahar = { engine, game, info, at(t) } ; at(t) advances the simulation to time t (never backwards),
 // draws that frame and returns engine.stats. window.__ready = true after the first frame (and once the loading screen
@@ -46,8 +43,7 @@
 //
 // Playable single-file build:  node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html --out dist/play.html
 
-import { createEngine } from '../engine/index.js';
-import { attachDisplay } from '../engine/display.js';
+import { createEngine, clampAspect } from '../engine/index.js';
 import { marketSteps } from '../world/market.js';
 import { createGame } from '../game/game.js';
 import { makeRoom } from '../art/city/interiors.js';
@@ -242,19 +238,9 @@ async function load(params, num, loader, at) {
   };
   await at(0.912, 'dress');
   const dress = attachDress(engine, game);      // the rooms dressed: things, life, light (src/life/dress.js)
-  // the display (src/engine/display.js): 16:9 letterboxed, a fixed internal resolution upscaled to the screen (FSR 1),
-  // F11 full screen; captures (manual=1) keep the free window at native resolution unless the URL says otherwise
-  const manual = params.get('manual') === '1';
-  const display = attachDisplay(engine, canvas, {
-    format: params.get('formato') || (manual ? 'libre' : undefined),
-    height: params.has('res') ? num('res', 900) : (manual ? 0 : undefined),
-    upscaler: params.get('escalado') || undefined,
-    sharpness: params.has('nitidez') ? num('nitidez', 0.5) : undefined,
-    button: !manual && params.get('ui') !== '0',
-  });
   // the options menu (src/ui/options.js): the saved settings apply now, before the GPU warm-up; Esc once the game runs
   // (options=0: none; manual=1: the saved settings are not read, the captures stay the same)
-  const options = params.get('options') === '0' ? null : createOptions(engine, game, { storage: params.get('manual') !== '1', display });
+  const options = params.get('options') === '0' ? null : createOptions(engine, game, { storage: params.get('manual') !== '1' });
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
   if (script && PICKS[script]) {
@@ -265,8 +251,20 @@ async function load(params, num, loader, at) {
     if (e.code === 'KeyT') { const p = game.player; game.weapon.explode(p.x + p.facing * 60, 20); }
   });
 
+  function layout() {
+    const ww = window.innerWidth, wh = window.innerHeight;
+    const aspect = clampAspect(ww / wh);
+    let w = ww, h = Math.round(ww / aspect);
+    if (h > wh) { h = wh; w = Math.round(wh * aspect); }
+    canvas.style.left = Math.floor((ww - w) / 2) + 'px';
+    canvas.style.top = Math.floor((wh - h) / 2) + 'px';
+    engine.resize(w, h, window.devicePixelRatio || 1);
+  }
+  layout();
+  window.addEventListener('resize', layout);
+
   window.__azahar = {
-    engine, game, info, destruct, powers, gear, dress, options, display,
+    engine, game, info, destruct, powers, gear, dress, options,
     /** draw calls / lonchas / CPU ms the player (puppet + shots + fill light) adds to the current frame */
     cost() {
       game.draw();
@@ -303,9 +301,6 @@ async function load(params, num, loader, at) {
   console.log(`[play] ${s.width}x${s.height} drawCalls=${s.drawCalls} sprites=${s.sprites} lonchas=${s.lonchas} lights=${s.lights} cpuMs=${s.frameMs.toFixed(2)} glError=${engine.gl.getError()}`);
   const go = () => {
     game.start();
-    // autoQuality (src/engine/index.js): from here on, the internal resolution drops by itself where a machine does
-    // not reach 60 fps (auto=0: never)
-    engine.autoQuality = params.get('auto') !== '0';
     if (hud.parentNode) setInterval(() => {
       const st = engine.stats, p = game.player;
       hud.textContent = `${st.width}x${st.height} cpu ${st.frameMs.toFixed(1)} ms draws ${st.drawCalls} lonchas ${st.lonchas} lights ${st.lights} | ${p.state} x ${p.x.toFixed(0)} ${game.rooms.phase}`;
