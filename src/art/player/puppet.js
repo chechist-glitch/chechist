@@ -1,6 +1,7 @@
-// AZAHAR art - player: the PUPPET. The character as a LIVE SKELETON, redrawn as pixel art every time it moves: the
-// same eight flat layers as the sheet (character.js PARTS: lonchas with whole height levels), but drawn from a pose
-// that has physics in it instead of a stored frame.
+// AZAHAR art - player: the PUPPET. The character as a LIVE SKELETON, redrawn as pixel art every time it moves: a
+// small 3D model of rounded pieces on the skeleton (volume.js) CUT INTO THIN SLICES in depth - one flat card per
+// slice, at its own depth (sprite stacking: the volume shows when the camera orbits, tilts and zooms) - drawn from a
+// pose that has physics in it instead of a stored frame.
 //
 //   key pose    what the controller asks for (player.js p.state / p.anim -> poses.js), at a continuous phase: gait
 //               cycles and flips are sampled anywhere, keyed clips are blended between their frames
@@ -21,11 +22,11 @@
 // update(p, t), snapshot(), place(alpha), muzzle(p), shoulder(p). The simulation (update) runs in fixed steps, so
 // scripted captures stay deterministic (the breeze is a function of time).
 
-import { Cel } from './raster.js';
+import { shade } from './raster.js';
+import { piecesOf, sliceInto, VOLUME, MATS } from './volume.js';
 import { poseOf, CLIPS, SCALE } from './poses.js';
-import { skeleton, drawPart, PARTS, PART_DZ, muzzleOf } from './character.js';
-import { createSpriteData, RELIEF_SCALE } from '../spritedata.js';
-import { levelNormals } from '../city/core.js';
+import { skeleton, muzzleOf } from './character.js';
+import { createSpriteData } from '../spritedata.js';
 import { CAM_D } from '../../constants.js';
 
 const CW = 80, CH = 82, OX = 40, OY = 74;          // one part's cel: the feet at texel (OX, OY)
@@ -45,7 +46,8 @@ export const PUPPET_TUNING = {
   wind: 0.18,          // breeze on the coat and the scarf
   snap: 0.62,          // hysteresis of the texel grid (texels)
   cliff: 3, rim: 3,    // normals: how steep a level edge and the silhouette tilt (the engine's rim light lives there)
-  gap: 0.7,            // air between the cards of every part (sprite.gap: the kit's exploded drawing)
+  fps: 24,             // new drawings a second at most (the root still moves every frame)
+  zSpread: 1.1,        // world px of depth between two slices, in texels of depth (1 = touching cards)
   // light: a faint eye light (the scene's neons carve the figure), and its own small lights that light around it
   fill: 0.3, fillRadius: 70, visor: [0.35, 0.9, 1.0, 0.7, 46], led: [1.0, 0.3, 0.85, 0.5, 30],   // r, g, b, intensity, radius
   // the rim rig: the two scene lights that weigh most where the player stands lend their colour to two kickers
@@ -112,14 +114,18 @@ const S0 = (x = 0) => ({ x, v: 0 });
 export function createPuppet(engine, o = {}) {
   const T = { ...PUPPET_TUNING, ...(o.tune || {}) };
   // the texture: one cel per part side by side, redrawn in place
-  const atlas = createSpriteData(CW * PARTS.length, CH);
-  atlas.frames = PARTS.map((_, k) => ({ x: k * CW, y: 0, w: CW, h: CH, ax: OX, ay: CH - OY }));
-  atlas.relief = { scale: RELIEF_SCALE, max: 0 };
+  const NS = VOLUME.NZ, COLS = 8, ROWS = Math.ceil(NS / COLS);
+  const fxy = (k) => [(k % COLS) * CW, Math.floor(k / COLS) * CH];
+  const atlas = createSpriteData(CW * COLS, CH * ROWS);
+  atlas.frames = Array.from({ length: NS }, (_, k) => ({ x: fxy(k)[0], y: fxy(k)[1], w: CW, h: CH, ax: OX, ay: CH - OY }));
+  // (no relief: every slice is one flat card - the stack of cards is the volume)
   atlas.meta = { kind: 'player' };
   const tex = engine.createTexture(atlas);
   const layer = engine.scene.addLayer({ name: 'player', z: o.z || 0, lit: true });
-  const sprites = PARTS.map((part, k) => layer.add(tex, { dz: PART_DZ[part], order: k, caster: 0, frame: k }));
-  for (const [k, s] of sprites.entries()) { s.frame = k; s.gap = T.gap; }
+  // slice k sits at its depth (back first): dz = -(depth of the slice) (+ dz = away from the camera)
+  const sliceZ = (k) => VOLUME.Z0 + (k + 0.5) * VOLUME.DZ;
+  const sprites = Array.from({ length: NS }, (_, k) => layer.add(tex, { dz: -sliceZ(k) * SCALE * T.zSpread, order: k, caster: 0, frame: k }));
+  for (const [k, s] of sprites.entries()) s.frame = k;
   const fill = engine.scene.addLight({ type: 'point', color: [0.62, 0.74, 1.0], intensity: o.fill === undefined ? T.fill : o.fill, radius: T.fillRadius, size: 10, castShadow: false, rim: 1.6 });
   fill._noDim = true;
   const kick = [0, 1].map(() => {
@@ -147,15 +153,33 @@ export function createPuppet(engine, o = {}) {
     L._noDim = true; L.lookFree = true;
     return L;
   });
-  const cels = PARTS.map(() => new Cel(CW, CH, OX, OY, SCALE));
-  const scratch = createSpriteData(CW, CH), lv = new Float32Array(CW * CH), union = new Uint8Array(CW * CH);
-  const partKeys = PARTS.map(() => ''), boxes = PARTS.map(() => null);   // what each part's cel shows, where
+  // the slices: a material id per texel (0 = empty), on a grid padded by one texel all round (neighbours by index),
+  // and the painted box of each
+  const PW = CW + 2, PWH = PW * (CH + 2), ids = new Uint8Array(NS * PWH), sbb = Array.from({ length: NS }, () => [CW, CH, -1, -1]);
+  const putId = (k, i, m) => {
+    const x = i % CW, y = (i - x) / CW, b = sbb[k];
+    ids[k * PWH + (y + 1) * PW + x + 1] = m;
+    if (x < b[0]) b[0] = x; if (x > b[2]) b[2] = x; if (y < b[1]) b[1] = y; if (y > b[3]) b[3] = y;
+  };
+  const matTab = [];
+  const matFor = (m, k) => matTab[m * 64 + k] || (matTab[m * 64 + k] = sliceMat(m, k));
+  // the materials of the slices, a little lighter towards the front (cached by material and slice)
+  const matOf = new Map();
+  const sliceMat = (m, k) => {
+    const key = m * 64 + k;
+    let q = matOf.get(key);
+    if (!q) { q = shade(MATS[m], 0.8 + 0.3 * k / Math.max(1, NS - 1), { lv: 1 }); matOf.set(key, q); }
+    return q;
+  };
+  const union = new Uint8Array((CW + 2) * (CH + 2));
+  let drawKey = '';
+  const boxes = Array.from({ length: NS }, () => null);   // where each slice's cel is painted in the atlas
 
   // live state: the springs (design units), the last body velocity, the snapped pose last drawn
   const sp = {
     hipX: S0(), hipY: S0(36), lean: S0(0.04), head: S0(), fsh: S0(), fel: S0(), bsh: S0(), bel: S0(),
     ffx: S0(4.5), ffy: S0(), bfx: S0(-4.5), bfy: S0(),
-    flare: S0(0.1), lift: S0(), sway: S0(), scarf: S0(0.2), hairX: S0(), hairY: S0(), antenna: S0(), kick: S0(), shove: S0(),
+    flare: S0(0.1), lift: S0(), sway: S0(), scarf: S0(0.2), hairX: S0(), hairY: S0(), antenna: S0(), kick: S0(), shove: S0(), charm: S0(),
   };
   const snapped = {}, last = { vx: 0, vy: 0, t: null, landT: -1 };
   let K = null, KA = null, drawn = null, busOn = null, aimAng = 0, drawnT = -1, aimSk = null, handsBusy = false;
@@ -248,7 +272,8 @@ export function createPuppet(engine, o = {}) {
     const drop = Math.min(0, feet.front[1], feet.back[1]) * 0.6;
     // the cloth and the springs have their reach: past it they would tear the drawing apart
     coat.flare = clamp(coat.flare, -0.6, 1.25); coat.lift = clamp(coat.lift, -7, 9); coat.sway = clamp(coat.sway, -2.5, 2.5);
-    const L = { ...P, hip: [hx, hy + drop], lean, head, arms, coat, scarf: clamp(scarf, -0.5, 1.35), hair: [clamp(hair[0], -3, 3), clamp(hair[1], -2.5, 2.5)], feet };
+    const charm = clamp(spring(sp.charm, 0, [2.6, 0.22], dt, -ax * 0.012 + (air ? 0 : 0)), -1, 1);
+    const L = { ...P, hip: [hx, hy + drop], lean, head, arms, coat, scarf: clamp(scarf, -0.5, 1.35), hair: [clamp(hair[0], -3, 3), clamp(hair[1], -2.5, 2.5)], feet, charm };
     L.antennaBend = clamp(antenna, -1.1, 1.1);
     // aim: the arms turn to player.aimLocal (up +), the head follows a little
     const aiming = p.aim < p.tune.aimHold && CLIPS[clip].aim !== false;
@@ -261,43 +286,11 @@ export function createPuppet(engine, o = {}) {
     return L;
   }
 
-  /** neon cut-outs: silhouette texels whose outward side faces a rim light take its colour (glow + a lighter tone) */
-  function paintRim(cel, rims) {
-    if (!rims.length) return;
-    const { w, h, c, e, noOl } = cel, [bx0, by0, bx1, by1] = cel.bb, hits = [];
-    const empty = (x, y) => x < 0 || y < 0 || x >= w || y >= h || !union[y * w + x];     // outside the whole figure
-    for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
-      const i = y * w + x;
-      if (!c[i * 4 + 3] || noOl[i]) continue;
-      let nx = 0, ny = 0;
-      for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) if ((j || k) && empty(x + k, y + j)) { nx += k; ny -= j; }
-      const nl = Math.hypot(nx, ny);
-      if (!nl) continue;
-      nx /= nl; ny /= nl;
-      let r = 0, g = 0, b = 0, lit = 0;
-      for (const q of rims) {
-        const d = nx * q.dx + ny * q.dy - T.rimMin;
-        if (d <= 0) continue;
-        const s = d / (1 - T.rimMin) * q.k;
-        r += q.c[0] * s; g += q.c[1] * s; b += q.c[2] * s; lit = Math.max(lit, s);
-      }
-      if (lit > 0) hits.push(i, r, g, b, lit);
-    }
-    for (let q = 0; q < hits.length; q += 5) {
-      const i = hits[q], r = hits[q + 1], g = hits[q + 2], b = hits[q + 3], lit = hits[q + 4];
-      e[i * 3] = Math.min(255, e[i * 3] + r * 255 * T.rimGlow); e[i * 3 + 1] = Math.min(255, e[i * 3 + 1] + g * 255 * T.rimGlow); e[i * 3 + 2] = Math.min(255, e[i * 3 + 2] + b * 255 * T.rimGlow);
-      const m = T.rimLight * lit;
-      c[i * 4] = Math.min(255, c[i * 4] + (r / Math.max(lit, 1e-3) * 255 - c[i * 4]) * m);
-      c[i * 4 + 1] = Math.min(255, c[i * 4 + 1] + (g / Math.max(lit, 1e-3) * 255 - c[i * 4 + 1]) * m);
-      c[i * 4 + 2] = Math.min(255, c[i * 4 + 2] + (b / Math.max(lit, 1e-3) * 255 - c[i * 4 + 2]) * m);
-    }
-  }
-
-  /** snap the live pose to the texel grid (hysteresis) and redraw the parts if it changed */
+  /** snap the live pose to the texel grid (hysteresis) and redraw the slices if it changed */
   function redraw() {
     if (!drawn) return;
-    // pixel art moves on its own beat: at most 30 new drawings a second
-    if (drawnT >= 0 && last.t - drawnT < 1 / 30 - 1e-6) return;
+    // pixel art moves on its own beat: at most T.fps new drawings a second
+    if (drawnT >= 0 && last.t - drawnT < 1 / T.fps - 1e-6) return;
     drawnT = last.t;
     const L = drawn, g = 1 / SCALE;              // one texel in design px
     const D = {
@@ -307,7 +300,7 @@ export function createPuppet(engine, o = {}) {
       feet: { front: [snap('ffx', L.feet.front[0], g), snap('ffy', L.feet.front[1], g)], back: [snap('bfx', L.feet.back[0], g), snap('bfy', L.feet.back[1], g)] },
       coat: { flare: snap('fl', L.coat.flare, 0.04), lift: snap('li', L.coat.lift, g * 0.7), sway: snap('sw', L.coat.sway, 0.3) },
       scarf: snap('sc', L.scarf, 0.05), hair: [snap('hrx', L.hair[0], g * 0.7), snap('hry', L.hair[1], g * 0.7)],
-      spin: L.spin ? snap('spin', L.spin, Math.PI / 32) : 0,
+      spin: L.spin ? snap('spin', L.spin, Math.PI / 32) : 0, charm: snap('ch', L.charm || 0, 0.12),
     };
     if (L.hands) D.hands = Object.fromEntries(Object.entries(L.hands).map(([k, v]) => [k, [snap('h' + k + 'x', v[0], g), snap('h' + k + 'y', v[1], g)]]));
     const ab = snap('ant', L.antennaBend, 0.1), am = av.aim ? snap('aim', aimAng, 0.03) : 0;
@@ -316,82 +309,88 @@ export function createPuppet(engine, o = {}) {
       const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 8)) * (Math.PI / 8);
       return { dx: Math.cos(a), dy: Math.sin(a), c: L.color.map((v) => Math.round(v * 8) / 8), k: Math.round(Math.min(1, q.w * T.rimPaint) * 8) / 8 };
     });
-    const common = JSON.stringify([D.hip, D.lean, D.spin, rims]);
-    const partKey = {
-      backArm: [D.arms.back, D.hands, av.aim, am], frontArm: [D.arms.front, D.hands, av.aim, am], gun: [D.arms.front, D.hands, av.aim, am, D.sling],
-      backLeg: [D.feet.back, D.tilt.back], frontLeg: [D.feet.front, D.tilt.front], pack: [ab], body: [D.head, D.hair], coat: [D.coat, D.scarf],
-    };
-    const keys = PARTS.map((part) => common + JSON.stringify(partKey[part]));
-    if (keys.every((k, i) => k === partKeys[i])) return;
+    const key = JSON.stringify([D.hip, D.lean, D.spin, D.head, D.arms, D.feet, D.tilt, D.coat, D.scarf, D.hair, D.hands, D.charm, D.sling, ab, av.aim, am, rims]);
+    if (key === drawKey) return;
+    drawKey = key;
     K = skeleton(D, false); K.antenna = ab;
     KA = av.aim ? skeleton(D, true, am) : null;
     if (KA) KA.antenna = ab;
-    let top = atlas.relief.max;
+
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
-    // draw the parts that changed, then the figure's whole silhouette (all the cels), then the neon cut-outs on it
-    const changed = [];
-    for (let k = 0; k < PARTS.length; k++) {
-      if (keys[k] === partKeys[k]) continue;
-      partKeys[k] = keys[k];
-      const cel = cels[k].clear();
-      cel.spin(D.spin || 0, ...(D.pivot || [0, 0]));
-      drawPart(cel, PARTS[k], K, D, KA);
-      cel.rot = null;
-      cel.edges();
-      cel.outline(0.55);
-      changed.push(k);
+    // cut the pieces into the slices (material ids), then one pass per slice: colour lighter towards the front, the
+    // card's lit / shaded edges, the neon cut-outs on the whole figure's outline, the normals of a flat card
+    const q0 = performance.now();
+    for (let k = 0; k < NS; k++) {
+      const b = sbb[k], base = k * PWH;
+      if (b[2] >= b[0]) for (let y = b[1]; y <= b[3]; y++) ids.fill(0, base + (y + 1) * PW + b[0] + 1, base + (y + 1) * PW + b[2] + 2);
+      b[0] = CW; b[1] = CH; b[2] = -1; b[3] = -1;
     }
-    if (rims.length) {
-      union.fill(0);
-      for (const cl of cels) {
-        const [x0, y0, x1, y1] = cl.bb;
-        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (cl.c[(y * CW + x) * 4 + 3]) union[y * CW + x] = 1;
-      }
-      for (const k of changed) paintRim(cels[k], rims);
+    sliceInto(piecesOf(K, KA || K, D), { ox: OX, oy: OY, w: CW, h: CH, s: SCALE }, putId, D.spin ? { a: D.spin, px: (D.pivot || [0, 0])[0], py: (D.pivot || [0, 0])[1] } : null);
+    const q1 = performance.now(); av.prof.slice += q1 - q0;
+    union.fill(0);
+    for (let k = 0; k < NS; k++) {
+      const b = sbb[k], base = k * PWH;
+      if (b[2] < b[0]) continue;
+      for (let y = b[1]; y <= b[3]; y++) for (let x = b[0], o = (y + 1) * PW + x + 1; x <= b[2]; x++, o++) if (ids[base + o]) union[o] = 1;
     }
-    for (const k of changed) {
-      const cel = cels[k];
-      // relight this part's painted box (plus a rim) in a compact scratch SpriteData
-      const [bx0, by0, bx1, by1] = cel.bb, ok = bx1 >= bx0;
-      const X0 = ok ? Math.max(0, bx0 - 1) : 0, Y0 = ok ? Math.max(0, by0 - 1) : 0;
-      const bw = ok ? Math.min(CW - 1, bx1 + 1) - X0 + 1 : 0, bh = ok ? Math.min(CH - 1, by1 + 1) - Y0 + 1 : 0;
-      // clear what the part left in the atlas last time, then write the new box
-      const old = boxes[k];
+    const A = atlas.albedo, Nm = atlas.normal, Em = atlas.emissive, AW = atlas.w, nr = rims.length;
+    const rimK = T.rim / 8;
+    for (let k = 0; k < NS; k++) {
+      const b = sbb[k], base = k * PWH, [FX, FY] = fxy(k), old = boxes[k];
+      // clear what the slice left in the atlas last time
       if (old) for (let y = old[1]; y < old[1] + old[3]; y++) {
-        const di = (y * atlas.w + k * CW + old[0]) * 4;
-        atlas.albedo.fill(0, di, di + old[2] * 4); atlas.emissive.fill(0, di, di + old[2] * 4);
-        for (let x = 0; x < old[2]; x++) { atlas.normal[di + x * 4] = 128; atlas.normal[di + x * 4 + 1] = 128; atlas.normal[di + x * 4 + 2] = 0; atlas.normal[di + x * 4 + 3] = 0; }
+        const di = ((FY + y) * AW + FX + old[0]) * 4;
+        A.fill(0, di, di + old[2] * 4); Em.fill(0, di, di + old[2] * 4);
+        for (let x = 0; x < old[2]; x++) { Nm[di + x * 4] = 128; Nm[di + x * 4 + 1] = 128; Nm[di + x * 4 + 2] = 0; }
       }
-      const dirty = old ? [Math.min(old[0], X0), Math.min(old[1], Y0), Math.max(old[0] + old[2], X0 + bw), Math.max(old[1] + old[3], Y0 + bh)] : [X0, Y0, X0 + bw, Y0 + bh];
-      boxes[k] = bw ? [X0, Y0, bw, bh] : null;
-      if (bw) {
-        const n = bw * bh, C = { w: bw, h: bh, albedo: scratch.albedo.subarray(0, n * 4), normal: scratch.normal.subarray(0, n * 4), emissive: scratch.emissive.subarray(0, n * 4) };
-        const H = lv.subarray(0, n);
-        for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
-          const j = y * bw + x, i = (Y0 + y) * CW + X0 + x;
-          C.normal[j * 4] = 128; C.normal[j * 4 + 1] = 128; C.normal[j * 4 + 2] = cel.g[i]; C.normal[j * 4 + 3] = 255;
-          C.emissive[j * 4 + 3] = 255;
-          if (!cel.c[i * 4 + 3]) { C.albedo[j * 4 + 3] = 0; C.emissive[j * 4] = C.emissive[j * 4 + 1] = C.emissive[j * 4 + 2] = 0; H[j] = 0; continue; }
-          C.albedo[j * 4] = cel.c[i * 4]; C.albedo[j * 4 + 1] = cel.c[i * 4 + 1]; C.albedo[j * 4 + 2] = cel.c[i * 4 + 2]; C.albedo[j * 4 + 3] = 255;
-          C.emissive[j * 4] = cel.e[i * 3]; C.emissive[j * 4 + 1] = cel.e[i * 3 + 1]; C.emissive[j * 4 + 2] = cel.e[i * 3 + 2];
-          H[j] = cel.lv[i];
-        }
-        levelNormals(C, H, { cliff: T.cliff, rim: T.rim });   // steep edges and silhouette: the neon behind carves them (rim)
-        for (let y = 0; y < bh; y++) {
-          const di = ((Y0 + y) * atlas.w + k * CW + X0) * 4;
-          for (let x = 0; x < bw; x++) {
-            const j = y * bw + x, a = C.albedo[j * 4 + 3] ? Math.min(255, Math.round(H[j] / RELIEF_SCALE)) : 0;
-            C.normal[j * 4 + 3] = a;
-            if (a * RELIEF_SCALE > top) top = a * RELIEF_SCALE;
+      const ok = b[2] >= b[0];
+      const X0 = ok ? b[0] : 0, Y0 = ok ? b[1] : 0, X1 = ok ? b[2] : -1, Y1 = ok ? b[3] : -1;
+      for (let y = Y0; y <= Y1; y++) {
+        let o = base + (y + 1) * PW + X0 + 1, u = (y + 1) * PW + X0 + 1, di = ((FY + y) * AW + FX + X0) * 4;
+        for (let x = X0; x <= X1; x++, o++, u++, di += 4) {
+          const m = ids[o];
+          if (!m) continue;
+          const M = matFor(m, k);
+          const up = ids[o - PW] === 0, dn = ids[o + PW] === 0, lf = ids[o - 1] === 0, rt = ids[o + 1] === 0;
+          const ul = ids[o - PW - 1] === 0, ur = ids[o - PW + 1] === 0, dl = ids[o + PW - 1] === 0, dr = ids[o + PW + 1] === 0;
+          let f = 1;
+          if (M.ol !== false) { if (up) f *= 1.22; else if (dn) f *= 0.74; if (lf) f *= 1.08; else if (rt) f *= 0.88; }
+          let r = M.c[0] * f, g = M.c[1] * f, bl = M.c[2] * f;
+          let er = M.e ? M.e[0] : 0, eg = M.e ? M.e[1] : 0, eb = M.e ? M.e[2] : 0;
+          // neon cut-outs on the whole figure's outline, on the side facing a rim light
+          if (nr && M.ol !== false) {
+            const nx = (union[u + 1] ? 0 : 2) - (union[u - 1] ? 0 : 2) + (union[u - PW + 1] ? 0 : 1) + (union[u + PW + 1] ? 0 : 1) - (union[u - PW - 1] ? 0 : 1) - (union[u + PW - 1] ? 0 : 1);
+            const ny = (union[u - PW] ? 0 : 2) - (union[u + PW] ? 0 : 2) + (union[u - PW - 1] ? 0 : 1) + (union[u - PW + 1] ? 0 : 1) - (union[u + PW - 1] ? 0 : 1) - (union[u + PW + 1] ? 0 : 1);
+            if (nx || ny) {
+              const nl = Math.hypot(nx, ny), ux = nx / nl, uy = ny / nl;
+              for (let q2 = 0; q2 < nr; q2++) {
+                const q = rims[q2], d = ux * q.dx + uy * q.dy - T.rimMin;
+                if (d <= 0) continue;
+                const w = d / (1 - T.rimMin) * q.k, gl = 255 * T.rimGlow * w, li = T.rimLight * w;
+                er += q.c[0] * gl; eg += q.c[1] * gl; eb += q.c[2] * gl;
+                r += (q.c[0] * 255 - r) * li; g += (q.c[1] * 255 - g) * li; bl += (q.c[2] * 255 - bl) * li;
+              }
+            }
           }
-          atlas.albedo.set(C.albedo.subarray(y * bw * 4, (y + 1) * bw * 4), di);
-          atlas.normal.set(C.normal.subarray(y * bw * 4, (y + 1) * bw * 4), di);
-          atlas.emissive.set(C.emissive.subarray(y * bw * 4, (y + 1) * bw * 4), di);
+          A[di] = r > 255 ? 255 : r; A[di + 1] = g > 255 ? 255 : g; A[di + 2] = bl > 255 ? 255 : bl; A[di + 3] = 255;
+          Em[di] = er > 255 ? 255 : er; Em[di + 1] = eg > 255 ? 255 : eg; Em[di + 2] = eb > 255 ? 255 : eb;
+          // a flat card's normal: facing the camera, tilted out along this slice's own silhouette
+          if (up || dn || lf || rt || ul || ur || dl || dr) {
+            const gx = ((ur ? 1 : 0) + (rt ? 2 : 0) + (dr ? 1 : 0) - (ul ? 1 : 0) - (lf ? 2 : 0) - (dl ? 1 : 0)) * rimK;
+            const gy = ((dl ? 1 : 0) + (dn ? 2 : 0) + (dr ? 1 : 0) - (ul ? 1 : 0) - (up ? 2 : 0) - (ur ? 1 : 0)) * rimK;
+            const inv = 127.5 / Math.sqrt(gx * gx + gy * gy + 1);
+            Nm[di] = Math.round(127.5 + gx * inv); Nm[di + 1] = Math.round(127.5 - gy * inv);
+          } else { Nm[di] = 128; Nm[di + 1] = 128; }
+          Nm[di + 2] = M.g; Nm[di + 3] = 255;
         }
       }
-      atlas.relief.max = top;
-      if (dirty[2] > dirty[0]) engine.updateTexture(tex, atlas, { x: k * CW + dirty[0], y: dirty[1], w: dirty[2] - dirty[0], h: dirty[3] - dirty[1] });
+      const dirty = old ? [Math.min(old[0], X0), Math.min(old[1], Y0), Math.max(old[0] + old[2], X1 + 1), Math.max(old[1] + old[3], Y1 + 1)] : [X0, Y0, X1 + 1, Y1 + 1];
+      boxes[k] = ok ? [X0, Y0, X1 - X0 + 1, Y1 - Y0 + 1] : null;
+      const q3 = performance.now();
+      if (dirty[2] > dirty[0] && dirty[3] > dirty[1]) engine.updateTexture(tex, atlas, { x: FX + dirty[0], y: FY + dirty[1], w: dirty[2] - dirty[0], h: dirty[3] - dirty[1] });
+      av.prof.upload += performance.now() - q3;
     }
+    av.prof.edgesRim += performance.now() - q1;
     av.redraws++;
     if (t0) av.redrawMs += performance.now() - t0;
   }
@@ -405,7 +404,7 @@ export function createPuppet(engine, o = {}) {
     /** the clip and frame of the key pose, and whether the arms aim */
     clip: 'idle', frame: 0, aim: false,
     /** redraws so far and the ms they took (a cost probe) */
-    redraws: 0, redrawMs: 0,
+    redraws: 0, redrawMs: 0, prof: { slice: 0, edgesRim: 0, upload: 0 },
     get z() { return cur.z; },
     set z(v) { cur.z = v; },
     scale: 1,

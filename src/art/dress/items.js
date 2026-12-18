@@ -488,7 +488,10 @@ export function makeDressSheet(seed = 7) {
       if (!c.alb[si + 3]) continue;
       for (let q = 0; q < 4; q++) sd.albedo[di + q] = c.alb[si + q];
       for (let q = 0; q < 3; q++) sd.emissive[di + q] = c.emi[si + q];
-      sd.normal[di + 2] = c.gl[yy * c.w + xx];
+      // gloss on the scale agreed with the optics session (traced reflections): glass and screens stay >= 0.93,
+      // metal 0.84, plastic and ceramic 0.66, the matte rest as drawn
+      const g0 = c.gl[yy * c.w + xx];
+      sd.normal[di + 2] = g0 >= 235 ? g0 : g0 >= 195 ? 214 : g0 >= 135 ? 168 : g0;
     }
     return { x: px, y: py, w: c.w, h: c.h, ax: it.ax, ay: it.ay };
   });

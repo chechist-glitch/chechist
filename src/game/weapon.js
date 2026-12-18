@@ -210,6 +210,7 @@ export function createWeapon(engine, o) {
   const bLight = scene.addLight({ type: 'point', color: [1, 0.8, 0.5], intensity: 0, radius: 90, size: 2, castShadow: false, enabled: false });
   bLight.lookFree = true;
   const NEAR_Z = -CAM_D + 14;                      // a flyer never gets closer to the lens than this
+  let time = 0, lastPassHit = -9;                  // (a close pass hits the camera at most every 0.45 s)
   let actx = null;
   /** the whoosh of a bullet passing: band-passed noise and a tone falling (Doppler), panned to its side */
   function whoosh(pan, near) {
@@ -235,7 +236,10 @@ export function createWeapon(engine, o) {
     } catch (e) { actx = null; }
   }
   /** a bullet at the camera: its 3D path, what it strikes first (Destruction's hitTest3, else the ground) */
-  function fireCurved(mx, my, z, dx, dy, kc) {
+  /** how much a shot aimed with (dx, dy) curves to the camera, 0..1 (see the header) */
+  const curveOf = (dy) => (T.curve > 0 ? Math.min(1, T.curve * smooth01((-dy - T.curveFrom) / (T.curveFull - T.curveFrom))) : 0);
+  /** the 3D path of a curved shot: direction, what it strikes first (or where it reaches the lens) */
+  function curvedRay(mx, my, z, dx, dy, kc) {
     // between the aimed direction (in the plane) and one at the side of the lens, by how far down it is aimed
     const cam = engine.camera, tx = (cam.x || 0) + dx * T.curveSide - mx, ty = (cam.y || 0) - 4 - my, tz = NEAR_Z - z, tl = Math.hypot(tx, ty, tz);
     let ux = dx * (1 - kc) + tx / tl * kc, uy = dy * (1 - kc) + ty / tl * kc, uz = tz / tl * kc;
@@ -248,7 +252,11 @@ export function createWeapon(engine, o) {
       const h = w.hitTest3(mx, my, z, ux, uy, uz, hit ? hit.t : tCam);
       if (h && h.t >= 0 && (!hit || h.t < hit.t)) { const n = h.normal || [-ux, -uy]; hit = { t: h.t, x: h.x, y: h.y, z: h.z, nx: n[0], ny: n[1], target: h.target, surface: 'target' }; }
     }
-    flyers.push({ kind: 'bullet', x: mx, y: my, z, ux, uy, uz, d: 0, len: hit ? hit.t : tCam, hit, passed: false, sp: T.speed });
+    return { ux, uy, uz, hit, len: hit ? hit.t : tCam };
+  }
+  function fireCurved(mx, my, z, dx, dy, kc) {
+    const r = curvedRay(mx, my, z, dx, dy, kc);
+    flyers.push({ kind: 'bullet', x: mx, y: my, z, ux: r.ux, uy: r.uy, uz: r.uz, d: 0, len: r.len, hit: r.hit, passed: false, sp: T.speed });
   }
   /** sparks of a hit near the camera: some fly at it */
   function sparks3(x, y, z, n) {
@@ -286,7 +294,7 @@ export function createWeapon(engine, o) {
         const cam = engine.camera, off = Math.hypot(X - cam.x, Y - (cam.y || 0));
         const near = Math.max(0, 1 - off / 260);
         whoosh((X - cam.x) / 200, 0.35 + 0.65 * near);
-        if (off < T.passNear && bus) bus.emit('camhit', { shake: T.passHit, zoom: 0.012 });
+        if (off < T.passNear && bus && time - lastPassHit > 0.45) { lastPassHit = time; bus.emit('camhit', { shake: T.passHit, zoom: 0.012 }); }
       }
       if (f.d >= f.len) {
         flyers.splice(i, 1);
@@ -349,7 +357,7 @@ export function createWeapon(engine, o) {
     const ang = base + (rnd() - 0.5) * 2 * T.spread;
     const dx = Math.cos(ang), dy = Math.sin(ang);
     // aimed below the horizontal: the shot curves to the camera (see the header), progressively
-    const down = -dy, kc = T.curve > 0 ? T.curve * smooth01((down - T.curveFrom) / (T.curveFull - T.curveFrom)) : 0;
+    const kc = curveOf(dy);
     // inside a shop the room's ceiling stops the shot (its physics world has none), and what lies in front of the
     // room's glass front (the street's facade, its cables, seen above the cutaway) is out of reach
     const room = o.room ? o.room() : null;
@@ -410,6 +418,14 @@ export function createWeapon(engine, o) {
     /** null, or (x, y, z, dx, dy, dz, maxT) => { t, x, y, z, normal?, target? } | null: the first thing on a 3D path
      *  (the shots at the camera; Destruction, the foreground layers included) */
     hitTest3: null,
+    /** Where a shot from (mx, my, z) at angle ang would go when it curves to the camera: { x, y, z, end } (end:
+     *  true = it strikes there, false = it reaches the lens), or null when it does not curve (aim.js's guide). */
+    curvedPath(mx, my, z, ang) {
+      const dx = Math.cos(ang), dy = Math.sin(ang), kc = curveOf(dy);
+      if (kc <= 0.02 || (o.room && o.room())) return null;
+      const r = curvedRay(mx, my, z, dx, dy, kc), L = Math.min(r.len, (-CAM_D * 0.55 - z) / r.uz);
+      return { x: mx + r.ux * L, y: my + r.uy * L, z: z + r.uz * L, end: !!r.hit && r.len <= L };
+    },
     /** volume of the whoosh of a bullet passing the camera (0 = silent; the options menu may drive it) */
     volume: 0.5,
     /** null, or (x, y, z, [dx, dy], k) => the destruction's smoke out of the barrel (src/destruct/game.js
@@ -466,6 +482,7 @@ export function createWeapon(engine, o) {
       // heat haze: the flash, then (milder) the hot barrel
       const hk = Math.max(Math.max(0, 1 - flame.t / T.heatTime), sinceShot > 0.12 ? 0.35 * Math.min(1, barrel / 6) : 0);
       haze(mx + dx * 8, my + dy * 8 + 4, z, hk);
+      time += dt;
       flyStep(dt);
       impactT += dt;
       const ik = Math.max(0, 1 - impactT / 0.08);

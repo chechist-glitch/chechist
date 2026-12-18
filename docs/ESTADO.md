@@ -19,6 +19,7 @@ local, regenera `dist/play.html` (solo lo regenera ella) y sube a GitHub.
 | Óptica y foco | `claude/azahar-optica-7c3f8d` | profundidad de campo, bokeh y brillos especulares (`atmos.js`, `shaders/dof.js`) |
 | Movimiento y escalada | `claude/agitated-kilby-ec94f4` | `src/game/player.js`, `src/game/physics.js`, `src/art/player/*` (clips nuevos en `poses.js`) |
 | Pantalla de carga | `claude/azahar-carga` | `src/ui/*` y el arranque por pasos de `play_entry.js` |
+| Rendimiento y escalado | `claude/azahar-escalado-6849e7` (lo que ya entra) y `claude/azahar-rendimiento-6849e7` (prototipo de la pasada final) | `src/engine/upscale.js`, `src/engine/display.js` y `autoQuality` de `src/engine/index.js` |
 
 En GitHub siguen las ramas de la etapa en la nube (`claude/azahar-jugabilidad`, `-destruccion` y `-vida`), ya
 unidas y sin uso. Hay anotada una rama de clima (`claude/azahar-clima`, `src/weather/*`) que todavía no existe.
@@ -133,7 +134,7 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 - el bloom es el de Vida, sin tocar;
 - la lente cuesta +1,5 ms de GPU a 1920×804.
 
-**Vida:**
+**Vida: HECHO y unido (2bd8662, 3311dae, 66bd08d y d4a4332). Los objetos de la acera de delante pasan a Suelo:**
 - Más claroscuro en la luz, sobre todo en los personajes.
 - Luces en la acera de delante, como si salieran de comercios fuera de cuadro, para que el primer plano no se vea
   apagado ni plano y tenga brillos que hagan bokeh.
@@ -153,8 +154,13 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 - Rótulos y banderolas que cruzan hacia la cámara, en profundidad, y no solo en horizontal.
 - Interiores en altura trabajados como niveles: pisos, áticos, azoteas, terrazas, balcones corridos, galerías, plazas en
   altura y escaleras interiores, con entradas claras marcadas en `buildMarket().entrances`.
+- En los edificios de delante, interiores de 2 o 3 salas de fondo, con plantas y salas de tamaños distintos, para que se
+  vea macizo. La última capa (núcleo o medianera, `estructura-nucleo-…`) es casi indestructible y la endurece
+  Destrucción.
+- (Sesión nueva «Fondo de la ciudad»: fustes de las torres y filas lejanas variados y con detalle; se reparte
+  `towers.js` con Edificios.)
 
-**Destrucción:**
+**Destrucción: HECHO y unido (ca0921a, ef3bb5a, a3d410e, 0723b4f y 6324d74), con plantas altas y su estructura, locales rotos desde fuera, cubitos limpios, poderes del tiempo, meteorito desde el fondo, imán con física, colores por poder, humo en vóxeles, coches que se despiezan, tiro curvo en 3D y primer plano rompible:**
 - LO MÁS URGENTE: enganchar las salas y la estructura de las plantas altas (`buildMarket().floors` y
   `placeFloorRoom`). Ahora no se crean nunca en el juego, así que al reventar una torre detrás no hay nada.
 - Los locales se rompen también desde fuera hasta quedar inutilizados, y los muros entre locales se rompen.
@@ -166,24 +172,64 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 - Poderes meteorológicos potentes.
 - Vehículos que se despiezan, con piezas por dentro (los de Vida).
 
-**Jugabilidad: bloque 1 hecho y unido (898da06 y c534a68):**
+**Jugabilidad: bloque 1 y cámara hechos y unidos (898da06, c534a68, ae72ebf, 3ec5d0e y b684a59). Modos fija, operador y a mano corriendo, cámara baja, ajustes para el menú, disparo curvo hacia la cámara, zoom hacia el personaje y guía láser:**
 - el fogonazo sale de la boca del arma hacia la mira;
 - la cámara está más cerca;
 - mira y menú nuevos;
 - se entra por los agujeros;
 - el humo del cañón usa el de Destrucción (`muzzleSmoke`, si está) y el mazo explota en ámbar.
 
-Pendiente, bloque 2: entrar en los edificios a cualquier altura, fácil e intuitivo (indicación clara junto a cada
-entrada, la E o entrar directo saltando o trepando, cámara bien colocada en cada interior y moverse dentro como en un
-nivel). Espera a las `entrances` de Edificios.
+Hecho y unido (85601f0, 53bfbfe y 7380efb): el jugador nunca sale del cuadro (margen seguro del 15 %), el zoom del operador se aleja con la acción, y entrar a distintas alturas (`src/game/heights.js`, que se activa con las `entrances` de Edificios). Pendiente antes:
+- Bloque 2: entrar en los edificios a cualquier altura, fácil e intuitivo (indicación clara junto a cada entrada, la E o
+  entrar directo saltando o trepando, cámara bien colocada en cada interior y moverse dentro como en un nivel). Espera a
+  las `entrances` de Edificios.
+- Encargo nuevo: cámara de seguimiento a mano, como un operador corriendo detrás (pasos, inercia humana, reencuadres
+  torpes y caza del foco). Modos `fija`, `operador` y `a mano corriendo`, y todos los parámetros de cámara expuestos en
+  `DIRECTOR_TUNING` para el menú de opciones.
 
-**Óptica, encargo nuevo (fuera de la tanda): trazado de rayos.**
-- Reflejos trazados en todas las superficies que reflejan, con la rugosidad de cada material.
-- Sombras y oclusión de las luces con rayos cortos contra las lonchas.
-- Un canal de reflectividad y rugosidad por material, pactado con Vida (el g-buffer es suyo).
-- Barato: a media resolución, con acumulación temporal y con presets.
+**Encargos añadidos el 18-12-2026 (segunda ronda de notas del propietario):**
+- **Óptica: HECHO y unido (95674dd y a12de5f).**
+  - Investigación: el informe está en `optica_investigacion_dof.md`, en la carpeta de notas. La conclusión es seguir
+    por capas, con sprites para los brillos.
+  - Fallo arreglado: suelo, piezas y primer plano comparten los mismos radios, y los reflejos se desenfocan con el
+    suelo (`reflectionDof 0`).
+  - Bokeh redondo y orgánico por defecto: borde irregular, anillos, polvo, rayas (`post.scratches`) y una semilla de
+    objetivo (`post.lensSeed`). El cuadrado sigue disponible.
+  - Las chispas, las trazadoras y las balas se desenfocan según su propia profundidad.
+  - Cuesta algo menos que antes.
+- **Jugabilidad:** cámara más desde abajo, en contrapicado más marcado. Mecánica nueva: al apuntar por debajo del
+  personaje, el tiro se curva hacia la cámara (z negativa), más cuanto más abajo, y las balas pasan silbando por el
+  primer plano con estela, desenfoque y zumbido. Destrucción tiene que cubrir esas profundidades en su `hitTest`.
+  FALLO: el zoom no se acerca hacia el personaje. Además: una guía visible del arma al punto (haz fino de color por
+  arma), una luz en el punto de impacto, y que el personaje se vea más.
+  FALLO NUEVO: al subir o alejarse, la cámara pierde al personaje de cuadro; hace falta una restricción dura de margen
+  seguro. Y que el zoom dinámico se aleje cuando hay mucha acción alrededor y se acerque cuando está tranquilo.
+- **Vida:** textura del suelo mucho mejor, luz de borde en todo lo que tiene volumen, y luz frontal sutil, por zonas y con
+  tonos distintos. Los elementos del suelo pasan a la sesión nueva.
+- **Rendimiento y escalado (sesión nueva, `claude/azahar-rendimiento-*`): ES EL ÚLTIMO ENCARGO.** Escalado tipo DLSS
+  (lo mejor que haya en WebGL2), formato fijo 16:9 con resolución interna fija, pantalla completa, ventana libre y
+  optimización a tope. Mientras las demás trabajan, solo investiga y prepara prototipos aislados en su rama. La pasada
+  definitiva se hace sobre la principal cuando todo esté integrado.
+- **Suelo y primer plano (sesión nueva, `claude/azahar-suelo-*`):** muchos elementos en el suelo y en la acera de
+  delante, en muchas capas, horneados para no bajar los fps.
 
-**Movimiento: CERRADO (5acd1a2 y a079dd1, avisos de agarre y llegada en el bus y `player.place`):**
+**Carga: opciones de cámara en el menú, HECHO (676d7e0): pestañas, y una pestaña «Cámara» con modo, encuadre, seguimiento, desenfoque y efectos, en vivo y con valores por defecto por pestaña.** Encargo: Distancia o zoom, FOV y ojo de pez, inclinación, órbita,
+seguimiento de la mira, retraso, intensidad y modo de la cámara a mano, fuerza del DOF, bokeh delante, caída hacia
+arriba y forma del bokeh, y fuerza de los golpes de cámara y de la cámara lenta. Con valores por defecto y en vivo.
+
+**Óptica, trazado de rayos: HECHO (72d3dc5):**
+- reflejos trazados en cristal, metal, chapa, azulejo, plástico y pantallas (`src/engine/ssr.js` y `shaders/ssr.js`):
+  a media resolución, con rayos contra la pila de lonchas, cono por rugosidad, fundido en los bordes y acumulación
+  temporal. Se controla con `post.reflectionsTraced`; el suelo mojado mantiene su reflejo exacto;
+- sombras trazadas: la sombra corta de las lonchas para todas las luces (`post.tracedShadows`, solo en high);
+- reflectancia y rugosidad salen del `gloss` de cada pieza (vidrio ~0,95, metal 0,8–0,9, azulejo y plástico 0,6–0,7,
+  mate ≤ 0,3), pactado con Vida sin canal nuevo;
+- presets: low apagado; medium con reflejos de 8 pasos; high con 14 pasos más las sombras (~0,8 + 0,4–1 ms).
+
+**Movimiento, segunda y última pasada en marcha:** rediseño como viajero del tiempo con plástico por encima, aparatos y
+electricidad, y una animación procedural con física (investigada en la web: ragdoll activo, IK de pies, inercia,
+anticipación, aplastar y estirar, verlet en el plástico y los cables).
+**Movimiento: personaje en VOLUMEN unido (e05aca6): 22 lonchas de piezas redondeadas, unos 19 px de fondo, casco con cresta, visor, hombreras, rodilleras, guantes, botas, cinturón, colgante, cable, antena y cápsula de mensajero con la flor de azahar; abrigo marfil con acentos naranja. Antes (5acd1a2 y a079dd1):**
 - personaje laminado como la ciudad: cada parte es una pila de cartas planas con un nivel entero por elemento y aire
   entre cartas;
 - movimiento más ágil y rápido (el recorrido de parkour pasa de 12,3 a 9,9 s);
@@ -245,6 +291,82 @@ node tools/cine.cjs src/dev/market_entry.js opening /tmp/opening 24 1280 536
 - En un navegador sin GPU (SwiftShader) la calle va a 3–7 s por frame. Con una GPU de verdad debería
   ir en tiempo real, pero aún no se ha medido.
 
+## Rendimiento y escalado (Rendimiento, 18-12-2026)
+
+**Formato fijo y escalado.** El juego arranca en 16:9 con bandas negras, dibuja a una resolución interna FIJA (900p por
+defecto) y la sube a los píxeles de la pantalla con FSR 1 (EASU + RCAS). La imagen es la misma en cualquier ventana.
+- `src/engine/display.js` (nuevo, lado de la página): formato (`16:9`, `2.39:1`, `16:10`, `libre`: este sigue a la
+  ventana), pantalla completa con F11 o el botón pequeño de arriba a la derecha (Esc sigue abriendo el menú: Keyboard
+  Lock; para salir, mantener Esc o pulsar F11). API: `display.set({ format, height, upscaler, sharpness })`,
+  `display.toggleFullscreen()`, listas `FORMATS`, `HEIGHTS` y `UPSCALERS` para el menú.
+- `src/engine/upscale.js` (nuevo): el pase de la lente de cine ya remuestreaba la imagen para girarla, así que el
+  escalado no añade pase: RCAS (nitidez) a resolución interna y EASU como filtro de la lente. El viñeteado, la
+  aberración y el grano van después, a resolución nativa, sin afilar. Con `upscaler: 'bicubic'` se usa el Catmull-Rom
+  de siempre.
+- Motor (`index.js`): el lienzo va siempre a resolución nativa y la imagen interna es `display.height × quality.scale
+  × el paso de autoQuality`; `engine.display`, `engine.setDisplay()`, `stats.canvasW/canvasH`. Antes las calidades
+  media y baja encogían el lienzo y lo estiraba el navegador con un bilineal borroso: ahora pasan por FSR.
+- Parámetros de `play_entry`: `formato=`, `res=540|720|900|1080|1440|0` (0 = nativa), `escalado=fsr|bicubic`,
+  `nitidez=0..1`, `auto=0`. Con `manual=1` (capturas y bench) queda libre y nativa, como antes.
+
+**Por qué FSR 1 y no temporal.** DLSS, XeSS y FSR 2-4 no existen en WebGL; lo último (DLSS 4.5, FSR Redstone y el
+neural «FSR Diamond», anunciado el 7-12-2026 pero sin publicar) es de drivers nativos. Un escalado temporal (TAAU,
+estilo FSR 2) necesita fotogramas con jitter y vectores de movimiento, y aquí cada capa se mueve con su paralaje, las
+lonchas se deslizan unas sobre otras, la lluvia y las chispas van después de la lente y el grano cambia en cada
+fotograma: el historial dejaría estelas justo en los bordes del pixel art. Además WebGL2 no tiene `textureGather`.
+El escalado entero tampoco sirve: la lente gira y curva la imagen, así que no queda rejilla entera. EASU estira su
+núcleo a lo largo de los bordes y se limita a los 4 texels más cercanos (sin halos), y eso casa con los texels
+«sharp bilinear» del G-buffer. Comparativa en `out/escalado/` (nativa, 900p y 720p con FSR, 720p bicúbico).
+
+**Páginas de texturas: PROTOTIPO, para la pasada final** (rama `claude/azahar-rendimiento-6849e7`). Las cosas pequeñas
+traen cada una su textura: en x = 620, las salas ponían unos 240 de los 476 lotes del G-buffer. La primera vez que una
+textura pequeña se dibuja, se copia en la GPU a una página compartida, y los lotes se juntan (588 → 371 llamadas, con
+la imagen idéntica píxel a píxel). Toca 3 líneas de `spritelist.js` (Destrucción), así que entra en la pasada final,
+con la escena ya cerrada.
+
+**autoQuality (`index.js`).** `engine.autoQuality = true` (el juego lo enciende al arrancar, salvo `auto=0`) mantiene
+`engine.autoTarget` (60) fps. Mira el tiempo entre fotogramas y el tiempo de GPU de cada fotograma (con una consulta de
+tiempo). Si los fotogramas llegan tarde o la GPU se come el 92 % del presupuesto durante 1,5 s, baja la resolución
+interna un paso (×1, 0,9, 0,8, 0,7, 0,6 y 0,5). Por debajo del último paso baja el preset. Sube un paso tras 5 s con la
+GPU por debajo del 60 %. Como mucho, un cambio cada 2 s. El formato no cambia nunca: solo se nota más blando.
+`stats.autoScale` y `stats.gpuMs` dicen dónde está.
+
+**Antes y después** (RTX 2080 Ti COMPARTIDA con otras siete sesiones: la GPU estaba al 20–100 % de uso por otros
+Chromium; bucle real con `requestAnimationFrame` sin límite de 60 Hz, guion `parkour`, `x = 470`, 5 s, medidas
+alternadas antes / después; ver la nota de abajo):
+
+| Toma | Antes (9f3722a) | Después |
+|---|---|---|
+| 1920 × 804, 2,39:1, nativa (como jugaba el propietario) | 72 / 73 fps | 92 / 76 fps (prototipo de páginas, aún no entra) |
+| 1920 × 1080, 16:9: antes nativa; después 900p + FSR 1 (lo nuevo por defecto) | 75 / 65 fps | 106 / 104 fps (con páginas) |
+| 1920 × 1080, 16:9, 720p + FSR 1 | — | 155 fps |
+| Llamadas de dibujo en x = 620, 1080p (páginas) | 588 | 371 |
+| Tirón al cambiar de resolución (autoQuality), 1080p | — | 50–80 ms, como mucho uno cada 2 s |
+
+(Dos rondas alternadas; el peor fotograma de cada toma, 35–120 ms antes y 55–85 ms después, viene de tirones del
+propio recorrido que ya estaban: no es de esto.)
+
+- Tiempo de GPU por fotograma en la misma página, alternando (x = 620, 1920 × 1080; mínimo de 5 rondas): nativa
+  19,9 ms, 900p 13,9 ms, 720p 11,0 ms, 540p 8,5 ms.
+- Dónde se va el tiempo: el margen de la lente de cine (0,52) hace que todo se dibuje 2,3 veces más grande que la
+  pantalla (2918 × 1222 para 1920 × 804); con margen 0 la GPU baja de 25,9 a 7,4 ms. No se puede recortar: el giro de
+  reposo (−6°), la inclinación (7°) y el ojo de pez lo piden de verdad (mediana de 0,57 en el parkour). Por eso la
+  resolución interna es la palanca buena. El pase de lonchas (G-buffer) es casi todo lo demás y crece con el número
+  de lotes, no con los píxeles: a un cuarto de píxeles solo bajaba de 10,1 a 8,8 ms.
+- Las luces (1,3 ms) y el posproceso a media resolución no merecían tocarse en esta pasada.
+- AVISO: los 49,5 fps del aviso de Movimiento se midieron también con la GPU compartida; con menos carga, el mismo
+  código de antes da 72 fps a 1920 × 804. Todas las cifras de esta máquina bailan un 20–40 % según lo que hagan
+  las otras sesiones; las comparaciones valen porque se alternaron.
+
+**Ficheros de otras sesiones tocados en esta rama (lo mínimo):** `src/engine/atmos.js` (Vida / Óptica: 3 líneas
+en el pase de la lente, que llama a `r.upscale`) y `src/dev/play_entry.js` (Jugabilidad / Carga: `layout()` pasa a
+`attachDisplay`, `display` llega a `createOptions` y `autoQuality` se enciende en `go()`). El menú de opciones es de
+Carga, que tiene la API en la nota `rendimiento-para-carga.md` de la carpeta compartida.
+
+**Para la pasada final:** la lista de optimizaciones, con lo que da cada una, está en la nota `rendimiento.md` de
+la carpeta compartida. Nadie debe hacer `gl.deleteTexture` sobre las texturas de un sprite: con las páginas pueden ser
+compartidas.
+
 ## Rendimiento (medido el 18-12-2026 en una RTX 2080 Ti)
 
 Medido con `node tools/bench.cjs` (Chromium sin ventana sobre la GPU de verdad: ANGLE / D3D11). Cada número es
@@ -291,7 +413,7 @@ en calidad `medium` a 1920×804:
   de ciudad). En el juego, bajar el margen de la lente de 0,45 a 0,4 ahorra un 7 % de píxeles.
 - El jugador (muñeco, disparos y su luz de relleno) añade 4–5 draws, 33 lonchas y 1 luz; mientras dispara,
   1–2 luces más (una con sombra).
-- Pendiente: que el motor baje solo la calidad si una máquina no llega (`autoQuality`).
+- Hecho: el motor baja solo la resolución interna si una máquina no llega (`autoQuality`, ver «Rendimiento y escalado»).
 
 ## Pendiente de la etapa en la nube (sin revisar desde entonces)
 

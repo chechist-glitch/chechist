@@ -94,6 +94,7 @@ export function createDestruct(engine, opts = {}) {
     q.cells = null;
     if (q.t.loose) cap.brk = q.t.loose.brk;
     if (q.t.roomTag) cap.tag = q.t.roomTag;
+    if (q.rubble) cap.rubble = true;
     // a brick torn off hard breaks in two on the way out (a broken brick, not a clean one)
     if (q.split && cap.w >= 7) {
       const [a, b] = splitCap(cap, 3 + Math.floor(rnd() * (cap.w - 5)));
@@ -134,7 +135,7 @@ export function createDestruct(engine, opts = {}) {
    * A FLAME VOXEL: a little opaque stack of lonchas that glows (white-yellow cooling to dark red), rises fast and
    * shrinks; most turn into a smoke voxel when they die. v = [vx, vy, vz] (default: a lick of flame going up).
    */
-  sys.flame = (X, Y, Z, s = 1, v = null, smoke = 0.55) => phys.add({
+  sys.flame = (X, Y, Z, s = 1, v = null, smoke = 0.55, hueC = null) => phys.add({ hue: hueC,
     x: X, y: Y, z: Z, vx: v ? v[0] : (rnd() - 0.5) * 24 * s, vy: v ? v[1] : 30 + 50 * rnd() * s, vz: v ? v[2] : (rnd() - 0.5) * 10,
     a: rnd() * 6.28, va: (rnd() - 0.5) * 4, hw: 5 * s, hh: 5 * s, mat: 0, cell: sys.flameCells[Math.floor(rnd() * 4)], kind: 2,
     fuse: 0.3 + 0.4 * rnd(), grow: -0.55, texelWorld: 5 * s / 6, drag: 0, glow: 1.25 + 0.5 * rnd(), lift: 70,
@@ -148,6 +149,10 @@ export function createDestruct(engine, opts = {}) {
       texelWorld: half / (big ? 12 : 6), drag: 0, lift: 18 });
   };
 
+  /** hooks called with (X, Y, Z, R) at every blast and every shot, before it strikes (rooms.js, floors.js) */
+  sys.blastHooks = [];
+  sys.later = (dt, fn) => later(dt, fn);
+  sys.emitShake = (strength) => emit('shake', { strength });
   function emit(name, e) {
     const l = listeners[name];
     if (l) for (const fn of l.slice()) fn(e);
@@ -222,7 +227,8 @@ export function createDestruct(engine, opts = {}) {
         px[o + 4] = t.sx > 0 ? Ns[si] : 255 - Ns[si]; px[o + 5] = Ns[si + 1]; px[o + 6] = Ns[si + 2];
         // its own little volume: the material's thickness + what it stood out of the piece's lowest texel (max 2,
         // a chunk keeps up to 5 levels of its relief)
-        px[o + 7] = keep ? 4 : 4 * (cm.thick + Math.min(big ? 5 : 2, Math.round((Ns[si + 3] - minCode) * t.levelScale)));
+        // (a small piece is one clean cube: the same thickness all over; a chunk keeps its relief)
+        px[o + 7] = keep ? 4 : 4 * (cm.thick + (big ? Math.min(5, Math.round((Ns[si + 3] - minCode) * t.levelScale)) : 1));
         const ek = popped ? 0 : 0.3;
         px[o + 8] = Es[si] * ek; px[o + 9] = Es[si + 1] * ek; px[o + 10] = Es[si + 2] * ek;
       }
@@ -311,7 +317,7 @@ export function createDestruct(engine, opts = {}) {
     const tw = cap.tw, m = MATERIAL_LIST[cap.mat];
     chunksAlive++;
     const i = phys.add({ x: cap.x, y: cap.y, z: cap.z, vx, vy, vz, a: 0, va, hw: w * tw * 0.5, hh: h * tw * 0.5, mat: cap.mat, cell: -1, tex,
-      texelWorld: tw, brittle: m.fracture === 'crumble' || m.fracture === 'shatter' || m.fracture === 'splinter' || cap.brk > 0, brk: cap.brk || 0, tag: cap.tag || 0 });
+      texelWorld: tw, brittle: !cap.rubble && (m.fracture === 'crumble' || m.fracture === 'shatter' || m.fracture === 'splinter' || cap.brk > 0), brk: cap.brk || 0, tag: cap.tag || 0 });
     if (i < 0) { sys._releaseChunk(tex); return -1; }
     sys.stats.spawned++;
     return i;
@@ -362,7 +368,14 @@ export function createDestruct(engine, opts = {}) {
    * post, a sign, a slab of wall: it tips over and lands, brittle ones break up), else (too big, or too many
    * chunks about) it crumbles into its cells. push = [vx, vy, vz] of a blast that set it loose.
    */
-  function fall(t, comp, push) {
+  /**
+   * What lost its hold falls: small things whole, bigger ones as a chunk that tips over, huge ones in slabs of ~2.5 m.
+   * o.rubble (a storey coming down): its slabs do not shatter when they land (they pile up as rubble) and what has
+   * no chunk left for it goes in dust instead of falling cell by cell (the pool of bodies stays the street's).
+   */
+  function fall(t, comp, push, o = {}) {
+    // (a slab torn by a collapse stays rubble: what then loses its hold on it falls the same way)
+    if (t._rubble && !o.rubble) o = { ...o, rubble: true };
     let bx0 = 1e9, by0 = 1e9, bx1 = -1, by1 = -1, n = 0;
     const byMat = new Map();
     for (const c of comp) {
@@ -385,6 +398,8 @@ export function createDestruct(engine, opts = {}) {
         return;
       }
     }
+    // (a collapse keeps one small bit in four as a body: a lattice coming apart would be hundreds of them)
+    if (o.rubble && w < 28 && h < 28 && rnd() < 0.75) { dustAway(t, comp); return; }
     if (w < 28 && h < 28 && comp.length <= 8 && m.fracture !== 'shatter') {
       enqueue({ t, cells: comp, vx: pv[0] + (rnd() - 0.5) * 30, vy: pv[1] + rnd() * 10, vz: pv[2] + (rnd() - 0.5) * 30, va: (rnd() - 0.5) * 3, cavity: false });
       return;
@@ -410,13 +425,24 @@ export function createDestruct(engine, opts = {}) {
         for (const c of part) pn += t.cN[c];
         if (pn >= 40 && chunksAlive + nBig < MAX_CHUNKS) {
           nBig++;
-          enqueue({ t, cells: part, big: true, vx: pv[0] + (rnd() - 0.5) * 30, vy: pv[1] + 10 * rnd(), vz: pv[2] - 15 * rnd(), va: (rnd() - 0.5) * 1.4, cavity: false });
+          enqueue({ t, cells: part, big: true, vx: pv[0] + (rnd() - 0.5) * 30, vy: pv[1] + 10 * rnd(), vz: pv[2] - 15 * rnd(), va: (rnd() - 0.5) * 1.4, cavity: false, rubble: o.rubble });
         }
+        else if (o.rubble || part.length > 80) dustAway(t, part);
         else for (const c of part) enqueue({ t, cells: [c], vx: pv[0] + (rnd() - 0.5) * 40, vy: pv[1] + rnd() * 20, vz: pv[2] + (rnd() - 0.5) * 40 - 10, va: (rnd() - 0.5) * 8, cavity: false });
       }
       return;
     }
+    // (a big mass with no chunk left for it goes in dust: thousands of cells as bodies would fill the pool)
+    if (o.rubble || comp.length > 80) { dustAway(t, comp); return; }
     for (const c of comp) enqueue({ t, cells: [c], vx: pv[0] + (rnd() - 0.5) * 40, vy: pv[1] + rnd() * 20, vz: pv[2] + (rnd() - 0.5) * 40 - 10, va: (rnd() - 0.5) * 8, cavity: false });
+  }
+  /** cells that go in a puff of their dust (no bodies) */
+  function dustAway(t, cells) {
+    if (!cells.length) return;
+    t.cellWorld(cells[0], tmp);
+    const m = MATERIAL_LIST[t.cMat[cells[0]]];
+    for (const c of cells) t.removeCell(c, false);
+    if (m.dust) fx.dust(tmp.x, tmp.y, Math.min(tmp.z, t.zBase - 2), Math.min(6, 1 + (cells.length >> 4)), m.dust, 26, 40);
   }
 
   /**
@@ -464,6 +490,8 @@ export function createDestruct(engine, opts = {}) {
         const bx = -(dir ? dir[0] : 0), by = -(dir ? dir[1] : 0);
         dx = dx * 0.5 + bx * 0.5 + (rnd() - 0.5) * 0.6; dy = dy * 0.5 + by * 0.5 + rnd() * 0.5;
         vz = -(40 + 100 * rnd());
+        // (a shot flying towards the camera - dir[2] < 0 - carries some of them on, at the lens)
+        if (dir && dir[2] < -0.2 && rnd() < 0.45) { dx = dir[0] + (rnd() - 0.5) * 0.5; dy = dir[1] + rnd() * 0.4; vz = dir[2] * (220 + 320 * rnd()); sp *= 1.6; }
       } else {
         sp = (90 + R * 2.4 * Math.min(1, ratio / 3) + 90 * rnd()) * Math.sqrt(Math.min(ratio, 4)) * heavy * 0.7;
         vz = (front ? -1 : 1) * (40 + 180 * rnd()) * Math.sqrt(Math.min(ratio, 4)) * heavy * (rnd() < 0.25 ? -0.6 : 1);
@@ -721,8 +749,9 @@ export function createDestruct(engine, opts = {}) {
   // cable and falls at the next hit (its light goes with it); a box spills what it held.
   const swings = [];
   function hitLoose(t, X, Y, Z, energy, isImpact, dir) {
-    const L = t.loose, all = t.group ? t.group.targets : [t];
+    const L = t.loose, all = t.group && !L.ownGroup ? t.group.targets : [t];
     if (t._launched) return false;
+    if (isImpact && L.hp > 1 && (t._hits = (t._hits || 0) + 1) < L.hp) { fx.sparks(X, Y, Z - 2, 6, [3.6, 2.4, 1.2], 120, 0.4); return true; }
     for (const q of all) if (q.dressPiece && !q.dressPiece.stopped) q.dressPiece.stop();
     const cx = (t.X0 + t.X1) / 2, cy = (t.Y0 + t.Y1) / 2;
     if (L.screen && (isImpact || energy < 90) && (t._cracks || 0) < 3) {
@@ -962,16 +991,18 @@ export function createDestruct(engine, opts = {}) {
   /**
    * An explosion at a world point.
    * @param {{x: number, y: number, z: number, radius?: number, energy?: number, chain?: boolean, quiet?: boolean, crater?: boolean}} e
-   *        radius in world px (default 60 = 1.4 m), energy 100 = a grenade; quiet = no fireball (pure damage)
+   *        radius in world px (default 60 = 1.4 m), energy 100 = a grenade; quiet = no fireball (pure damage);
+   *        color = [r, g, b] the colour of its flash, fireball, flames and sparks (each weapon / power its own)
    */
   function explode(e) {
     const t0 = performance.now();
     const X = e.x, Y = e.y, Z = e.z, R = e.radius || 60, E = e.energy === undefined ? 100 : e.energy;
     sys.stats.explosions++;
-    if (sys.onBlast) sys.onBlast(X, Y, Z, R);
+    // (what is built only when something breaks into it: the rooms of the shops, the upper storeys)
+    for (const h of sys.blastHooks) h(X, Y, Z, R);
     if (e.quiet && e.crater && sys.craters) sys.craters.blast(X, Y, Z, R, E);
     if (!e.quiet) {
-      fx.explosion(X, Y, Z, R, E); voxelSmoke(X, Y, Z, R, E); bounceLight(X, Y, Z, R, E); flashCasters(X, Z, R, 0.6);
+      fx.explosion(X, Y, Z, R, E, e.color); voxelSmoke(X, Y, Z, R, E); bounceLight(X, Y, Z, R, E); flashCasters(X, Z, R, 0.6);
       if (sys.smoke) {
         // the fireball (fuel burning into heat: it rolls up into a mushroom) and the big smoke that climbs and stays
         const k = Math.min(2.5, E / 100);
@@ -1066,7 +1097,7 @@ export function createDestruct(engine, opts = {}) {
     const E = e.energy === undefined ? 30 : e.energy;
     const R = e.radius || 2.5 + Math.sqrt(E) * 0.35;
     const X = e.x, Y = e.y, Z = e.z;
-    if (sys.onBlast && !e.target) sys.onBlast(X, Y, Z, R);
+    for (const h of sys.blastHooks) h(X, Y, Z, R);
     phys.blast(X, Y, Z, R * 3, E * 3);
     const any = hitAll(e.target ? [e.target] : sys.targets, X, Y, Z, R, E, true, e.dir);
     if (!any) fx.sparks(X, Y, Z, 4, [3, 2.4, 1.6], 120, 0.3);
@@ -1284,8 +1315,60 @@ export function createDestruct(engine, opts = {}) {
   /**
    * Tear a whole slab off (everything still on it) and throw it with v = [vx, vy, vz]: it flies as one piece (or as
    * a few slabs if it is very big). Powers use it to lift a car or suck a sign in. Returns false if nothing was left.
+   * o: as fall() ({ rubble: true }: a storey coming down).
    */
-  function launch(t, v) {
+  /**
+   * Tear the cells of slab t inside the world box (x0, y0) - (x1, y1) off it, and let them fall with push = [vx, vy, vz]:
+   * in big slabs of about 2.5 m that fall together (a storey coming down). Returns the number of cells.
+   */
+  function dropRegion(t, x0, y0, x1, y1, push, o = { rubble: true }) {
+    if (o.rubble) t._rubble = true;
+    t.prepare();
+    if (!t._lw) firstLook(t);
+    const cells = [];
+    for (let c = 0; c < t.nc; c++) {
+      if (!t.cAlive[c] || t.cCavity[c] || t.cQueued[c]) continue;
+      t.cellWorld(c, tmp);
+      if (tmp.x >= x0 && tmp.x <= x1 && tmp.y >= y0 && tmp.y <= y1) cells.push(c);
+    }
+    if (cells.length) fall(t, cells, push, o);
+    return cells.length;
+  }
+
+  /**
+   * LOOSE PIECES ORBITING A POINT (a magnet): every body is pulled to a ring round (X, Y, Z) and carried round it,
+   * slowly, by physics - gravity still acts, so the heavier ones (density x size) lag, swing out and sag; dt seconds.
+   * o: radius (px, default 40), spin (rad / s, default 1.4), grip (how hard it holds, default 1).
+   */
+  function orbit(bodies, X, Y, Z, dt, o = {}) {
+    const R0 = o.radius || 40, w = o.spin || 1.4, grip = o.grip || 1, now = performance.now() / 1000;
+    bodies.forEach((i, k) => {
+      const b = phys.body(i);
+      if (!b || b.kind !== 0) return;
+      const m = Math.max(0.25, MATERIAL_LIST[b.mat].density * b.hw * b.hh * 0.05), lag = 1 / Math.sqrt(m);
+      const dx = b.x - X, dy = (b.y - Y) / 0.75, d = Math.hypot(dx, dy) + 1e-3;
+      const ring = R0 + 22 * ((k * 0.618) % 1) + bodies.length * 0.25;
+      const radial = (ring - d) * 2.6, tang = w * ring * (0.8 + 0.4 * ((k * 0.37) % 1));
+      const tvx = (dx / d) * radial - (dy / d) * tang, tvy = ((dy / d) * radial + (dx / d) * tang) * 0.75;
+      const tvz = (Z + Math.sin(k * 1.7 + now * w) * 10 - b.z) * 1.5;
+      const a = Math.min(1, dt * 2.4 * lag * grip);
+      phys.wake(i);
+      // most of their weight is held (the heavy sag more)
+      phys.vel(i, b.vx + (tvx - b.vx) * a, b.vy + (tvy - b.vy) * a + 412 * dt * (0.55 + 0.4 * Math.min(1, lag)), b.vz + (tvz - b.vz) * a);
+    });
+  }
+  /** Throw bodies along (dx, dy) at speed px/s: the heavier go slower and drop sooner (they weigh). */
+  function fling(bodies, dx, dy, speed, spread = 100) {
+    for (const i of bodies) {
+      const b = phys.body(i);
+      if (!b || b.kind !== 0) continue;
+      const m = Math.max(0.25, MATERIAL_LIST[b.mat].density * b.hw * b.hh * 0.05), k = 1 / (0.5 + 0.5 * Math.sqrt(m));
+      phys.wake(i);
+      phys.vel(i, dx * speed * k + (rnd() - 0.5) * spread, dy * speed * k + 40 + (rnd() - 0.5) * spread, (rnd() - 0.5) * spread * 0.6);
+    }
+  }
+
+  function launch(t, v, o) {
     if (t._launched) return false;
     for (const q of t.group ? t.group.targets : [t]) if (q.dressPiece && !q.dressPiece.stopped) q.dressPiece.stop();
     t.prepare();
@@ -1295,7 +1378,7 @@ export function createDestruct(engine, opts = {}) {
     if (!comp.length) return false;
     t._launched = true;
     if (t.kind === 'explosive' && !(t.group || t).armed) arm(t);
-    fall(t, comp, v);
+    fall(t, comp, v, o);
     return true;
   }
 
@@ -1454,7 +1537,7 @@ export function createDestruct(engine, opts = {}) {
   if (opts.autoUpdate !== false) engine.scene.onUpdate((time, dt) => update(dt));
 
   return {
-    explode, impact, cut, launch, tear, crush, update, register, throwGrenade, pick, prepareAll, prepareIdle,
+    explode, impact, cut, launch, dropRegion, orbit, fling, tear, crush, update, register, throwGrenade, pick, prepareAll, prepareIdle,
     on(name, fn) { (listeners[name] || (listeners[name] = [])).push(fn); return fn; },
     off(name, fn) { const l = listeners[name]; if (l) { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); } },
     /** live numbers: bodies (awake + asleep), pending pieces, uploads, cpuMs of the last update, explosions ... */

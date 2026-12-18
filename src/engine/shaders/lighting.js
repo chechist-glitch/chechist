@@ -129,12 +129,14 @@ void main() {
   float diff = clamp((ndl + 0.15) / 1.15, 0.0, 1.0);
 
   // rim (sprite FACES only): lights beside or behind a card still catch its bevelled edges - as far as the bump
-  // factor of the volumes leaves any tilt in the normal. CORE texels (flags 0.25) are real sides: no rim.
+  // factor of the volumes leaves any tilt in the normal. CORE texels (flags 0.25) are real sides: no rim. The cut
+  // edge of a flat card (flags 0.02 .. 0.12, gbuffer.js) carries its own gain: the back light of the claroscuro.
   float rim = 0.0;
   if (g3.b < 0.125) {
     float k = 1.0 + N.z;                                // 0 for texels facing the camera, 1 for edge-on texels
     vec2 n2 = N.xy / max(length(N.xy), 1e-4);
-    rim = clamp(dot(n2, Ld.xy) + 0.6 * max(Ld.z, 0.0), 0.0, 1.0) * k * k * u_lcone.w;
+    float cut = g3.b > 0.015 ? (g3.b - 0.02) * 40.0 : 1.0;
+    rim = clamp(dot(n2, Ld.xy) + 0.6 * max(Ld.z, 0.0), 0.0, 1.0) * k * k * u_lcone.w * cut;
   }
 
   // specular: Blinn-Phong

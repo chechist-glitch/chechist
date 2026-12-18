@@ -53,6 +53,13 @@ export const POST_DEFAULTS = {
   /** tonemap: 0 = the ACES fit as before; 1 = filmic on the brightest channel (keeps the hue of neon and light, a
    *  real toe for the blacks and a long shoulder for the highlights): toe contrast, shoulder, white point (scene
    *  radiance that maps to white), mid grey out, how much of a plain per-channel curve is mixed in at the top */
+  /** CLAROSCURO, the RIM LIGHT of everything: gain of the light on the cut edge of the flat cards (people,
+   *  vehicles, props) and of every slice of the pixel volumes (facades, the kit's pieces, the player): a light behind
+   *  or beside a layer draws a line of light along its edge (shaders/gbuffer.js, lighting.js). 0 = off */
+  cut: 3,
+  /** THE VARNISH over the picture (shaders/atmos.js FINAL_FS): hairline scratches and smudges that only light up round
+   *  strong lights, a faint mirrored reflection of the street's glow. varnish = 0 turns it all off */
+  varnish: 1, varnishScratch: 1.6, varnishSmudge: 0.45, varnishReflect: 0.018,
   tonemap: 1, toneContrast: 1.32, toneShoulder: 0.96, toneWhite: 9, toneMid: 0.2, toneDesat: 0.3,
   /** how much the haze glows with the light of the scene (0 = plain fog colour only) */
   scatter: 1.0,
@@ -631,6 +638,8 @@ export function installAtmosphere(engine) {
       r.setFrameUniforms(p);
       setFog(p);
       setPLights(p);
+      setDof(p);
+      lensStage.setPointBokeh(p);
       gl.bindVertexArray(partVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, partVbo);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, instData, 0, n * 12);
@@ -832,6 +841,8 @@ export function installAtmosphere(engine) {
     glx.bindTex(1, bloomPyr[0].tex[0]);
     p.f4('u_tone', ex, post.bloom * bloomNorm, post.tonemap || 0, post.toneDesat || 0);
     p.f4('u_curve', ...filmicCurve(post.toneContrast || 1.32, post.toneShoulder || 0.96, post.toneWhite || 9, post.toneMid || 0.2));
+    const vk = post.varnish === undefined ? 0 : post.varnish;
+    p.f4('u_varnish', (post.varnishScratch || 0) * vk, (post.varnishSmudge || 0) * vk, (post.varnishReflect || 0) * vk, 0);
     p.f4('u_lens', 0, post.saturation, post.contrast, 0);
     p.v3('u_shadowTint', post.shadowTint);
     p.v3('u_highTint', post.highTint);
@@ -846,9 +857,11 @@ export function installAtmosphere(engine) {
     // the cine lens (lens.js): screen pixel -> graded internal picture, then aberration, vignette, grain
     const br = engine.lens.breath;                 // focus breathing: the picture grows a little focusing closer
     const L = F.lens, w0 = F.halfW * F.outW / F.w / br, h0 = F.halfH * F.outH / F.h / br;
-    p = P.lensOut.use();
+    // upscale.js: to the canvas's own pixels (RCAS here, EASU as the lens's filter) when the picture is smaller
+    const up = r.upscale, src = up ? up.sharpen(T.graded) : T.graded;
+    p = ((up && up.lensProgram()) || P.lensOut).use();
     glx.bindTarget(null);
-    glx.bindTex(0, T.graded.tex[0]);
+    glx.bindTex(0, src.tex[0]);
     p.f4('u_lq', w0, h0, L ? L.fit : 1, L ? L.k2 : 0);
     p.f4('u_lr', L ? L.cr : 1, L ? L.sr : 0, L ? L.cp : 1, L ? L.sp : 0);
     p.f4('u_ly', L && L.cy !== undefined ? L.cy : 1, L && L.sy !== undefined ? L.sy : 0, 0, 0);

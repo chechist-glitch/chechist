@@ -24,7 +24,7 @@
 //   ORBIT    moving sideways swings the camera around the player: cam.x slides back by D sin(a) and the lens turns
 //            by yaw = a (lens.js: an exact homography). The player stays put on screen while the planes behind
 //            slide one way and the foreground the other: the street turns a little, real parallax.
-//   ZOOM     a soft punch-in on jump (a kick to a spring: it overshoots and settles) that stays a little in while
+//   ZOOM     every zoom pivots on the PLAYER (they keep their place on screen); a soft punch-in on jump (a kick to a spring: it overshoots and settles) that stays a little in while
 //            airborne; pushed in while aiming, with a kick on the first shot of a burst only (held fire does not
 //            pump); a small dip on landing; a touch wider when running.
 //   SHAKE    camera trauma (cinecam.js createShake) on shots, landings and the 'shake' event of other systems.
@@ -48,6 +48,13 @@
 //            big change of focus distance hunts (overshoots and searches back); jumps and climbs make him lift the
 //            camera late and overshoot. handheld scales all of it (0 = locked off).
 //   OPTIONS  DIRECTOR_OPTIONS lists every camera setting for the options menu; dir.get(key) / dir.set(key, v).
+//   SAFE     the last word, after every effect (hits, hand, sight, zoom, orbit, reveal, lens): the whole player - and
+//            the sight when it is near them - stays inside the frame less tune.safe of each edge. The frame slides
+//            (across: x; up and down: the lens shift) and, if they cannot fit, widens. Measured with the real
+//            projection (engine.project, the lens included), every drawn frame.
+//   ACTION   the operator's zoom also reads the street: a lot happening round the player (blasts, collapses, cars,
+//            people running: sub.action 0..1, game.js) pulls out to show it all; calm and still pushes in a little;
+//            a narrow place (a room) has its own framing.
 //
 //   const dir = createDirector(engine, { pois: [{ x, z, r, weight }] });
 //   every simulation step:  dir.update(dt, t, subject)   subject = player-like { x, y, vx, vy, facing, grounded,
@@ -84,7 +91,11 @@ export const DIRECTOR_TUNING = {
   yFollow: 0.55, yFollowAir: 0.25, yFreq: 0.55, // share of the player's height the camera follows
   // the operator's zoom (fractions of the zoom): interest pushes in, standing by a point of interest pushes in,
   // running pulls out; interest kicks (0..1) and its fade (s); the spring's speed (Hz)
-  opIn: 0.22, opPoi: 0.16, opRun: 0.12, opJump: 0.35, opShoot: 0.3, opHit: 0.7, opDecay: 1.4, opFreq: 0.28,
+  opIn: 0.08, opPoi: 0.16, opRun: 0.12, opJump: 0.35, opShoot: 0.3, opHit: 0.7, opDecay: 1.4, opFreq: 0.28,
+  // the action round the player pulls out (fraction of the zoom at full action), calm pushes in (after calmAfter s)
+  opAction: 0.32, opCalm: 0.1, calmAfter: 2.5,
+  // the safe frame: share of the frame kept clear at each edge; the sight counts when this close to the player (px)
+  safe: 0.15, safeSight: 260,
   // handheld: intensity, and at 1 the wander of roll / pitch (degrees), sideways / up-down (px) and zoom (fraction)
   handheld: 1, hhRoll: 0.4, hhPitch: 0.25, hhX: 4, hhY: 3, hhZoom: 0.006,
   // dutch angle at rest (degrees, towards the facing) and roll into the motion (degrees at full run speed)
@@ -114,6 +125,9 @@ export const DIRECTOR_TUNING = {
   // crane at rest: seconds still before it starts, how far it goes (degrees of pitch, zoom fraction, px down)
   craneAfter: 1.6, cranePitch: 4, craneZoom: 0, craneY: 8, craneFreq: 0.22, craneBack: 0.7,
 };
+
+/** the zoom at which the frame is composed: other zooms pivot on the player (pose) */
+const ZOOM_REF = DIRECTOR_TUNING.zoom;
 
 /** what a pose carries (dir.pose / dir.write) */
 const CAM_FIELDS = ['x', 'y', 'zoom', 'shiftY', 'pitch', 'yaw', 'roll', 'fisheye'];
@@ -252,7 +266,9 @@ export function createDirector(engine, o = {}) {
         poiNear = Math.min(1, poiNear) * Math.min(1, (sub.still - 0.8) / 1.5);
       } else poiNear = 0;
       S.reveal.target = time < revealUntil ? revealK : 0;
-      S.op.target = (T.opIn * Math.min(1, interest) + T.opPoi * poiNear) * (1 - S.reveal.value) - T.opRun * S.run.value;
+      const act = clamp(sub.action || 0, 0, 1), calm = (1 - act) * clamp(((sub.still || 0) - T.calmAfter) / 2, 0, 1);
+      S.op.target = (T.opIn * Math.min(1, interest) + T.opPoi * poiNear + T.opCalm * calm) * (1 - S.reveal.value) * (1 - act)
+        - T.opRun * S.run.value - T.opAction * act;
       S.pitch.target = clamp(sub.vy / 1000, -1, 1) * T.pitchVy;
       const resting = !override && sub.still > T.craneAfter;
       S.crane.target = resting ? 1 : 0;
@@ -311,6 +327,11 @@ export function createDirector(engine, o = {}) {
       const rv = S.reveal.value;
       let y = S.y.value - T.craneY * cr + T.revealUp * rv + S.bob.value * hk, zoom = T.zoom * (1 + S.zoom.value) * (1 + S.punch.value) * (1 - T.craneZoom * cr) * (1 + S.op.value) * (1 - T.revealZoom * rv);
       let pitch = T.pitch + S.pitch.value + T.cranePitch * cr + T.revealPitch * rv + S.nod.value * hk;
+      // every zoom (the operator's, a punch, a reveal, the menu's distance) closes on the PLAYER, not on the middle of
+      // the frame: across, the centre moves so that the player keeps their place on screen (as at the house zoom);
+      // up and down the lens shift does it (below), so the camera keeps its height and its look up
+      const kz = zoom > 0 ? ZOOM_REF / zoom : 1;
+      { const slide = Math.sin(a) * pivotD, px = sub.x; x = px - (px - (x + slide)) * kz - slide; }
       // the operator never loses the player: within keepIn of the half width from the centre (street only)
       if (m < 0.5) {
         const keep = (hand ? T.handKeep : T.keepIn) * halfW(zoom, sub.z);
@@ -336,6 +357,11 @@ export function createDirector(engine, o = {}) {
       // the lens shift lifts the wide street shot (the street in the lower third); a framing (a shop) brings its own
       // (default 0: centred) - at a room's zoom the street's shift would push the room out of the bottom of the frame
       cam.shiftY = lerp(T.shiftY, f && f.shiftY !== undefined ? f.shiftY : 0, f ? m : 0);
+      // (the vertical half of the zoom's pivot: the player's height on screen kept through the pitch homography)
+      if (kz !== 1 && m < 1) {
+        const Py = ((sub.y || 0) + 30 - y) * CAM_D / (CAM_D + (sub.z || 0)), A = CAM_D * Math.tan(Math.atan(Py / CAM_D) - pitch * DEG);
+        cam.shiftY = lerp(A - (A - cam.shiftY) * kz, cam.shiftY, m);
+      }
       cam.pitch = (pitch + shakeNow.pitch / DEG) * DEG;
       cam.yaw = a * (1 - m * 0.7);
       cam.roll = (S.roll.value * (1 - m * 0.6) + hr + (S.sway.value + S.hz.value) * hk) * DEG + shakeNow.roll;
@@ -355,6 +381,37 @@ export function createDirector(engine, o = {}) {
       const cam = engine.camera, k = p1 === p0 ? 1 : alpha;
       for (const f of CAM_FIELDS) cam[f] = lerp(p0[f], p1[f], k);
       for (const f of POST_FIELDS) if (p1[f] !== undefined) post[f] = lerp(p0[f] === undefined ? p1[f] : p0[f], p1[f], k);
+      dir.keepSafe();
+    },
+    /** SAFE: keep the player (and the near sight) inside the frame less tune.safe of each edge (see the header). */
+    keepSafe() {
+      const sub = last, cam = engine.camera;
+      if (!sub || !(T.safe > 0) || !engine.project || !engine.gl) return;
+      const cv = engine.gl.canvas, W = cv.clientWidth || cv.width, H = cv.clientHeight || cv.height;
+      if (!W || !H) return;
+      const z = sub.z || 0, lim = 1 - 2 * T.safe;
+      const pts = [[sub.x, sub.y], [sub.x, sub.y + 58], [sub.x - 10, sub.y + 30], [sub.x + 10, sub.y + 30]];
+      if (sub.sight && Math.hypot(sub.sight.x - sub.x, sub.sight.y - sub.y) < T.safeSight) pts.push([sub.sight.x, sub.sight.y, sub.sight.z]);
+      const n = (X, Y, Z) => { const q = engine.project(X, Y, Z); return [q.x / W * 2 - 1, 1 - q.y / H * 2]; };
+      const box = () => {
+        let x0 = 9, x1 = -9, y0 = 9, y1 = -9;
+        for (const p of pts) { const [a, b] = n(p[0], p[1], p[2] === undefined ? z : p[2]); x0 = Math.min(x0, a); x1 = Math.max(x1, a); y0 = Math.min(y0, b); y1 = Math.max(y1, b); }
+        return { x0, x1, y0, y1 };
+      };
+      for (let it = 0; it < 3; it++) {
+        const b = box();
+        // too big to fit: widen first
+        const sw = (b.x1 - b.x0) / (2 * lim), sh = (b.y1 - b.y0) / (2 * lim), s = Math.max(sw, sh);
+        if (s > 1) { cam.zoom /= s * 1.02; continue; }
+        let dnx = 0, dny = 0;
+        if (b.x1 > lim) dnx = lim - b.x1; else if (b.x0 < -lim) dnx = -lim - b.x0;
+        if (b.y1 > lim) dny = lim - b.y1; else if (b.y0 < -lim) dny = -lim - b.y0;
+        if (!dnx && !dny) return;
+        // how the frame answers (the lens is not linear): one px of x, one unit of lens shift
+        const [ax, ay] = n(sub.x, sub.y + 30, z);
+        if (dnx) { cam.x += 1; const gx = n(sub.x, sub.y + 30, z)[0] - ax; cam.x -= 1; if (Math.abs(gx) > 1e-6) cam.x += dnx / gx; }
+        if (dny) { cam.shiftY += 1; const gy = n(sub.x, sub.y + 30, z)[1] - ay; cam.shiftY -= 1; if (Math.abs(gy) > 1e-6) cam.shiftY += dny / gy; }
+      }
     },
     /** The largest lens margins the director can ask for (to reserve them once: no resize mid-game). */
     reserve() {

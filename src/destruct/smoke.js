@@ -290,6 +290,9 @@ void main() {
   float n = 0.65 * vnoise(wp * 0.03 + vec2(v_k * 13.0, -u_time * 0.3), 3) + 0.35 * vnoise(wp * 0.08 + vec2(v_k * 7.0, -u_time * 0.7), 4);
   float rho = max(d.r * (0.25 + 1.5 * n) - 0.06 - 0.6 * clamp(q.y / u_n.y * 1.6 - 0.3, 0.0, 1.0), 0.0);   // up high it breaks into tufts
   float a = 1.0 - exp(-rho * u_look.x);
+  // a subtle touch of voxel: every block of the slice takes one of a few steps of density (a hair of jitter per
+  // block so the steps never band), like the stacked cubes of the rest of the world
+  a = clamp(floor(a * 7.0 + hash2i(ivec2(floor(v_P.xy / u_pix)), int(v_k) + 5) * 0.9) / 7.0, 0.0, 1.0);
   float zs = textureLod(u_g3, gl_FragCoord.xy * u_res.zw, 0.0).r;
   a *= clamp((zs - v_P.z) / 10.0 + 0.5, 0.0, 1.0);
   if (a < 0.004) discard;
@@ -323,7 +326,7 @@ export function createSmoke(engine, sys, o = {}) {
   const P = {};
   const prog = (name, vs, fs) => P[name] || (P[name] = glx.program('humo-' + name, vs, fs));
   const grids = [];
-  let time = 0, acc = 0, emitters = [];
+  let time = 0, acc = 0, emitters = [], wind = 5;
 
   /**
    * The wall of the facade at X behind Z: the back of the nearest building slab there standing at or behind Z (its
@@ -441,7 +444,7 @@ export function createSmoke(engine, sys, o = {}) {
     // forces
     p = prog('forces', FULLSCREEN_VS, FORCES_FS).use(); setGrid(p, g); setEmitters(p, g);
     p.i1('u_vel', 0); p.i1('u_dens', 1); p.i1('u_wall', 2);
-    p.f4('u_force', 24, 7, 110, 5); p.f1('u_vort', 3.0); p.f1('u_spread', 45); p.f1('u_time', time);
+    p.f4('u_force', 24, 7, 110, wind); p.f1('u_vort', 3.0); p.f1('u_spread', 45); p.f1('u_time', time);
     glx.bindTex(0, g.vel[1].tex[0]); glx.bindTex(1, g.dens[0].tex[0]); glx.bindTex(2, g.wall); pass(p, g.vel[0]);
     // pressure: divergence, Jacobi, projection
     p = prog('div', FULLSCREEN_VS, DIV_FS).use(); setGrid(p, g); p.i1('u_vel', 0);
@@ -497,7 +500,7 @@ export function createSmoke(engine, sys, o = {}) {
     p.f3('u_sky', am.sky[0] * ak, am.sky[1] * ak, am.sky[2] * ak); p.f3('u_ground', am.ground[0] * ak, am.ground[1] * ak, am.ground[2] * ak);
     p.f3('u_soot', 0.2, 0.19, 0.185);
     p.f4('u_look', 1.3, 0.55, 0.45, 1.0);
-    p.f1('u_pix', 3);
+    p.f1('u_pix', 5);
     gl.bindVertexArray(vao);
     for (const g of live) {
       p.f3('u_n', g.nx, g.ny, g.nz); p.f2('u_atlas', g.nx * g.nz, g.ny);
@@ -509,5 +512,5 @@ export function createSmoke(engine, sys, o = {}) {
     }
   });
 
-  return { emit, update, _grids: grids, get grids() { return grids.length; }, get live() { return grids.filter((g) => g.live).length; }, quality: Q };
+  return { emit, update, _grids: grids, get wind() { return wind; }, set wind(v) { wind = v; }, get grids() { return grids.length; }, get live() { return grids.filter((g) => g.live).length; }, quality: Q };
 }

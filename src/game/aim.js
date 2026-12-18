@@ -31,9 +31,18 @@ const DEG = Math.PI / 180;
  * @param {Object} game  createGame(...)
  * @param {{tune?: Object, sight?: boolean, help?: boolean}} [o]
  */
+// the guide's colour per weapon (laser), the powers' by default
+const LASER = { carabina: [1, 0.22, 0.16], arpon: [0.45, 0.95, 1], iman: [0.4, 0.62, 1], mazo: [1, 0.62, 0.2], onda: [0.35, 1, 0.82], sierra: [1, 0.86, 0.25] };
+const LASER_POWER = [0.6, 0.95, 1];
+
 export function createAim(game, o = {}) {
   const T = { ...AIM_TUNING, ...(o.tune || {}) };
   const engine = game.engine, canvas = engine.gl.canvas;
+  // THE GUIDE: a fine laser from the muzzle to the point in the world (3D, so it has depth, blurs with the layers and
+  // follows a shot curving to the camera), pulses running along it, and a small coloured light where it lands
+  const dot = engine.scene.addLight({ type: 'point', color: [1, 0.3, 0.2], intensity: 0, radius: 38, size: 2, castShadow: false, enabled: false });
+  dot.lookFree = true;
+  let guideT = 0;
   const doc = typeof document !== 'undefined' ? document : null;
   let mode = 'keys', cx = 0, cy = 0, moved = 99, n = 0, pickHit = null;
   const target = { x: 0, y: 0, z: 0, hit: null }, plane = { x: 0, y: 0 };
@@ -87,7 +96,7 @@ export function createAim(game, o = {}) {
       const st = input.stick;
       if (st && (st[0] || st[1])) { mode = 'pad'; moved = 0; }
       else if (mode === 'pad' && !input.pad) mode = 'keys';
-      if (mode === 'keys') { aim.active = false; p.aimLocal = null; p.aimAng = null; p.aimHit = null; p.aimPlane = null; return; }
+      if (mode === 'keys') { aim.active = false; p.aimLocal = null; p.aimAng = null; p.aimHit = null; p.aimPlane = null; dot.enabled = false; return; }
       const sh = game.avatar.shoulder(p);
       if (mode === 'pad') {
         if (st[0] || st[1]) {
@@ -116,7 +125,10 @@ export function createAim(game, o = {}) {
       if (aim.recent && p.control && !busy && p.tune) p.aim = Math.min(p.aim, p.tune.aimHold * 0.5);
       p.aimHit = target.hit ? target : null;
       p.aimPlane = [plane.x, plane.y];
+      guide(dt, p, z);
     },
+    /** the guide's light (a pointer light at the aimed point) */
+    dot,
     /** Every drawn frame: the sight follows the cursor (or the stick's point). */
     draw() {
       if (!sights) return;
@@ -131,5 +143,42 @@ export function createAim(game, o = {}) {
     /** the sights (sights.js): aim.sights.find = (x, y, z) => the neon nearest a point (the storm's sight) */
     get sights() { return sights; },
   };
+  /** the guide: the laser from the muzzle to where the shot goes, pulses along it, the light where it lands */
+  function guide(dt, p, z) {
+    guideT += dt;
+    dot.enabled = false;
+    const entry = game.arsenal ? game.arsenal.active : null, id = entry ? entry.id : 'carabina';
+    if (!aim.recent || !p.control || (game.wheel && game.wheel.open) || p.aimAng === null || p.aimAng === undefined) return;
+    const col = LASER[id] || LASER_POWER, scene = engine.scene;
+    const [mx, my] = game.avatar.muzzle(p);
+    // where it goes: a carbine shot that curves to the camera follows its 3D path, else the point under the sight
+    let ex = target.x, ey = target.y, ez = target.z, lands = true;
+    if (entry && entry.carbine && game.weapon && game.weapon.curvedPath) {
+      const c = game.weapon.curvedPath(mx, my, z, p.aimAng);
+      if (c) { ex = c.x; ey = c.y; ez = c.z; lands = c.end; }
+    }
+    const L = Math.hypot(ex - mx, ey - my, ez - z);
+    if (L < 4) return;
+    // a fine broken line whose dashes crawl towards the point, fading along it
+    const n = Math.min(70, Math.ceil(L / 7)), crawl = Math.floor(guideT * 40);
+    for (let i = 1; i <= n; i++) {
+      if ((i - crawl) % 4 === 0) continue;
+      const f = i / n, a = 0.9 * (1 - 0.35 * f);
+      scene.spawn({ x: mx + (ex - mx) * f, y: my + (ey - my) * f, z: z + (ez - z) * f - 1, life: 1 / 60, size: [1.4, 1.4], color: col, alpha: [a, a], blend: 'add' });
+    }
+    // two pulses running along it
+    const hot = [Math.min(1, col[0] * 1.2 + 0.25), Math.min(1, col[1] * 1.2 + 0.25), Math.min(1, col[2] * 1.2 + 0.25)];
+    for (let k = 0; k < 2; k++) {
+      const f = (guideT * 1.6 + k * 0.5) % 1;
+      scene.spawn({ x: mx + (ex - mx) * f, y: my + (ey - my) * f, z: z + (ez - z) * f - 1, life: 1 / 60, size: [3.2, 3.2], color: hot, alpha: [1, 1], blend: 'add', shape: 'soft' });
+    }
+    // the point: a bright dot, and a small light on the wall or the floor where it lands
+    if (lands) {
+      const pulse = 0.8 + 0.2 * Math.sin(guideT * 18);
+      scene.spawn({ x: ex, y: ey, z: ez - 2, life: 1 / 60, size: [4.6 * pulse, 4.6 * pulse], color: hot, alpha: [1, 1], blend: 'add', shape: 'soft' });
+      Object.assign(dot, { x: ex, y: ey + 2, z: ez - 6, intensity: 2.2 * pulse, enabled: true });
+      dot.color[0] = col[0]; dot.color[1] = col[1]; dot.color[2] = col[2];
+    }
+  }
   return aim;
 }

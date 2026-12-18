@@ -123,7 +123,7 @@ function buildRoom(engine, slot, room, own = null) {
  * ramps keep their zRel (the depth of that floor).
  */
 const HW = 11;
-function roomWorld(room) {
+export function roomWorld(room) {
   const w = room.walk, lo = w.x0 + HW + 3, hi = w.x1 - HW - 3;   // the top is reached before the wall: step on
   const ramps = (room.stairs || []).map((s) => {
     const x0 = Math.max(s.x0, lo), x1 = Math.min(s.x1, hi);

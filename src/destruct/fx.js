@@ -58,9 +58,9 @@ export function createFx(sys, o = {}) {
    * Something flying that leaves a trail: kind 'ember' (a hot spark, its trail a line of fading sparks) or 'smoke'
    * (a dark bit of debris drawing a wisp of smoke; where it lands it smokes on for a while).
    */
-  function streak(X, Y, Z, vx, vy, kind, life) {
+  function streak(X, Y, Z, vx, vy, kind, life, color = null) {
     if (streaks.length >= MAX_STREAKS) return;
-    streaks.push({ x: X, y: Y, z: Z, vx, vy, t: 0, life, kind, acc: 0, landed: false });
+    streaks.push({ x: X, y: Y, z: Z, vx, vy, t: 0, life, kind, acc: 0, landed: false, color });
   }
   function updateStreaks(dt) {
     for (let i = streaks.length - 1; i >= 0; i--) {
@@ -83,7 +83,7 @@ export function createFx(sys, o = {}) {
       // the head: a hot pixel / a dark chunk (a particle of one frame)
       P.x = s.x; P.y = s.y; P.z = s.z; P.vx = 0; P.vy = 0; P.gravity = 0; P.drag = 0; P.turbulence = 0;
       P.life = dt * 1.6; P.alpha = [1, 1];
-      if (ember) { P.size = [1.6, 1.6]; P.color = [5.0, 2.2 - q, 0.5]; P.shape = 'pixel'; P.lit = false; P.blend = 'add'; }
+      if (ember) { P.size = [1.6, 1.6]; P.color = s.color ? [1 + s.color[0] * 4, 1 + s.color[1] * 4 - q, 1 + s.color[2] * 4] : [5.0, 2.2 - q, 0.5]; P.shape = 'pixel'; P.lit = false; P.blend = 'add'; }
       else { P.size = [3, 3]; P.color = [0.05, 0.045, 0.04]; P.shape = 'pixel'; P.lit = true; P.blend = 'alpha'; }
       spawn(P);
       // the trail
@@ -93,7 +93,7 @@ export function createFx(sys, o = {}) {
         if (ember) {
           if (s.landed) break;
           P.x = s.x - s.vx * dt * rnd(); P.y = s.y - s.vy * dt * rnd(); P.z = s.z;
-          P.vx = 0; P.vy = 0; P.life = 0.12 + 0.12 * rnd(); P.size = [1.2, 0.6]; P.color = [3.2, 1.1, 0.25]; P.alpha = [0.9, 0];
+          P.vx = 0; P.vy = 0; P.life = 0.12 + 0.12 * rnd(); P.size = [1.2, 0.6]; P.color = s.color ? [s.color[0] * 3.2, s.color[1] * 3.2, s.color[2] * 3.2] : [3.2, 1.1, 0.25]; P.alpha = [0.9, 0];
           P.gravity = 0; P.drag = 0; P.turbulence = 0; P.shape = 'pixel'; P.lit = false; P.blend = 'add';
         } else {
           if (lot(1) === 0) continue;
@@ -133,13 +133,16 @@ export function createFx(sys, o = {}) {
   }
 
   /** The whole visual of an explosion. */
-  function explosion(X, Y, Z, R, E) {
+  function explosion(X, Y, Z, R, E, color) {
     const k = Math.min(2.5, E / 100), kl = Math.min(1.5, k);   // (the lights of a huge blast saturate)
+    // a coloured blast (each weapon and power its own): its flash, fireball light, flames, glow and sparks
+    const C = color ? (() => { const m = Math.max(color[0], color[1], color[2], 1e-3); return [color[0] / m, color[1] / m, color[2] / m]; })() : null;
+    const flashC = C ? [0.45 + 0.55 * C[0], 0.45 + 0.55 * C[1], 0.45 + 0.55 * C[2]] : [1.0, 0.86, 0.62], ballC = C || [1.0, 0.42, 0.12];
     // flash: a real light, very bright, short, SMALL (hard-edged shadows) and a little in front of the blast (so the
     // things between it and the walls throw their shadows on them); then the fireball light
-    addLight({ type: 'point', x: X, y: Y + 10, z: Z - 18, color: [1.0, 0.86, 0.62], intensity: 11 * kl, radius: Math.min(R * 7, 520), size: 3,
+    addLight({ type: 'point', x: X, y: Y + 10, z: Z - 18, color: flashC, intensity: 11 * kl, radius: Math.min(R * 7, 520), size: 3,
       falloff: 0.2, castShadow: true, volumetric: 1.0 / Math.max(1, kl) }, 0.16, 'flash');
-    addLight({ type: 'point', x: X, y: Y + 16, z: Z - 14, color: [1.0, 0.42, 0.12], intensity: 3.4 * kl, radius: R * 4.5, size: 6,
+    addLight({ type: 'point', x: X, y: Y + 16, z: Z - 14, color: ballC, intensity: 3.4 * kl, radius: R * 4.5, size: 6,
       castShadow: true, volumetric: 1.2 }, 0.9 + 0.3 * k, 'fireball');
     // FIREBALL OF VOXELS: opaque glowing flame voxels bursting out, cooling and turning to smoke voxels
     if (sys.flame) {
@@ -147,7 +150,7 @@ export function createFx(sys, o = {}) {
       for (let i = 0; i < nV; i++) {
         const ang = rnd() * Math.PI * 2, sp = R * (0.5 + 1.4 * rnd());
         sys.flame(X + Math.cos(ang) * R * 0.1, Y + 6 + Math.sin(ang) * R * 0.1, Z - 4 - rnd() * 10, 1.1 + 0.9 * rnd() * Math.min(1.6, R / 60),
-          [Math.cos(ang) * sp, Math.abs(Math.sin(ang)) * sp * 0.7 + R * 0.6, -(10 + 60 * rnd()) * (Z > 28 ? 1.6 : 1)], 0.7);
+          [Math.cos(ang) * sp, Math.abs(Math.sin(ang)) * sp * 0.7 + R * 0.6, -(10 + 60 * rnd()) * (Z > 28 ? 1.6 : 1)], 0.7, C);
       }
     }
     // and a little soft glow around it (its puffs stop growing past a big grenade)
@@ -158,7 +161,7 @@ export function createFx(sys, o = {}) {
       P.vx = Math.cos(ang) * sp; P.vy = Math.sin(ang) * sp * 0.7 + R * 0.8;
       P.life = 0.3 + 0.6 * rnd(); P.size = [Rf * 0.2, Rf * (0.5 + 0.45 * rnd())];
       const hot = rnd();
-      P.color = hot < 0.25 ? [2.4, 1.7, 0.8] : hot < 0.7 ? [1.9, 0.75, 0.18] : [1.2, 0.32, 0.07]; P.alpha = [0.85, 0];
+      P.color = C ? [C[0] * (1.2 + hot), C[1] * (1.2 + hot), C[2] * (1.2 + hot)] : hot < 0.25 ? [2.4, 1.7, 0.8] : hot < 0.7 ? [1.9, 0.75, 0.18] : [1.2, 0.32, 0.07]; P.alpha = [0.85, 0];
       P.gravity = -60; P.drag = 3.2; P.turbulence = 30; P.shape = 'soft'; P.lit = false; P.blend = 'add';
       spawn(P);
     }
@@ -175,10 +178,10 @@ export function createFx(sys, o = {}) {
       spawn(P);
     }
     // sparks and embers; embers with trails and smoking bits of debris thrown far
-    sparks(X, Y + 4, Z - 2, Math.round(40 * k + 20), [5.0, 2.6, 0.8], R * 5, 0.8);
+    sparks(X, Y + 4, Z - 2, Math.round(40 * k + 20), C ? [1 + C[0] * 4, 1 + C[1] * 4, 1 + C[2] * 4] : [5.0, 2.6, 0.8], R * 5, 0.8);
     for (let i = 0; i < Math.round(8 + 8 * k); i++) {
       const a = Math.PI * (0.1 + 0.8 * rnd()), sp = R * (3 + 5 * rnd());
-      streak(X, Y + 6, Z - 3 - rnd() * 6, Math.cos(a) * sp, Math.sin(a) * sp, 'ember', 0.8 + 1.2 * rnd());
+      streak(X, Y + 6, Z - 3 - rnd() * 6, Math.cos(a) * sp, Math.sin(a) * sp, 'ember', 0.8 + 1.2 * rnd(), C);
     }
     for (let i = 0; i < Math.round(3 + 3 * k); i++) {
       const a = Math.PI * (0.15 + 0.7 * rnd()), sp = R * (2.5 + 3.5 * rnd());
@@ -187,7 +190,7 @@ export function createFx(sys, o = {}) {
     for (let i = 0; i < Math.round(14 * k); i++) {
       P.x = X + (rnd() - 0.5) * R; P.y = Y + rnd() * R * 0.6; P.z = Z - 3;
       P.vx = (rnd() - 0.5) * 80; P.vy = 30 + rnd() * 60;
-      P.life = 1.8 + rnd() * 2.2; P.size = [1.3, 0.8]; P.color = [4.0, 1.6, 0.4]; P.alpha = [1, 0];
+      P.life = 1.8 + rnd() * 2.2; P.size = [1.3, 0.8]; P.color = C ? [C[0] * 4, C[1] * 4, C[2] * 4] : [4.0, 1.6, 0.4]; P.alpha = [1, 0];
       P.gravity = 8; P.drag = 1.0; P.turbulence = 40; P.shape = 'pixel'; P.lit = false; P.blend = 'add';
       spawn(P);
     }

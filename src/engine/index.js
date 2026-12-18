@@ -51,6 +51,7 @@ import { Scene } from './scene.js';
 import { createRenderer, DEBUG_VIEWS } from './renderer.js';
 import { solveLens, lensForward, lensInverse } from './lens.js';
 import { installAtmosphere } from './atmos.js';
+import { installUpscale } from './upscale.js';
 
 export { DEBUG_VIEWS };
 
@@ -78,8 +79,13 @@ const QUALITY = {
   high: { name: 'high', scale: 1.0, maskWidth: 1536, shadows: true, maxSlices: 40, contactShadows: true, contactSteps: 12, contactLength: 24, contactThickness: 12, ssrSteps: 24, volSteps: 16, volShadows: true, bloomLevels: 6, dof: true },
 };
 
-/** Largest canvas backing size the engine will allocate (px). */
+/** Largest INTERNAL picture the engine will draw (px, before the lens margins), and largest canvas backing size. */
 const MAX_W = 2560, MAX_H = 1600;
+const MAX_CW = 3840, MAX_CH = 2400;
+
+/** autoQuality: the internal resolution steps (x quality.scale), from the top */
+const AUTO_STEPS = [1, 0.9, 0.8, 0.7, 0.6, 0.5];
+const LOWER = { high: 'medium', medium: 'low' };
 
 function userError(message, userMessage) {
   const e = new Error(message);
@@ -128,6 +134,64 @@ export function createEngine(canvas, opts = {}) {
     const h0 = viewHeight(cam) / 2, w0 = h0 * cam.aspect;
     const safe = 2.5 * 2 * h0 / Math.max(F.outH, 1);
     return solveLens(cam, w0, h0, w0 * F.w / Math.max(F.outW, 1) - safe, h0 * F.h / Math.max(F.outH, 1) - safe, lensTmp);
+  }
+
+  // ---- autoQuality (see engine.autoQuality): frame-to-frame times of the draws, the GPU time of each frame (a timer
+  //      query round engine.draw, read a few frames later), and the step of the internal resolution
+  const auto = { scale: 1, step: 0, ext: undefined, pool: [], busy: [], gpu: 0, dt: 0, last: 0, slowT: 0, fastT: 0, wait: 0 };
+  function autoStep(d) {
+    auto.slowT = 0; auto.fastT = 0; auto.dt = 0; auto.wait = 2000;
+    const i = auto.step + d;
+    if (i < 0) return;
+    if (i >= AUTO_STEPS.length) {
+      // below the last step: the next lighter preset, at about the same number of pixels
+      const name = LOWER[engine.quality.name];
+      if (!name) return;
+      const eff = engine.quality.scale * auto.scale, q = QUALITY[name];
+      engine.quality = { ...q };
+      engine.volumes.maxSlices = q.maxSlices;
+      let best = 0;
+      AUTO_STEPS.forEach((s, j) => { if (Math.abs(s * q.scale - eff) < Math.abs(AUTO_STEPS[best] * q.scale - eff)) best = j; });
+      auto.step = best;
+    } else auto.step = i;
+    auto.scale = AUTO_STEPS[auto.step];
+    engine.stats.autoScale = auto.scale;
+    engine.resize(cssW, cssH, dpr);
+  }
+  function autoTick(now) {
+    const dt = now - auto.last;
+    auto.last = now;
+    if (!(dt > 0) || dt > 120) return;                        // the first frame, a stall, a hidden tab
+    if (auto.wait > 0) { auto.wait -= dt; return; }            // after a change: the resize settles first
+    auto.dt = auto.dt ? auto.dt + (dt - auto.dt) * 0.08 : dt;
+    const budget = 1000 / Math.max(10, engine.autoTarget || 60), gpu = auto.ext ? auto.gpu : -1;
+    // slow: frames come late (and the GPU is busy enough that fewer pixels can help), or the GPU eats the budget
+    const late = auto.dt > budget * 1.12 && (gpu < 0 || gpu > budget * 0.6);
+    const slow = late || gpu > budget * 0.92;
+    const light = gpu > 0 && gpu < budget * 0.6 && auto.dt < budget * 1.06;
+    auto.slowT = slow ? auto.slowT + dt : 0;
+    auto.fastT = light ? auto.fastT + dt : 0;
+    if (auto.slowT > 1500) autoStep(1);
+    else if (auto.fastT > 5000 && auto.step > 0) autoStep(-1);
+  }
+  function autoBegin(now) {
+    autoTick(now);
+    if (auto.ext === undefined) auto.ext = gl.getExtension('EXT_disjoint_timer_query_webgl2') || null;
+    const X = auto.ext;
+    if (!X) return null;
+    if (auto.busy.length && gl.getParameter(X.GPU_DISJOINT_EXT)) { auto.pool.push(...auto.busy); auto.busy.length = 0; }
+    while (auto.busy.length && gl.getQueryParameter(auto.busy[0], gl.QUERY_RESULT_AVAILABLE)) {
+      const done = auto.busy.shift();
+      const ms = gl.getQueryParameter(done, gl.QUERY_RESULT) / 1e6;
+      auto.gpu = auto.gpu ? auto.gpu + (ms - auto.gpu) * 0.1 : ms;
+      engine.stats.gpuMs = auto.gpu;
+      auto.pool.push(done);
+    }
+    if (auto.busy.length > 4) return null;                     // the GPU is far behind: skip this frame
+    const qq = auto.pool.pop() || gl.createQuery();
+    gl.beginQuery(X.TIME_ELAPSED_EXT, qq);
+    auto.busy.push(qq);
+    return qq;
   }
 
   function setParams(filter) {
@@ -337,8 +401,21 @@ export function createEngine(canvas, opts = {}) {
     debugView: 'final',
     /** refreshed every frame. sprites = sprites drawn into the G-buffer, lonchas = the instances they became
      *  (flat sprites count 1, stacks their slices), stacks = sprites drawn as stacks, frameMs = CPU time of the
-     *  last engine.draw (not GPU time). */
-    stats: { drawCalls: 0, sprites: 0, lonchas: 0, stacks: 0, casters: 0, lights: 0, frameMs: 0, width: 0, height: 0 },
+     *  last engine.draw (not GPU time). width / height = the INTERNAL picture (before the lens margins), canvasW /
+     *  canvasH = the canvas backing store it is upscaled to (upscale.js); gpuMs = GPU time of a frame and autoScale =
+     *  the step of autoQuality (both only while autoQuality is on). */
+    stats: { drawCalls: 0, sprites: 0, lonchas: 0, stacks: 0, casters: 0, lights: 0, frameMs: 0, width: 0, height: 0, canvasW: 0, canvasH: 0, gpuMs: 0, autoScale: 1 },
+    /**
+     * The INTERNAL RESOLUTION and its upscaler (live; call engine.resize - or engine.setDisplay - after a change):
+     *   height     internal picture height in px at quality.scale 1 (its width follows the aspect of the canvas);
+     *              0 = native: the canvas's own pixels (the default: dev pages draw as they always did)
+     *   upscaler   'fsr' (FSR 1: EASU + RCAS) | 'bicubic' (Catmull-Rom), see upscale.js
+     *   sharpness  0..1, RCAS while upscaling (0 = none)
+     * The canvas backing store is always the native size of its CSS box (x dpr, up to 3840 x 2400), so a lower
+     * internal resolution (a fixed height, a quality preset, autoQuality) is upscaled by the last pass, never by the
+     * browser. The fixed FORMAT (16:9 letterbox, full screen) is the host's job: see display.js.
+     */
+    display: { height: 0, upscaler: 'fsr', sharpness: 0.5 },
     /** live quality settings (a copy of the preset): { name, scale, maskWidth, shadows, maxSlices (applied to
      *  engine.volumes by setQuality), contactShadows, contactSteps (ray steps per light and pixel), contactLength /
      *  contactThickness (layer px), contactStrength (0..1, default 0.8), ssrSteps, volSteps, volShadows,
@@ -361,8 +438,17 @@ export function createEngine(canvas, opts = {}) {
      *              (factor explode x (1 + gap); see scene.js and piece.gap in src/art/city/core.js)
      */
     volumes: { enabled: true, step: 1, maxSlices: QUALITY.high.maxSlices, bump: 0.25, sideTint: [0.50, 0.48, 0.58], sideGlow: 0.5, explode: 1 },
-    /** when true the engine may lower / raise quality.scale to hold the frame rate (stage E2; stored only for now) */
+    /**
+     * true: the engine holds autoTarget fps on its own (needs engine.draw driven by requestAnimationFrame): it lowers
+     * the internal resolution in steps (AUTO_STEPS x quality.scale; upscaled, the format never changes) when frames
+     * come late or the GPU time of a frame (EXT_disjoint_timer_query_webgl2, where the browser has it) eats the
+     * budget, for 1.5 s on end; below the last step it drops the quality preset (high -> medium -> low). It climbs back
+     * a step after 5 s with the GPU under 60 % of the budget. At most one change every 2 s (a change resizes the
+     * targets). Off by default (captures and tools draw by hand).
+     */
     autoQuality: false,
+    /** frames per second autoQuality holds */
+    autoTarget: 60,
     /** look parameters, plain tweakable numbers. exposure: linear gain before the tonemap; rim / specular: global
      *  multipliers of the lights' rim and specular terms. Stage E2 adds bloom, grain, vignette, grade ... */
     post: { exposure: 1.0, rim: 1.0, specular: 1.0 },
@@ -373,24 +459,44 @@ export function createEngine(canvas, opts = {}) {
 
     /**
      * Size the canvas backing store and every render target. Also sets canvas.style.width / height to the CSS size.
-     * backing size = css size x dpr x quality.scale, clamped to 2560 x 1600. camera.aspect = cssWidth / cssHeight
-     * (the host is responsible for keeping it inside ASPECT_MIN..ASPECT_MAX by letterboxing the canvas).
+     * canvas backing = css size x dpr (clamped to 3840 x 2400); internal picture = display.height (0: the canvas
+     * height) x quality.scale x the autoQuality step, at the aspect of the CSS box, clamped to 2560 x 1600; the last
+     * pass upscales it to the canvas (upscale.js). camera.aspect = cssWidth / cssHeight (the host keeps it inside
+     * ASPECT_MIN..ASPECT_MAX by letterboxing the canvas: display.js).
      * @param {number} cssWidth  CSS px
      * @param {number} cssHeight CSS px
      * @param {number} [devicePixelRatio=1]
      */
     resize(cssWidth, cssHeight, devicePixelRatio = 1) {
       cssW = Math.max(1, cssWidth); cssH = Math.max(1, cssHeight); dpr = Math.max(0.1, devicePixelRatio || 1);
-      let w = cssW * dpr * engine.quality.scale, h = cssH * dpr * engine.quality.scale;
+      let cw = cssW * dpr, ch = cssH * dpr;
+      const kc = Math.min(1, MAX_CW / cw, MAX_CH / ch);
+      cw = Math.max(16, Math.round(cw * kc)); ch = Math.max(16, Math.round(ch * kc));
+      const D = engine.display;
+      // (a fixed height above the canvas's own is the canvas's: no supersampling, and the steps below it still count)
+      let h = (D.height > 0 ? Math.min(D.height, ch) : ch) * engine.quality.scale * auto.scale, w = h * cssW / cssH;
       const k = Math.min(1, MAX_W / w, MAX_H / h);
       w = Math.max(16, Math.round(w * k)); h = Math.max(16, Math.round(h * k));
-      if (canvas.width !== w) canvas.width = w;
-      if (canvas.height !== h) canvas.height = h;
+      if (canvas.width !== cw) canvas.width = cw;
+      if (canvas.height !== ch) canvas.height = ch;
       canvas.style.width = cssW + 'px';
       canvas.style.height = cssH + 'px';
       engine.camera.aspect = cssW / cssH;
-      engine.stats.width = w; engine.stats.height = h;
+      const st = engine.stats;
+      st.width = w; st.height = h; st.canvasW = cw; st.canvasH = ch;
       if (!lost) engine.renderer.resize(w, h);
+    },
+
+    /**
+     * Change the internal resolution / upscaler (any subset of engine.display) and resize.
+     * @param {{height?: number, upscaler?: 'fsr'|'bicubic', sharpness?: number}} o
+     */
+    setDisplay(o = {}) {
+      const D = engine.display;
+      if (o.height !== undefined && isFinite(+o.height)) D.height = Math.max(0, +o.height);
+      if (o.upscaler) D.upscaler = o.upscaler;
+      if (o.sharpness !== undefined && isFinite(+o.sharpness)) D.sharpness = Math.min(1, Math.max(0, +o.sharpness));
+      engine.resize(cssW, cssH, dpr);
     },
 
     /**
@@ -407,7 +513,9 @@ export function createEngine(canvas, opts = {}) {
     draw(timeSeconds) {
       if (lost) return;
       const t0 = performance.now();
+      const q = engine.autoQuality ? autoBegin(t0) : null;
       engine.renderer.draw(timeSeconds);
+      if (q) gl.endQuery(auto.ext.TIME_ELAPSED_EXT);
       engine.stats.frameMs = performance.now() - t0;
     },
 
@@ -514,11 +622,13 @@ export function createEngine(canvas, opts = {}) {
   }
   engine.renderer = createRenderer(engine);
   installAtmosphere(engine);                             // fog, light shafts, reflections, depth of field, bloom, grade
+  installUpscale(engine);                                // the internal picture to the canvas: FSR 1 (EASU + RCAS)
 
   canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost = true; });
   canvas.addEventListener('webglcontextrestored', () => {
     gl.getExtension('EXT_color_buffer_float');
     gl.getExtension('OES_texture_float_linear');
+    auto.ext = undefined; auto.pool.length = 0; auto.busy.length = 0; auto.gpu = 0;
     engine.renderer.restore();
     for (const tex of textures) { const m = tex._mips; tex._mips = false; createGLTextures(tex); if (m) tex.ensureMips(); }
     lost = false;

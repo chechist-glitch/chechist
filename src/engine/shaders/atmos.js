@@ -473,24 +473,37 @@ layout(location = 0) in vec4 a_pos;
 layout(location = 1) in vec4 a_color;
 layout(location = 2) in vec4 a_misc;
 uniform vec3 u_ambient;
+uniform vec2 u_pbk;    // bokeh of the additive particles in front of the focus: (radius scale, cap ref px), 0 = off
 out vec2 v_q;
 flat out vec4 v_color;
 flat out vec4 v_misc;
 flat out float v_z;
+flat out float v_def;
 ${FRAME_GLSL}
 ${FOG_GLSL}
+${COC_GLSL}
 ${PLIGHTS_GLSL}
 void main() {
   vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
   vec3 P = a_pos.xyz;
   float p = u_cam.w / max(u_cam.w + P.z, 1.0);
-  vec2 fr = frameFromWorld(P) + corner * a_pos.w * 0.5 * p;
+  // ADDITIVE particles out of focus (sparks, tracers, bullets) open into their own disc: grown by their blur, the
+  // energy spread over it (dof.js turns the same thing into bokeh for the lights of the layers)
+  float half0 = a_pos.w * 0.5 * p, def = 0.0;
+  if (a_misc.z > 0.5 && u_pbk.x > 0.0) {
+    float raw = u_dof.x * (u_dof.y - 1.0 / max(u_cam.w + P.z, 1.0));
+    def = raw < 0.0 ? min(-raw * u_pbk.x, u_pbk.y) : abs(cocRef(P.z));
+  }
+  float half1 = half0 + def;
+  vec2 fr = frameFromWorld(P) + corner * half1;
   gl_Position = vec4(fr * u_view.zw, 0.0, 1.0);
   v_q = corner;
   vec3 light = vec3(1.0);
   if (a_misc.y > 0.5) light = u_ambient + lightsAt(P);
   float T = fogTransmittance(P);
   v_color = vec4(a_color.rgb * light * T + u_fogColor * (1.0 - T) * (1.0 - a_misc.z) * a_misc.y, a_color.a);
+  v_def = def / max(half1, 1e-3);
+  if (def > 0.0) v_color.rgb *= (half0 * half0) / (half1 * half1) * 1.27;   // the same energy on the disc (square -> disc)
   v_misc = a_misc;
   v_z = P.z;
 }`;
@@ -501,11 +514,17 @@ in vec2 v_q;
 flat in vec4 v_color;
 flat in vec4 v_misc;
 flat in float v_z;
+flat in float v_def;
 out vec4 o_color;
 ${NOISE_GLSL}
 void main() {
   float a = 1.0;
-  if (v_misc.x > 0.5) {
+  if (v_def > 0.25) {
+    // out of focus: a round disc with the bright rim of the lens (energy-neutral profile)
+    float r = length(v_q);
+    if (r >= 1.0) discard;
+    a = (1.0 - smoothstep(0.9, 1.0, r)) * (0.75 + 0.5 * smoothstep(0.55, 0.95, r)) * mix(1.0, 0.85, v_def);
+  } else if (v_misc.x > 0.5) {
     float r = length(v_q);
     if (r >= 1.0) discard;
     float n = vnoise(v_q * 1.6 + v_misc.w * 61.0, 3) + 0.5 * vnoise(v_q * 3.7 - v_misc.w * 23.0, 5);
@@ -835,6 +854,7 @@ uniform sampler2D u_lut;      // 32^3 grading LUT as 32 tiles of 32 x 32 side by
 uniform float u_lutMix;
 uniform vec4 u_tone;
 uniform vec4 u_curve;
+uniform vec4 u_varnish;   // the sheet over the picture: (scratches, smudges, reflection, -), 0 = off
 uniform vec4 u_lens;
 uniform vec3 u_shadowTint;
 uniform vec3 u_highTint;
@@ -850,6 +870,33 @@ float filmic(float x, vec4 k) {
   x = max(x, 0.0);
   return clamp(pow(x, k.x) / (pow(x, k.x * k.y) * k.z + k.w), 0.0, 1.0);
 }
+// THE VARNISH: a sheet of material in front of the lens, fixed to the frame. Its hairline scratches and the smudges
+// on it scatter only the light that strong lights throw on it (the bloom round them): away from the neon it is
+// invisible. And it reflects, faintly, the street's own glow (mirrored), more towards the frame's edges.
+float vhash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(vhash(i), vhash(i + vec2(1.0, 0.0)), f.x), mix(vhash(i + vec2(0.0, 1.0)), vhash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float scratch(vec2 px, float cell, float seed) {      // a short straight hairline in some cells of a grid
+  vec2 c = floor(px / cell), q = px - (c + 0.5) * cell;
+  if (vhash(c + seed) > 0.3) return 0.0;
+  float a = vhash(c + seed + 7.3) * 3.14159;
+  vec2 d = vec2(cos(a), sin(a));
+  float along = dot(q, d), across = dot(q, vec2(-d.y, d.x)) - (vhash(c + seed + 3.1) - 0.5) * cell * 0.4;
+  float len = cell * (0.18 + 0.24 * vhash(c + seed + 5.7));
+  return exp(-across * across * 1.8) * smoothstep(len, len * 0.4, abs(along)) * (0.4 + vhash(c + seed + 9.1));
+}
+vec3 varnish(vec3 bl) {
+  vec2 px = gl_FragCoord.xy;
+  float s = scratch(px, 46.0, 1.0) + 0.8 * scratch(px + 17.0, 83.0, 4.0) + 0.6 * scratch(px.yx + 5.0, 61.0, 9.0);
+  float sm = smoothstep(0.55, 0.9, vnoise(px / 230.0 + 3.0)) * (0.55 + 0.45 * vnoise(px / 31.0));
+  vec2 m = (vec2(1.0 - v_uv.x, v_uv.y) - 0.5) * 0.9 + 0.5;
+  vec3 rf = textureLod(u_bloom, m, 0.0).rgb * vec3(0.8, 0.9, 1.1);
+  float rim = smoothstep(0.2, 0.75, length((v_uv - 0.5) * vec2(1.0, 0.6)));
+  return bl * (s * u_varnish.x + sm * u_varnish.y) + rf * u_varnish.z * (0.3 + rim);
+}
 vec3 tonemap(vec3 col) {
   if (u_tone.z < 0.5) return aces(col);
   float peak = max(max(col.r, col.g), max(col.b, 1e-5));
@@ -861,13 +908,15 @@ vec3 tonemap(vec3 col) {
 }
 void main() {
   vec3 col = textureLod(u_scene, v_uv, 0.0).rgb;
-  col += textureLod(u_bloom, v_uv, 0.0).rgb * u_tone.y;
+  vec3 bl = textureLod(u_bloom, v_uv, 0.0).rgb * u_tone.y;
+  col += bl;
+  if (u_varnish.x + u_varnish.y + u_varnish.z > 0.0) col += varnish(bl);
+  col *= u_tone.x;
   if (u_halo.x > 0.0) {
     // halation: a tight warm halo around the strong lights only (film: light bounced back through the emulsion)
     vec3 h = textureLod(u_scene, v_uv, u_halo.z).rgb;
-    col += u_haloTint * (max(max(h.r, h.g), h.b) - u_halo.y > 0.0 ? (max(max(h.r, h.g), h.b) - u_halo.y) * u_halo.x : 0.0);
+    col += u_haloTint * (max(max(h.r, h.g), h.b) - u_halo.y > 0.0 ? (max(max(h.r, h.g), h.b) - u_halo.y) * u_halo.x * u_tone.x : 0.0);
   }
-  col *= u_tone.x;
   col = tonemap(col);
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = max(mix(vec3(l), col, u_lens.y), 0.0);

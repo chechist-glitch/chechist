@@ -36,6 +36,9 @@
 //                      in a worker; loader=demo: only the loading screen, the load faked (demo:0.47 frozen at 47 %);
 //                      loaderDebug=1: window.__loader tells its state and frame rate (scripted captures)
 //   options=0          no options menu (src/ui/options.js; Esc opens it)
+//   formato=16:9|2.39:1|16:10|libre   res=540|720|900|1080|1440|0 (0 = native)   escalado=fsr|bicubic   nitidez=0..1
+//                      the display (src/engine/display.js; default 16:9, 900p, FSR 1; manual=1: libre and native)
+//   auto=0             no autoQuality (the internal resolution never drops by itself)
 //
 // window.__azahar = { engine, game, info, at(t) } ; at(t) advances the simulation to time t (never backwards),
 // draws that frame and returns engine.stats. window.__ready = true after the first frame (and once the loading screen
@@ -43,7 +46,8 @@
 //
 // Playable single-file build:  node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html --out dist/play.html
 
-import { createEngine, clampAspect } from '../engine/index.js';
+import { createEngine } from '../engine/index.js';
+import { attachDisplay } from '../engine/display.js';
 import { marketSteps } from '../world/market.js';
 import { createGame } from '../game/game.js';
 import { makeRoom } from '../art/city/interiors.js';
@@ -51,8 +55,10 @@ import { placePiece } from '../art/city/core.js';
 import { makeCrates, makePallet } from '../art/city/props.js';
 import { attachDestruction } from '../destruct/game.js';
 import { attachPowers } from '../destruct/powers.js';
+import { createHeights } from '../game/heights.js';
 import { attachPhysicalWeapons } from '../game/physical.js';
 import { attachDress } from '../life/dress.js';
+import { installGameLife } from '../life/game.js';
 import { buildCourse } from '../game/course.js';
 import { createLoader, IN_LOADER_WORKER, runLoaderScene } from '../ui/loader.js';
 import { createOptions } from '../ui/options.js';
@@ -190,7 +196,9 @@ async function load(params, num, loader, at) {
     bounds: { x0: x0 + 200, x1: x1 - 200 },
   });
   await at(0.871, 'destruct');
-  const destruct = attachDestruction(engine, game);     // the street breaks (bullets, grenades, explosions)
+  const destruct = attachDestruction(engine, game, { market: info });   // the street breaks (bullets, grenades, explosions)
+  // the rooms and the structure of the upper storeys, painted now (placed on the first hole: src/destruct/floors.js)
+  if (destruct.floors && params.get('floorsWarm') !== '0') for (const p of destruct.floors.warm()) await at(0.871 + 0.016 * p, 'destruct');
   // the powers register themselves in the arsenal (1..6; their own picker, keys and HUD stay off)
   await at(0.911, 'powers');
   if (!game.arsenal) throw new Error('play: the game has no arsenal');
@@ -199,6 +207,24 @@ async function load(params, num, loader, at) {
   // the sight finds what is under it at its own depth (the nearest destructible texel along the view ray)
   game.aim.pick = (cx, cy) => destruct.destruct.pick(cx, cy);
   if (destruct.muzzleSmoke) game.weapon.smoke = destruct.muzzleSmoke;   // the carbine's barrel smoke (Destruction's)
+  // what moves round the player (the director's zoom pulls out with it): bodies tumbling, traffic going by
+  game.activity = () => {
+    const st = destruct.destruct.stats || {}, bodies = Math.min(1, (st.awake || 0) / 180);
+    const tr = game.traffic;
+    let cars = 0;
+    if (tr && tr.vehicles) for (const v of tr.vehicles) if (Math.abs((v.x || 0) - game.player.x) < 500 && Math.abs(v.speed || v.vx || 0) > 20) cars += 0.2;
+    return Math.min(1, 0.8 * bodies + Math.min(0.5, cars));
+  };
+  // the ways in at height (src/game/heights.js): the city's entrances into the rooms of the upper storeys, built by the
+  // destruction's floors (every piece a target); what stands in front of a room fades while the player is in it
+  if (info.entrances && destruct.floors) {
+    game.heights = createHeights(game, { entrances: info.entrances, floors: info.floors || destruct.floors.floors,
+      build: (f) => { const r = destruct.floors.build(f); return r && r.r ? { walk: r.r.room.walk, sprites: r.r.sprites } : null; },
+      // (everything of the building in front of the room's plane - facade slabs, the wall leaves of the storeys'
+      // structure, balconies, air conditioners, signs on the wall - from just off the street to the room; not its cards)
+      cover: (q) => destruct.destruct.targets.filter((t) => t.zBase > 4 && t.zBase < q.z - 1 &&
+        t.X0 < q.x1 && t.X1 > q.x0 && t.Y0 < q.y1 && t.Y1 > q.y0).map((t) => t.sprite) });
+  }
   // holes: the front of a room (its cutaway wall, its door and the ground-floor wall they sit in, as destruction
   // pieces) broken through where the player stands - nothing solid across a body's width from over a low sill (14 px)
   // to over the head - lets them in and out there
@@ -238,9 +264,22 @@ async function load(params, num, loader, at) {
   };
   await at(0.912, 'dress');
   const dress = attachDress(engine, game);      // the rooms dressed: things, life, light (src/life/dress.js)
+  if (destruct.rooms) destruct.rooms.setDress(dress);   // (a shop broken into from the street is dressed too)
+  // the street's life (src/life/game.js): asphalt, traffic, the near pavement, animals; ?vida=0 leaves it out
+  const life = params.get('vida') === '0' ? null : installGameLife(engine, info, game, { people: dress.people });
+  // the display (src/engine/display.js): 16:9 letterboxed, a fixed internal resolution upscaled to the screen (FSR 1),
+  // F11 full screen; captures (manual=1) keep the free window at native resolution unless the URL says otherwise
+  const manual = params.get('manual') === '1';
+  const display = attachDisplay(engine, canvas, {
+    format: params.get('formato') || (manual ? 'libre' : undefined),
+    height: params.has('res') ? num('res', 900) : (manual ? 0 : undefined),
+    upscaler: params.get('escalado') || undefined,
+    sharpness: params.has('nitidez') ? num('nitidez', 0.5) : undefined,
+    button: !manual && params.get('ui') !== '0',
+  });
   // the options menu (src/ui/options.js): the saved settings apply now, before the GPU warm-up; Esc once the game runs
   // (options=0: none; manual=1: the saved settings are not read, the captures stay the same)
-  const options = params.get('options') === '0' ? null : createOptions(engine, game, { storage: params.get('manual') !== '1' });
+  const options = params.get('options') === '0' ? null : createOptions(engine, game, { storage: params.get('manual') !== '1', display });
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
   if (script && PICKS[script]) {
@@ -251,20 +290,8 @@ async function load(params, num, loader, at) {
     if (e.code === 'KeyT') { const p = game.player; game.weapon.explode(p.x + p.facing * 60, 20); }
   });
 
-  function layout() {
-    const ww = window.innerWidth, wh = window.innerHeight;
-    const aspect = clampAspect(ww / wh);
-    let w = ww, h = Math.round(ww / aspect);
-    if (h > wh) { h = wh; w = Math.round(wh * aspect); }
-    canvas.style.left = Math.floor((ww - w) / 2) + 'px';
-    canvas.style.top = Math.floor((wh - h) / 2) + 'px';
-    engine.resize(w, h, window.devicePixelRatio || 1);
-  }
-  layout();
-  window.addEventListener('resize', layout);
-
   window.__azahar = {
-    engine, game, info, destruct, powers, gear, dress, options,
+    engine, game, info, destruct, powers, gear, dress, life, options, display,
     /** draw calls / lonchas / CPU ms the player (puppet + shots + fill light) adds to the current frame */
     cost() {
       game.draw();
@@ -301,6 +328,9 @@ async function load(params, num, loader, at) {
   console.log(`[play] ${s.width}x${s.height} drawCalls=${s.drawCalls} sprites=${s.sprites} lonchas=${s.lonchas} lights=${s.lights} cpuMs=${s.frameMs.toFixed(2)} glError=${engine.gl.getError()}`);
   const go = () => {
     game.start();
+    // autoQuality (src/engine/index.js): from here on, the internal resolution drops by itself where a machine does
+    // not reach 60 fps (auto=0: never)
+    engine.autoQuality = params.get('auto') !== '0';
     if (hud.parentNode) setInterval(() => {
       const st = engine.stats, p = game.player;
       hud.textContent = `${st.width}x${st.height} cpu ${st.frameMs.toFixed(1)} ms draws ${st.drawCalls} lonchas ${st.lonchas} lights ${st.lights} | ${p.state} x ${p.x.toFixed(0)} ${game.rooms.phase}`;
