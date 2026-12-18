@@ -37,7 +37,7 @@ import { createFx } from './fx.js';
 import { createHeaps } from './heaps.js';
 import { createSmoke } from './smoke.js';
 import { createCraters } from './craters.js';
-import { MATERIAL_LIST, MATERIALS } from './materials.js';
+import { MATERIAL_LIST, MATERIALS, materialOfName } from './materials.js';
 import { placePiece, flattenPiece } from '../art/city/core.js';
 import { createSpriteData } from '../art/spritedata.js';
 import { parallax } from '../constants.js';
@@ -179,6 +179,8 @@ export function createDestruct(engine, opts = {}) {
       }).filter(Boolean);
     }
     if (sprite.blend && sprite.blend !== 'opaque') return null;
+    // (the street's pieces say what they are made of: 'calle-<material>-<thing>')
+    if (!o.material) { const mn = materialOfName(o.pieceName || sprite.kitPiece); if (mn) o = { ...o, material: mn }; }
     const t = new Target(sys, sprite, o);
     sys.targets.push(t);
     if (t.kind === 'building' && t.fw > 60 && t.fh > 60) {
