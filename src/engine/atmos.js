@@ -28,6 +28,7 @@ import {
 } from './shaders/atmos.js';
 import { installLens } from './dof.js';
 import { installLooks } from './looks.js';
+import { installReflections } from './ssr.js';
 
 /** Lottes' filmic curve x^a / (x^(a d) b + c) through (0.18, mid) and (white, 1): [a, d, b, c] for FINAL_FS. */
 function filmicCurve(a, d, white, mid) {
@@ -316,6 +317,7 @@ export function installAtmosphere(engine) {
   ], 0.5);
   r.addTarget('fgHDR', HDR, 0.5);
   const lensStage = installLens(engine);
+  const tracedReflections = installReflections(engine);   // ssr.js: glass, metal, car paint ... (the ground: below)
   const pyramid = (name, n) => {
     const a = [];
     for (let i = 0; i < n; i++) a.push(r.addTarget(name + i, HDR, 0.5 / (1 << i)));
@@ -808,6 +810,7 @@ export function installAtmosphere(engine) {
     stageFog(glowNorm);
     if (view === 'haze') return show(T.hdrA.tex[0], ex, false);
     stageReflect();
+    tracedReflections.run();
     if (view === 'reflect') return show(T.hdrB.tex[0], ex, false);
     stageForward(F.time);
     if (view === 'coc') return show(T.hdrB.tex[0], ex, true);
@@ -846,9 +849,11 @@ export function installAtmosphere(engine) {
     // the cine lens (lens.js): screen pixel -> graded internal picture, then aberration, vignette, grain
     const br = engine.lens.breath;                 // focus breathing: the picture grows a little focusing closer
     const L = F.lens, w0 = F.halfW * F.outW / F.w / br, h0 = F.halfH * F.outH / F.h / br;
-    p = P.lensOut.use();
+    // upscale.js: to the canvas's own pixels (RCAS here, EASU as the lens's filter) when the picture is smaller
+    const up = r.upscale, src = up ? up.sharpen(T.graded) : T.graded;
+    p = ((up && up.lensProgram()) || P.lensOut).use();
     glx.bindTarget(null);
-    glx.bindTex(0, T.graded.tex[0]);
+    glx.bindTex(0, src.tex[0]);
     p.f4('u_lq', w0, h0, L ? L.fit : 1, L ? L.k2 : 0);
     p.f4('u_lr', L ? L.cr : 1, L ? L.sr : 0, L ? L.cp : 1, L ? L.sp : 0);
     p.f4('u_ly', L && L.cy !== undefined ? L.cy : 1, L && L.sy !== undefined ? L.sy : 0, 0, 0);
