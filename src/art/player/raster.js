@@ -3,6 +3,9 @@
 // collision box bottom), +x = forward (the character faces right), +y = up. Shapes are filled by coverage of the
 // texel centre - hard pixel edges, no anti-aliasing - and later outlined (selective outline: a darker shade of
 // the texel's own colour on the silhouette).
+// A cel can be SPUN (spin(a, px, py)): every shape drawn afterwards is turned by a about (px, py) as it is
+// rasterised - each texel asks where its centre came from - so a turned pose (a flip, a roll) keeps hard texel edges
+// and whole height levels instead of a resampled sprite.
 
 /** Material: { c: [r, g, b] 0..255, g: gloss 0..255, e: [r, g, b] emission or null, lv: height level } */
 export const mat = (hex, o = {}) => {
@@ -20,9 +23,25 @@ export class Cel {
     this.g = new Uint8Array(w * h);
     this.lv = new Uint8Array(w * h);
     this.noOl = new Uint8Array(w * h);             // texels that keep their colour on the silhouette
+    this.rot = null;
+  }
+  /** turn everything drawn from now on by a radians (counterclockwise, y up) about (px, py); 0 = none */
+  spin(a, px = 0, py = 0) { this.rot = a ? { c: Math.cos(a), s: Math.sin(a), px, py } : null; return this; }
+  /** shape space -> cel space (forward spin) */
+  _fwd(x, y) {
+    const r = this.rot; if (!r) return [x, y];
+    const dx = x - r.px, dy = y - r.py;
+    return [r.px + dx * r.c - dy * r.s, r.py + dx * r.s + dy * r.c];
+  }
+  /** cel space -> shape space */
+  _inv(x, y) {
+    const r = this.rot; if (!r) return [x, y];
+    const dx = x - r.px, dy = y - r.py;
+    return [r.px + dx * r.c + dy * r.s, r.py - dx * r.s + dy * r.c];
   }
   /** texel index of a point (x, y up), or -1 */
   idx(x, y) {
+    if (this.rot) [x, y] = this._fwd(x, y);
     const tx = Math.floor(this.ox + x), ty = Math.floor(this.oy - y);
     return tx < 0 || ty < 0 || tx >= this.w || ty >= this.h ? -1 : ty * this.w + tx;
   }
@@ -39,6 +58,18 @@ export class Cel {
   dot(x, y, m) { this.put(this.idx(x, y), m); }
   /** run fn(i, cx, cy) for every texel whose centre (in origin space) lies in the box */
   _box(x0, y0, x1, y1, fn) {
+    if (this.rot) {
+      const c = [this._fwd(x0, y0), this._fwd(x1, y0), this._fwd(x0, y1), this._fwd(x1, y1)];
+      const X0 = Math.min(...c.map((p) => p[0])), X1 = Math.max(...c.map((p) => p[0]));
+      const Y0 = Math.min(...c.map((p) => p[1])), Y1 = Math.max(...c.map((p) => p[1]));
+      const tx0 = Math.max(0, Math.floor(this.ox + X0)), tx1 = Math.min(this.w - 1, Math.ceil(this.ox + X1));
+      const ty0 = Math.max(0, Math.floor(this.oy - Y1)), ty1 = Math.min(this.h - 1, Math.ceil(this.oy - Y0));
+      for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+        const [sx, sy] = this._inv(tx + 0.5 - this.ox, this.oy - ty - 0.5);
+        fn(ty * this.w + tx, sx, sy);
+      }
+      return;
+    }
     const tx0 = Math.max(0, Math.floor(this.ox + x0)), tx1 = Math.min(this.w - 1, Math.ceil(this.ox + x1));
     const ty0 = Math.max(0, Math.floor(this.oy - y1)), ty1 = Math.min(this.h - 1, Math.ceil(this.oy - y0));
     for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) fn(ty * this.w + tx, tx + 0.5 - this.ox, this.oy - ty - 0.5);
@@ -71,6 +102,7 @@ export class Cel {
   }
   /** a 1-texel line (Bresenham on the texel grid) */
   line(ax, ay, bx, by, m) {
+    if (this.rot) { [ax, ay] = this._fwd(ax, ay); [bx, by] = this._fwd(bx, by); }
     let x = Math.floor(this.ox + ax), y = Math.floor(this.oy - ay);
     const x1 = Math.floor(this.ox + bx), y1 = Math.floor(this.oy - by);
     const dx = Math.abs(x1 - x), dy = -Math.abs(y1 - y), sx = x < x1 ? 1 : -1, sy = y < y1 ? 1 : -1;
@@ -88,7 +120,7 @@ export class Cel {
     for (let ty = 0; ty < this.h; ty++) for (let tx = 0; tx < this.w; tx++) {
       const i = ty * this.w + tx;
       if (!this.c[i * 4 + 3]) continue;
-      if (!test(tx + 0.5 - this.ox, this.oy - ty - 0.5)) continue;
+      if (!test(...this._inv(tx + 0.5 - this.ox, this.oy - ty - 0.5))) continue;
       const lv = this.lv[i];
       this.put(i, m);
       if (keepLevel && m.lv === undefined) this.lv[i] = lv;

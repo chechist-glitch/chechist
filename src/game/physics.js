@@ -5,22 +5,44 @@
 //                                               drop through holding down + jump (entreplantas, tables, awnings)
 //   ramps    { x0, x1, y0, y1 }                 walkable slopes from (x0, y0) to (x1, y1): stairs between floors
 //   floorY   the ground (default 0)       x0, x1  hard limits of the plane (walls at the ends)
+//   climbs   { kind, x0, x1, y0, y1, z }    what the climber holds (market.js buildMarket().climb): 'ledge' = a bar
+//                                               along x to hang from (its top y1: the front edge of a pasarela, the floor
+//                                               line of a facade); 'ladder' | 'pipe' | 'fireEscape' | 'wall' = columns
+//                                               climbed up and down. z = the depth of the thing (0 = the walk plane).
+//   platforms { x0, x1, y, z, kind }       what can be stood on up there: become one-way ledges.
+// A 'fireEscape' that rises from the ground to a platform is a STAIR: a ramp with gate = true, walked only once the
+// player boards it (up at its foot) or comes down from above (moveBox option stairs).
 //
 // The player is a box { x (centre), y (feet), w, h }. moveBox resolves X then Y against the solids, then the
 // ledges and ramps for downward motion. All O(number of shapes); a street has a few dozen.
 
 /**
- * @param {Object} [o]  { solids, ledges, ramps, floorY = 0, x0 = -1e9, x1 = 1e9 }
+ * @param {Object} [o]  { solids, ledges, ramps, climbs (or climb), platforms, floorY = 0, x0 = -1e9, x1 = 1e9 }
  */
 export function createWorld(o = {}) {
-  return {
+  const W = {
     solids: (o.solids || []).map((s) => ({ ...s })),
     ledges: (o.ledges || []).map((s) => ({ ...s })),
     ramps: (o.ramps || []).map((s) => ({ ...s })),
+    climbs: (o.climbs || o.climb || []).map((s) => ({ ...s })),
     floorY: o.floorY || 0,
     x0: o.x0 === undefined ? -1e9 : o.x0,
     x1: o.x1 === undefined ? 1e9 : o.x1,
   };
+  const plats = o.platforms || [];
+  for (const p of plats) W.ledges.push({ x0: p.x0, x1: p.x1, y: p.y, z: p.z, kind: p.kind || 'platform' });
+  // stairs: a fire escape standing on the ground whose top meets the end of a platform (it climbs towards it)
+  for (const c of W.climbs) {
+    if (c.kind !== 'fireEscape' || c.y0 > W.floorY + 4) continue;
+    const p = plats.find((q) => Math.abs(q.y - c.y1) < 8 && (Math.abs(q.x0 - c.x1) < 10 || Math.abs(q.x1 - c.x0) < 10));
+    if (!p) continue;
+    const right = Math.abs(p.x0 - c.x1) < 10, land = Math.min(16, (c.x1 - c.x0) * 0.25);
+    c.stair = right ? 1 : -1;
+    W.ramps.push(right ? { x0: c.x0, x1: c.x1 - land, y0: c.y0, y1: c.y1, gate: true, z: c.z }
+      : { x0: c.x0 + land, x1: c.x1, y0: c.y1, y1: c.y0, gate: true, z: c.z });
+    W.ledges.push(right ? { x0: c.x1 - land, x1: c.x1 + 1, y: c.y1, z: c.z, kind: 'landing' } : { x0: c.x0 - 1, x1: c.x0 + land, y: c.y1, z: c.z, kind: 'landing' });
+  }
+  return W;
 }
 
 /** Height of a ramp at x, or -Infinity outside it. */
@@ -36,8 +58,9 @@ const overlaps = (a0, a1, b0, b1) => a0 < b1 && a1 > b0;
  * @param {Object} W  createWorld
  * @param {{x:number, y:number, w:number, h:number}} b
  * @param {number} dx @param {number} dy
- * @param {{dropThrough?: boolean, stepUp?: number, wasGrounded?: boolean}} [o]  stepUp: how high a step the
- *        box climbs without jumping (default 6 px; a kerb); wasGrounded: snap down onto ramps / steps going down
+ * @param {{dropThrough?: boolean, stepUp?: number, wasGrounded?: boolean, stairs?: boolean}} [o]  stepUp: how high a
+ *        step the box climbs without jumping (default 6 px; a kerb); wasGrounded: snap down onto ramps / steps going
+ *        down; stairs: the gated ramps (fire-escape stairs) count
  * @returns {{ground:boolean, ceiling:boolean, wallL:boolean, wallR:boolean, groundKind:string|null}}
  */
 export function moveBox(W, b, dx, dy, o = {}) {
@@ -78,6 +101,7 @@ export function moveBox(W, b, dx, dy, o = {}) {
     }
     for (const r of W.ramps) {
       if (o.dropThrough) break;
+      if (r.gate && !o.stairs) continue;
       const ry = rampY(r, b.x);
       if (ry === -Infinity) continue;
       // standing on it, landing on it, or following it up / down while walking
@@ -89,6 +113,26 @@ export function moveBox(W, b, dx, dy, o = {}) {
   }
   b.y = ny;
   return res;
+}
+
+/** Is the rectangle clear of every solid? */
+export function isFree(W, x0, x1, y0, y1) {
+  for (const s of W.solids) if (overlaps(x0, x1, s.x0, s.x1) && overlaps(y0, y1, s.y0, s.y1)) return false;
+  return true;
+}
+
+/**
+ * The solid wall the box touches on side dir (+1 right, -1 left): its face is within `gap` px of the box side and
+ * it covers at least half the box's height. Returns the solid or null. (The ends of the plane are not walls.)
+ */
+export function touchWall(W, b, dir, gap = 1.5) {
+  const edge = b.x + dir * b.w / 2;
+  for (const s of W.solids) {
+    const d = dir > 0 ? s.x0 - edge : edge - s.x1;
+    if (d < -1 || d > gap) continue;
+    if (Math.min(b.y + b.h, s.y1) - Math.max(b.y, s.y0) >= b.h * 0.5) return s;
+  }
+  return null;
 }
 
 /** Is the box standing on something at its current position (probe 1 px down)? */
