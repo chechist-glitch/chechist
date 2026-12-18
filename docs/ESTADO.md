@@ -142,6 +142,8 @@ intensidad de la cámara al hombro y volumen. Se abre con Esc y se aplica en viv
 - Densidad detrás: al reventar un edificio nunca debe verse el fondo. Que se vea masivo: estructura, plantas y relleno
   hasta atrás.
 - Rótulos y banderolas que cruzan hacia la cámara, en profundidad, y no solo en horizontal.
+- Interiores en altura trabajados como niveles: pisos, áticos, azoteas, terrazas, balcones corridos, galerías, plazas en
+  altura y escaleras interiores, con entradas claras marcadas en `buildMarket().entrances`.
 
 **Destrucción:**
 - LO MÁS URGENTE: enganchar las salas y la estructura de las plantas altas (`buildMarket().floors` y
@@ -160,6 +162,8 @@ intensidad de la cámara al hombro y volumen. Se abre con Esc y se aplica en viv
 - FALLO: el fogonazo a veces sale hacia un lado y no sale de la boca del arma hacia la mira.
 - Mira y menú radial mucho más espectaculares, dinámicos y sorprendentes.
 - Entrar y salir de los locales también por los agujeros.
+- Entrar en los edificios a cualquier altura, fácil e intuitivo: indicación clara junto a cada entrada, la E o entrar
+  directo saltando o trepando, cámara bien colocada en cada interior, y moverse dentro como en un nivel.
 
 **Movimiento:**
 - El muñeco no era lo pedido. El personaje tiene que estar hecho por capas laminadas (lonchas o vóxeles, como el resto
