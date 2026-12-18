@@ -17,6 +17,8 @@
 // - GRENADES: an ability (game.abilities): G (keyboard) or Y (gamepad) throws one from the hand, low into the depth
 //   of the street, at the shop in front of the player; bridge.throwGrenade() does the same from scripts
 // - colliders of the game (crates to jump on) that lose most of their slab stop colliding
+// - THE UPPER STOREYS (floors.js, with o.market = buildMarket()'s info): the first hole in a storey opens onto its
+//   room and the structure of the building, all of it breakable; a storey whose columns are gone comes down
 // - THE ROOMS (rooms.js): inside the shops everything breaks too - the room's walls and every thing on its own
 //   (registered when the player walks in / Vida dresses the room); inside, a shot strikes the first thing of the
 //   room under it on screen, whatever its depth
@@ -24,6 +26,7 @@
 import { createDestruct, placeDestructible } from './index.js';
 import { makeSceneDestructible } from './street.js';
 import { attachRooms, ROOM_BODIES } from './rooms.js';
+import { attachFloors } from './floors.js';
 import { makeCar } from '../art/city/vehicles.js';
 import { parallax } from '../constants.js';
 
@@ -39,7 +42,8 @@ export function attachDestruction(engine, game, o = {}) {
   const bus = game.bus;
   const destruct = createDestruct(engine, { autoUpdate: false, seed: o.seed || 23, maxBodies: (o.maxBodies || 1200) + ROOM_BODIES, maxLights: o.maxLights || 6 });
   // (never the player's puppet nor the shots: animated sprites are not slabs)
-  const street = makeSceneDestructible(destruct, engine, { xMin: o.xMin, xMax: o.xMax, exclude: [game.avatar && game.avatar.layer, game.weapon && game.weapon.layer].filter(Boolean) });
+  // (with the market's storeys: the whole height of the facades and towers; else about two storeys)
+  const street = makeSceneDestructible(destruct, engine, { xMin: o.xMin, xMax: o.xMax, yMax: o.yMax || (o.market ? 4000 : undefined), exclude: [game.avatar && game.avatar.layer, game.weapon && game.weapon.layer].filter(Boolean) });
   // cars parked at the edge of the road (the street keeps its road for the traffic: these are the game's own)
   if (o.parked !== false) {
     const layer = engine.scene.addLayer({ name: 'aparcados', z: -60, lit: true }), pk = parallax(layer.z);
@@ -50,6 +54,7 @@ export function attachDestruction(engine, game, o = {}) {
   }
   const GR = { energy: 150, radius: 80, fuse: 1.5, ...(o.grenade || {}) };
   const rooms = attachRooms(destruct, game, engine);
+  const floors = o.market ? attachFloors(destruct, engine, o.market) : null;
 
   // ---- one destruction update per rendered frame, on the game clock
   let last = game.time;
@@ -59,6 +64,7 @@ export function attachDestruction(engine, game, o = {}) {
     // one update per frame; a long gap (a capture that jumps ahead, a stall) is caught up in steps of 1/60 s
     let dt = Math.max(0, now - last);
     if (rooms) rooms.update();
+    if (floors) floors.update(dt);
     if (dt <= 1 / 30) destruct.update(dt);
     else for (let n = 0; dt > 1e-6 && n < 240; n++) { const h = Math.min(dt, 1 / 60); destruct.update(h); dt -= h; }
     last = now;
@@ -169,5 +175,5 @@ export function attachDestruction(engine, game, o = {}) {
     }
   }
 
-  return { destruct, street, rooms, throwGrenade, grenade: GR };
+  return { destruct, street, rooms, floors, throwGrenade, grenade: GR };
 }

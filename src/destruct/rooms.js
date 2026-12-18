@@ -6,7 +6,7 @@
 //
 // WHAT IS REGISTERED, one room at a time (never at load: the rooms stand behind the facades):
 //   - when the player walks in ('enter' on the game bus), or a blast / a shot reaches it from the street (a grenade
-//     thrown in through the door: sys.onBlast): the room's own slabs (rooms.js buildRoom, layers
+//     thrown in through the door: sys.blastHooks): the room's own slabs (rooms.js buildRoom, layers
 //     'room:<shop>:<zRel>'): its cards - walls, floor, ceiling, counters ('sala-<material>-<card>': the building
 //     kind, they hole and crumble like a facade) - and the loose things of the kit ('sala-<material>-<thing>' with
 //     piece.loose, src/art/city/interiors.js), each one a body of its own;
@@ -115,14 +115,14 @@ export function attachRooms(destruct, game, engine) {
   // walking out: what still flies about in the room goes (what lies on its floor stays)
   bus.on('exit', (e) => { const b = roomOf(e.shop); if (b) phys.eachTagged(tagOf(b), (i, asleep) => { if (!asleep) phys.remove(i); }); });
   // a blast or a shot from the street that reaches into a room nobody has entered yet
-  sys.onBlast = (X, Y, Z, r) => {
+  (sys.blastHooks || (sys.blastHooks = [])).push((X, Y, Z, r) => {
     if (registered.size === R.built.length) return;
     for (const b of R.built) {
       if (registered.has(b.slot.id) || X + r < b.slot.x0 || X - r > b.slot.x1 || Z + r < b.z0 || Z - r > b.z1) continue;
       registerRoom(b);
       if (b.dress || b.room.dress) registerDress(b, b.dress || b.room.dress);
     }
-  };
+  });
 
   // ---- the debris stays in the room (the share of the pool: index.js spawnPiece / spawnChunk, sys.roomCap)
   function update() {

@@ -187,7 +187,9 @@ async function load(params, num, loader, at) {
     bounds: { x0: x0 + 200, x1: x1 - 200 },
   });
   await at(0.818, 'destruct');
-  const destruct = attachDestruction(engine, game);     // the street breaks (bullets, grenades, explosions)
+  const destruct = attachDestruction(engine, game, { market: info });   // the street breaks (bullets, grenades, explosions)
+  // the rooms and the structure of the upper storeys, painted now (placed on the first hole: src/destruct/floors.js)
+  if (destruct.floors && params.get('floorsWarm') !== '0') for (const p of destruct.floors.warm()) await at(0.818 + 0.016 * p, 'destruct');
   // the powers register themselves in the arsenal (1..6; their own picker, keys and HUD stay off)
   await at(0.835, 'powers');
   if (!game.arsenal) throw new Error('play: the game has no arsenal');

@@ -148,6 +148,10 @@ export function createDestruct(engine, opts = {}) {
       texelWorld: half / (big ? 12 : 6), drag: 0, lift: 18 });
   };
 
+  /** hooks called with (X, Y, Z, R) at every blast and every shot, before it strikes (rooms.js, floors.js) */
+  sys.blastHooks = [];
+  sys.later = (dt, fn) => later(dt, fn);
+  sys.emitShake = (strength) => emit('shake', { strength });
   function emit(name, e) {
     const l = listeners[name];
     if (l) for (const fn of l.slice()) fn(e);
@@ -968,7 +972,8 @@ export function createDestruct(engine, opts = {}) {
     const t0 = performance.now();
     const X = e.x, Y = e.y, Z = e.z, R = e.radius || 60, E = e.energy === undefined ? 100 : e.energy;
     sys.stats.explosions++;
-    if (sys.onBlast) sys.onBlast(X, Y, Z, R);
+    // (what is built only when something breaks into it: the rooms of the shops, the upper storeys)
+    for (const h of sys.blastHooks) h(X, Y, Z, R);
     if (e.quiet && e.crater && sys.craters) sys.craters.blast(X, Y, Z, R, E);
     if (!e.quiet) {
       fx.explosion(X, Y, Z, R, E); voxelSmoke(X, Y, Z, R, E); bounceLight(X, Y, Z, R, E); flashCasters(X, Z, R, 0.6);
@@ -1066,7 +1071,7 @@ export function createDestruct(engine, opts = {}) {
     const E = e.energy === undefined ? 30 : e.energy;
     const R = e.radius || 2.5 + Math.sqrt(E) * 0.35;
     const X = e.x, Y = e.y, Z = e.z;
-    if (sys.onBlast && !e.target) sys.onBlast(X, Y, Z, R);
+    for (const h of sys.blastHooks) h(X, Y, Z, R);
     phys.blast(X, Y, Z, R * 3, E * 3);
     const any = hitAll(e.target ? [e.target] : sys.targets, X, Y, Z, R, E, true, e.dir);
     if (!any) fx.sparks(X, Y, Z, 4, [3, 2.4, 1.6], 120, 0.3);
@@ -1285,6 +1290,23 @@ export function createDestruct(engine, opts = {}) {
    * Tear a whole slab off (everything still on it) and throw it with v = [vx, vy, vz]: it flies as one piece (or as
    * a few slabs if it is very big). Powers use it to lift a car or suck a sign in. Returns false if nothing was left.
    */
+  /**
+   * Tear the cells of slab t inside the world box (x0, y0) - (x1, y1) off it, and let them fall with push = [vx, vy, vz]:
+   * in big slabs of about 2.5 m that fall together (a storey coming down). Returns the number of cells.
+   */
+  function dropRegion(t, x0, y0, x1, y1, push) {
+    t.prepare();
+    if (!t._lw) firstLook(t);
+    const cells = [];
+    for (let c = 0; c < t.nc; c++) {
+      if (!t.cAlive[c] || t.cCavity[c] || t.cQueued[c]) continue;
+      t.cellWorld(c, tmp);
+      if (tmp.x >= x0 && tmp.x <= x1 && tmp.y >= y0 && tmp.y <= y1) cells.push(c);
+    }
+    if (cells.length) fall(t, cells, push);
+    return cells.length;
+  }
+
   function launch(t, v) {
     if (t._launched) return false;
     for (const q of t.group ? t.group.targets : [t]) if (q.dressPiece && !q.dressPiece.stopped) q.dressPiece.stop();
@@ -1454,7 +1476,7 @@ export function createDestruct(engine, opts = {}) {
   if (opts.autoUpdate !== false) engine.scene.onUpdate((time, dt) => update(dt));
 
   return {
-    explode, impact, cut, launch, tear, crush, update, register, throwGrenade, pick, prepareAll, prepareIdle,
+    explode, impact, cut, launch, dropRegion, tear, crush, update, register, throwGrenade, pick, prepareAll, prepareIdle,
     on(name, fn) { (listeners[name] || (listeners[name] = [])).push(fn); return fn; },
     off(name, fn) { const l = listeners[name]; if (l) { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); } },
     /** live numbers: bodies (awake + asleep), pending pieces, uploads, cpuMs of the last update, explosions ... */
