@@ -68,7 +68,8 @@ export function createGame(engine, o = {}) {
   bus.on('shoot', () => director.punch('shoot'));
   bus.on('shake', (e) => director.shake(+e.strength || 0));
   bus.on('camhit', (e) => game.cameraHit(e));
-  let slowLeft = 0, slowScale = 1;
+  let slowLeft = 0, slowScale = 1, flash = 0;
+  const baseExposure = engine.post.exposure === undefined ? 1 : engine.post.exposure;
 
   const game = {
     engine, bus, input, player, avatar, weapon, director, rooms, world, feel, occluders,
@@ -78,12 +79,14 @@ export function createGame(engine, o = {}) {
     abilities: [],
     /**
      * CAMERA HIT for powers and blasts (also the bus event 'camhit' with the same fields): shake (0..1 trauma),
-     * zoom (punch-in as a fraction of the zoom, e.g. 0.06; negative kicks out), slow (time scale of a moment of slow
+     * zoom (punch-in as a fraction of the zoom, e.g. 0.06; negative kicks out), flash (exposure added for an
+     * instant, e.g. 0.35; negative darkens; it dies over a few drawn frames), slow (time scale of a moment of slow
      * motion, e.g. 0.25; 0 / 1 = none) for slowTime REAL seconds (default 0.25), then back to normal in ~0.15 s.
      * Slow motion acts on the real-time loop only (game.start); captures with game.advance stay in simulation time.
      */
-    cameraHit({ shake = 0, zoom = 0, slow = 0, slowTime = 0.25 } = {}) {
+    cameraHit({ shake = 0, zoom = 0, flash: fl = 0, slow = 0, slowTime = 0.25 } = {}) {
       director.hit(shake, zoom);
+      if (Math.abs(fl) > Math.abs(flash)) flash = fl;
       if (slow > 0 && slow < 1) { slowScale = Math.min(slowLeft > 0 ? slowScale : 1, slow); slowLeft = Math.max(slowLeft, slowTime); loop.timeScale = slowScale; }
     },
     /** simulation time */
@@ -110,6 +113,11 @@ export function createGame(engine, o = {}) {
     /** Draw the frame. alpha (0..1, default 1): where between the last two simulation steps it is shown. */
     draw(alpha = 1) {
       director.write(pose0, pose1, alpha);
+      if (flash) {                         // the exposure flash of a camera hit, per drawn frame (not game time)
+        engine.post.exposure = baseExposure * Math.max(0.35, 1 + flash);
+        flash = Math.abs(flash) < 0.01 ? 0 : flash * 0.72;
+        if (!flash) engine.post.exposure = baseExposure;
+      }
       avatar.place(alpha);
       engine.draw(loop.t - (1 - alpha) * loop.step);
     },

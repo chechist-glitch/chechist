@@ -18,6 +18,8 @@
 //     鋸 SIERRA  (mouse wheel) a spinning disc that bounces along the street, between the pavement and the facades,
 //                cutting everything it touches for three seconds.
 // Aim (arsenal.js): horizontal, UP = 55 degrees up, DOWN in the air = 45 degrees down.
+// STREET ONLY: inside a shop (game.rooms.phase !== 'street') they do not fire - the disc's bounce, the wave's windows
+// and the reach of the hook and the hammer are built for the street's planes.
 // BUDGET: no new pieces are torn off while the destruction has more than 1000 bodies or the particles pass 2200;
 // at most a dozen whole pieces per action; one light (the disc's).
 
@@ -44,6 +46,12 @@ export function attachPhysicalWeapons(engine, game, bridge) {
   const centre = (t) => ({ x: (t.X0 + t.X1) / 2, y: (t.Y0 + t.Y1) / 2, z: (t.zFront + t.zBase) / 2 });
   const loose = (t) => t.kind !== 'building' && !t._launched;
   const isMetal = (t) => t.kind === 'vehicle' || t.kind === 'sign' || METAL.test(t.name);
+  const street = () => !game.rooms || game.rooms.phase === 'street';
+  /** an arsenal entry that only fires, holds and lets go on the street */
+  const streetOnly = (w) => {
+    for (const k of ['fire', 'hold', 'release']) if (w[k]) { const f = w[k]; w[k] = (...a) => (street() || k === 'release' ? f(...a) : undefined); }
+    return w;
+  };
 
   /** The first solid destructible texel along a ray (x, y) + s (dx, dy), s <= maxT, of slabs between zMin and zMax,
    *  at least minY high. */
@@ -369,7 +377,7 @@ export function attachPhysicalWeapons(engine, game, bridge) {
     },
   };
 
-  const list = [harpoon, magnet, hammer, wave, saw];
+  const list = [harpoon, magnet, hammer, wave, saw].map(streetOnly);
   for (const w of list) game.arsenal.register(w);
   game.abilities.push({            // the clock of the delayed hits
     name: 'armas-fisicas',
