@@ -60,9 +60,11 @@ export function createGame(engine, o = {}) {
     placeholders: o.placeholders, bus, director, floor: o.roomFloor, tune: o.roomTune });
   for (const b of rooms.built) for (const p of b.room.pois || []) director.pois.push({ x: p.x, z: 38.4 + p.zRel, weight: p.weight, r: 200 });
   // the depth of the player's plane: the street / a room's walk plane, plus how far into a facade a climb takes it
-  const planeZ = () => rooms.z + (player.depth || 0);
+  // (inside a room of the upper storeys, heights.js: that room's plane)
+  const baseZ = () => (game.heights && game.heights.z !== null ? game.heights.z : rooms.z);
+  const planeZ = () => baseZ() + (player.depth || 0);
   const weapon = createWeapon(engine, { bus, getWorld: () => player.world, getZ: planeZ, tune: tune.weapon,
-    room: () => (rooms.phase === 'street' ? null : { ceiling: rooms.ceiling, front: rooms.front }) });
+    room: () => (game.heights && game.heights.room) || (rooms.phase === 'street' ? null : { ceiling: rooms.ceiling, front: rooms.front }) });
   // the player always stands out from the street: a stronger eye light (lookFree: it keeps its reach under the look's
   // shorter lights); the rims are the puppet's own (two small back lights in the colours of the neon around them)
   if (avatar.fill) { avatar.fill.lookFree = true; avatar.fill.intensity *= 1.5; avatar.fill.radius = Math.max(avatar.fill.radius || 0, 110); }
@@ -90,6 +92,8 @@ export function createGame(engine, o = {}) {
     aim: null,
     /** the secondary action (right mouse button) when the active entry has no alt(ctx): set by the page */
     secondary: null,
+    /** the ways in at height (heights.js, set by the page from the city's entrances), or null */
+    heights: null,
     /** the weapon menu (wheel.js): Tab / middle button / LB held, slow motion while it is open */
     wheel: null,
     /** depth of the plane the player is on now (rooms.z + player.depth while climbing a facade) */
@@ -117,10 +121,12 @@ export function createGame(engine, o = {}) {
       Object.assign(pose0, pose1);
       avatar.snapshot();
       input.poll(t);
-      const busy = rooms.update(dt, player, input, avatar);
+      // the ways in at height (heights.js) first; the street's shops only while not up there
+      const high = game.heights ? game.heights.update(dt, player, input) : false;
+      const busy = high || (game.heights && game.heights.active ? false : rooms.update(dt, player, input, avatar));
       if (!busy) player.update(input, dt);
       for (const a of game.abilities) a.update(dt, game);
-      avatar.z = rooms.z;
+      avatar.z = baseZ();
       avatar.update(player, t);
       game.aim.update(dt);
       const free = !busy && rooms.phase !== 'entering';
@@ -133,8 +139,8 @@ export function createGame(engine, o = {}) {
         aiming: player.aim < player.tune.aimHold, z: planeZ(), support: player.support,
         sight: sight ? { x: aim.plane.x, y: aim.plane.y, z: aim.target.z } : null });
       director.pose(pose1);
-      feel.update(dt, player, rooms.z, rooms.phase === 'street' && engine.scene.rain && engine.scene.rain.intensity > 0);
-      occluders.update(dt, player, rooms.z, pose1, rooms.opening);
+      feel.update(dt, player, baseZ(), rooms.phase === 'street' && engine.scene.rain && engine.scene.rain.intensity > 0);
+      occluders.update(dt, player, baseZ(), pose1, rooms.opening);
       engine.update(t, dt);
     },
     /** Draw the frame. alpha (0..1, default 1): where between the last two simulation steps it is shown. */
