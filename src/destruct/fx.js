@@ -71,7 +71,7 @@ export function createFx(sys, o = {}) {
         const dr = Math.exp(-(ember ? 1.4 : 0.6) * dt);
         s.vx *= dr; s.vy *= dr;
         s.x += s.vx * dt; s.y += s.vy * dt;
-        const gy = sys.groundAt(s.x, s.z);
+        const gy = sys.groundAt(s.x, s.z, s.y);
         if (s.y <= gy) {
           s.y = gy;
           if (ember || Math.abs(s.vy) < 90) { s.landed = true; if (ember) s.life = Math.min(s.life, s.t + 0.4); }

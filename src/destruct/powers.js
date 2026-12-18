@@ -16,6 +16,14 @@
 //   4 雷 TORMENTA   lightning jumps from neon to neon, bursts every sign it touches and puts the lights out
 //   5 縮 IMPLOSIÓN  a point ahead swallows debris, signs, stalls and cars, then bursts
 //   6 突 EMBESTIDA  the player shoots off like a projectile and smashes through everything in the way
+//   (from the weapon menu, no digit of their own:)
+//   念 TELEQUINESIS what is under the sight (a car, a stall, a bottle) is torn off and floats where the sight goes
+//                   while the trigger is held; let go and it flies that way
+//   竜 TORNADO      a whirlwind that runs towards the sight tearing off awnings, signs, litter, stalls and cars and
+//                   whirling them up with every loose piece round it
+//   凍 CONGELACIÓN  a zone frosts over: what is in it turns to ice, and the next knock bursts it into shards
+//   電 PULSO EM     the lights and the neons round the player go out (the city goes dark), the screens crack and
+//                   fizz; a few seconds later it all comes back, flickering
 //
 // CAMERA: every power hits the camera through game.cameraHit (trauma, zoom punch, exposure flash, a moment of slow
 // motion in real time); a game without it gets the director's kicks and our own flash and slowed loop.
@@ -486,7 +494,211 @@ export function attachPowers(engine, game, bridge, o = {}) {
     },
   };
 
-  const list = [stomp, meteor, ray, storm, implode, dash];
+  // ---------------------------------------------------------------------------------------------- new powers
+  const clampZ = (z) => (S && S.in ? Math.max(S.zMin + 8, Math.min(S.front, z)) : Math.max(-60, Math.min(60, z)));
+  const GRAB = { vehicle: 1, prop: 1, explosive: 1, sign: 1, screen: 1, fixture: 1, cloth: 1 };
+  const nearest = (list, X, Y) => list.sort((a, b) => Math.hypot(center(a)[0] - X, center(a)[1] - Y) - Math.hypot(center(b)[0] - X, center(b)[1] - Y))[0];
+
+  const held = { live: false, last: -1, used: false };
+  const tele = {
+    key: 7, id: 'telequinesis', glyph: '念', name: 'TELEQUINESIS', cool: 0.8, desc: 'Agarra lo que apuntas y lánzalo al soltar.',
+    use() {
+      const sp = S, T = target(), H = T ? { x: T.x, y: T.y, z: T.z } : { x: P.x + (P.facing || 1) * 140 * sp.k, y: 40, z: sp.z + 10 };
+      let t = T && T.hit && T.hit.target;
+      if (!t || t._launched || t.kind === 'building') t = nearest(near(H.x, H.y, 90 * sp.k + 40, GRAB).filter((q) => q.loose || liftable(q)), H.x, H.y);
+      const c = t ? center(t) : [H.x, H.y, H.z], size = t ? Math.max(t.X1 - t.X0, t.Y1 - t.Y0) : 40;
+      if (t) for (const q of t.group ? t.group.targets : [t]) toss(q, [0, 140, 0]);
+      Object.assign(held, { live: true, last: -1, used: false });
+      const bodies = [], off = new Map();   // the pieces and where each sits in the whole (a car stays a car)
+      let tt = 0, thrown = false;
+      const light = scene.addLight({ type: 'point', x: c[0], y: c[1], z: c[2] - 10, color: [0.55, 0.8, 1], intensity: 1.8, radius: 170 * sp.kr, size: 6, castShadow: false, volumetric: 0.6 });
+      kick({ flash: 0.12, shake: 0.2 });
+      effects.push({
+        update(dt) {
+          tt += dt; S = sp;
+          // what flew off it (its pieces come out of the queue over a few frames), and the loose bits round it
+          if (tt < 0.6) for (const i of phys.near(c[0], c[1], c[2], size * 0.75 + 20, 40)) {
+            if (bodies.includes(i)) continue;
+            const q = phys.pos(i);
+            bodies.push(i); off.set(i, [(q.x - c[0]) * 0.8, (q.y - c[1]) * 0.8, (q.z - c[2]) * 0.8]);
+          }
+          const A = target(), [hx, hy] = hand();
+          const to = A ? [A.x, Math.max(A.y, 24), clampZ(A.z)] : [hx + (P.facing || 1) * 70, hy + 30, c[2]];
+          const go = thrown || tt > 6 || (held.used ? game.time - held.last > 0.2 : tt > 1.3);
+          let mx = 0, my = 0, mz = 0, n = 0;
+          for (const i of bodies) {
+            const q = phys.pos(i);
+            if (!q) continue;
+            phys.wake(i);
+            if (go) {
+              const dx = to[0] - hx, dy = to[1] - hy, d = Math.hypot(dx, dy) || 1;
+              phys.vel(i, dx / d * 950 * sp.e + (rnd() - 0.5) * 60, dy / d * 950 * sp.e + 80, (to[2] - q.z) * 2);
+            } else {
+              const wob = Math.sin(tt * 6) * 8, o = off.get(i);
+              phys.vel(i, (to[0] + o[0] - q.x) * 5, (to[1] + o[1] + wob - q.y) * 5 + 30, (to[2] + o[2] - q.z) * 3);
+            }
+            mx += q.x; my += q.y; mz += q.z; n++;
+          }
+          if (n) Object.assign(light, { x: mx / n, y: my / n, z: mz / n - 10 });
+          if (n && !busy() && rnd() < 0.5) fx.sparks(mx / n + (rnd() - 0.5) * size * 0.6, my / n + (rnd() - 0.5) * size * 0.4, mz / n - 2, 2, [1.6, 2.6, 4], 60, 0.2);
+          if (go) { thrown = true; kick({ punch: 2, shake: 0.4 }); held.live = false; scene.removeLight(light); return false; }
+          return true;
+        },
+      });
+    },
+  };
+
+  const tornado = {
+    key: 8, id: 'tornado', glyph: '竜', name: 'TORNADO', cool: 3.2, desc: 'Un remolino que avanza hacia la mira y se lo lleva todo.',
+    use() {
+      const sp = S, T = target(), dir = sideOf(T), dur = 5.5, R = 90 * sp.k + 25, H = sp.in ? sp.top : 460;
+      const goal = T ? T.x : P.x + dir * 520 * sp.k, z = sp.in ? sp.z + 20 : Math.max(-40, Math.min(30, T ? T.z : 10));
+      let x = P.x + dir * 80 * sp.k, t = 0, next = 0, grabbed = 0, puff = 0;
+      kick({ shake: 0.5, punch: 1 });
+      effects.push({
+        update(dt) {
+          t += dt; S = sp;
+          const k = Math.min(1, t / 0.6) * Math.min(1, Math.max(0, (dur - t) / 0.8));
+          x += Math.sign(goal - x) * Math.min(Math.abs(goal - x), 150 * sp.k * dt) + Math.sin(t * 2.3) * 40 * dt;
+          x = Math.max(sp.x0 + 10, Math.min(sp.x1 - 10, x));
+          // every loose piece in the funnel spins round it, climbing (higher up, wider)
+          for (const i of phys.near(x, 80, z, R * 1.8, 90)) {
+            const q = phys.pos(i);
+            if (!q || q.y > H) continue;
+            const dx = q.x - x, dz = q.z - z, d = Math.hypot(dx, dz) + 1, sw = 420 * k * sp.e;
+            phys.wake(i);
+            phys.vel(i, -dz / d * sw - dx * 2.4 * k, (170 + 120 * rnd()) * k - q.y * 0.22, dx / d * sw * 0.3 - dz * 2.4 * k);
+          }
+          // it tears things off as it goes (awnings, signs, litter, stalls, cars)
+          if (t > next && grabbed < (busy() ? 6 : 18) && k > 0.5) {
+            next = t + 0.12;
+            const q = nearest(near(x, 30, R, GRAB).filter((u) => u.loose || u.kind === 'cloth' || liftable(u)), x, 30);
+            if (q) { toss(q, [(rnd() - 0.5) * 140, 280 * sp.e, (rnd() - 0.5) * 60]); grabbed++; }
+          }
+          // and breaks what it brushes; its smoke column
+          if ((puff += dt) > 0.25 && k > 0.3) {
+            puff = 0;
+            D.explode({ x, y: 22, z, radius: 30 * sp.kr + 10, energy: 50 * sp.e, quiet: true });
+            if (sys.smoke) sys.smoke.emit({ x, y: 10, z, r: 26, soot: 2.5, heat: 5, up: 220, push: 60, dur: 0.3 });
+          }
+          // the funnel: dust and grit whirling up round it
+          if (!busy()) for (let n = 0; n < 7; n++) {
+            const h = rnd() * H * 0.85, rr = (14 + h * 0.2) * sp.k * (0.7 + 0.6 * rnd()) * k, a = rnd() * Math.PI * 2, g = 0.13 + 0.06 * rnd();
+            scene.spawn({ x: x + Math.cos(a) * rr, y: h, z: z + Math.sin(a) * rr * 0.4 - 4, vx: -Math.sin(a) * 300 * k, vy: 70 + 50 * rnd(), life: 0.45 + 0.35 * rnd(),
+              size: [6 + h * 0.04, 14 + h * 0.07], color: [g, g * 0.97, g * 0.94], alpha: [0.6, 0], gravity: -20, drag: 1.2, turbulence: 30, shape: 'soft', lit: true, blend: 'alpha' });
+          }
+          game.director.shake(0.05 * k);
+          return t < dur;
+        },
+      });
+    },
+  };
+
+  const freeze = {
+    key: 9, id: 'congelar', glyph: '凍', name: 'CONGELACIÓN', cool: 2, desc: 'Escarcha una zona: al golpearla estalla en hielo.',
+    use() {
+      const sp = S, T = target(), dir = sideOf(T);
+      const C = T ? [T.x, Math.max(12, T.y), T.z] : [P.x + dir * 170 * sp.k, 40, sp.in ? sp.z + 20 : 20], R = 110 * sp.k + 30;
+      kick({ flash: 0.25, shake: 0.25 });
+      fx.glowLight(C[0], C[1], C[2] - 12, [0.55, 0.8, 1.3], 3.2, 280 * sp.kr, 0.55);
+      // the cold runs out from the point, a ring at a time
+      for (let r = 1; r <= 4; r++) later(r * 0.07, () => { S = sp; frostAt(C, R * r / 4, sp); });
+      // its breath: a low white mist and glittering crystals
+      if (!busy()) for (let n = 0; n < 40; n++) {
+        const a = rnd() * Math.PI * 2, rr = R * Math.sqrt(rnd());
+        scene.spawn({ x: C[0] + Math.cos(a) * rr, y: Math.max(2, C[1] + Math.sin(a) * rr * 0.6), z: C[2] - 6, vx: Math.cos(a) * 30, vy: 6 + 10 * rnd(), life: 1.4 + rnd(),
+          size: [10, 26], color: [0.5, 0.58, 0.68], alpha: [0.45, 0], gravity: 8, drag: 1.5, turbulence: 14, shape: 'soft', lit: true, blend: 'alpha' });
+        if (n % 2) scene.spawn({ x: C[0] + Math.cos(a) * rr, y: C[1] + Math.sin(a) * rr * 0.6, z: C[2] - 8, vx: 0, vy: 4, life: 0.6 + 0.8 * rnd(),
+          size: [1.4, 0.6], color: [2.6, 3.0, 3.6], alpha: [1, 0], gravity: 0, drag: 0, turbulence: 4, shape: 'pixel', lit: false, blend: 'add' });
+      }
+    },
+  };
+  const tmpW = { x: 0, y: 0 };
+  /** what lies within R of C (in the room, inside) frosts over; at most a few unbuilt facades are left out */
+  function frostAt(C, R, sp) {
+    const ICE = MATERIALS.hielo.id;
+    let n = 0;
+    for (const t of D.targets) {
+      if (t._launched || n > 28 || (sp.in ? t.room !== sp.id : t.room)) continue;
+      const tz = (t.zFront + t.zBase) / 2;
+      if (Math.abs(tz - C[2]) > R + 30 && !(t.kind === 'building' && C[2] < t.zBase + 10 && C[2] > t.zFront - R)) continue;
+      const dx = Math.max(t.X0 - C[0], 0, C[0] - t.X1), dy = Math.max(t.Y0 - C[1], 0, C[1] - t.Y1);
+      if (dx * dx + dy * dy > R * R || (!t.ready && t.fw * t.fh > 60000)) continue;
+      t.prepare();
+      n++;
+      if (t.loose) t.loose = { ...t.loose, brk: 40, material: 'hielo', screen: false, swing: false };
+      t.worldToTexel(C[0], C[1], tmpW);
+      t.frost(tmpW.x, tmpW.y, R / t.texelWorld, ICE, rnd);
+    }
+  }
+
+  const pulse = {
+    key: 10, id: 'pulso', glyph: '電', name: 'PULSO EM', cool: 4, desc: 'Apaga luces y neones; las pantallas se funden.',
+    use() {
+      const sp = S, [hx, hy] = hand(), R = 520 * sp.k + 80;
+      kick({ flash: -0.5, shake: 0.6, punch: -1.5 });
+      fx.zap(hx, hy, sp.z - 4, [0.6, 0.8, 1.3], 2.2);
+      // the ring of the pulse running out
+      if (!busy()) for (let n = 0; n < 60; n++) {
+        const a = (n / 60) * Math.PI * 2;
+        scene.spawn({ x: hx, y: hy, z: sp.z - 6, vx: Math.cos(a) * R * 1.6, vy: Math.sin(a) * R * 0.9, life: 0.5, size: [2, 1], color: [2.0, 2.8, 4.0], alpha: [1, 0],
+          gravity: 0, drag: 1.5, turbulence: 0, shape: 'pixel', lit: false, blend: 'add' });
+      }
+      const off = (on, back) => { later(back, () => on(0.3)); later(back + 0.08, () => on(0)); later(back + 0.2, () => on(0.6)); later(back + 0.27, () => on(0)); later(back + 0.45, () => on(1)); };
+      // the lights (not the player's own) go out with a stutter and come back flickering
+      for (const l of scene.lights) {
+        if (l === game.avatar.fill || l._emp || !l.enabled || Math.hypot(l.x - hx, l.y - hy) > R) continue;
+        l._emp = true;
+        const i0 = l.intensity, d = Math.hypot(l.x - hx, l.y - hy) / R * 0.3;
+        later(d, () => { l.intensity = i0 * 2.5; });
+        later(d + 0.05, () => { l.enabled = false; });
+        off((k) => { l.enabled = k > 0; l.intensity = i0 * Math.max(k, 0.01); if (k === 1) l._emp = false; }, d + 4 + 2 * rnd());
+      }
+      // the neons and the screens fizz (the screens crack)
+      const arcs = [];
+      for (const t of D.targets) {
+        const glows = t.kind === 'sign' || t.kind === 'screen' || (t.loose && t.loose.screen);
+        if (!glows || t._launched || (sp.in ? t.room !== sp.id : t.room)) continue;
+        const c = center(t), dist = Math.hypot(c[0] - hx, c[1] - hy), d = dist / R * 0.3;
+        if (dist > R) continue;
+        later(d, () => { if (!busy()) fx.sparks(c[0], c[1], c[2] - 2, 6, [2, 2.6, 3.6], 120, 0.5); });
+        if (t.kind === 'screen' || (t.loose && t.loose.screen)) later(d + 0.1, () => { t.prepare(); t.worldToTexel(c[0], c[1], tmpW); t.crack(Math.max(0, Math.min(t.fw - 1, tmpW.x)), Math.max(0, Math.min(t.fh - 1, tmpW.y)), rnd, 0.5); });
+        if (arcs.length < 6 && rnd() < 0.5) arcs.push(c);
+      }
+      // and every glow of the city round it goes dark - neons, screens, lit windows (the sprites' own glow) - and
+      // comes back a few seconds later, flickering
+      const dark = [];
+      for (const L of scene.layers) {
+        if (L.z < -100 || L === fxLayer || L === game.avatar.layer || (game.weapon && L === game.weapon.layer) || /^(escombros|poderes|meteorito|player|shots)/.test(L.name)) continue;
+        const pz = parallax(L.z);
+        for (const s0 of L.sprites) {
+          if (s0._emp || !s0.visible || s0._dead || s0.emissive === 0) continue;
+          const dist = Math.hypot(s0.x / pz - hx, (s0.y / pz - hy) * 0.5);
+          if (dist > R) continue;
+          s0._emp = true;
+          dark.push([s0, s0.emissive === undefined ? 1 : s0.emissive, dist / R * 0.35, 4 + 2 * rnd() + dist / R]);
+        }
+      }
+      let tt = 0;
+      effects.push({
+        update(dt) {
+          tt += dt;
+          let live = false;
+          for (const [s0, e0, t0, t1] of dark) {
+            const u = tt - t1, k = tt < t0 ? 1 : u < 0 ? 0.03 : u < 0.08 ? 0.4 : u < 0.2 ? 0.03 : u < 0.27 ? 0.7 : u < 0.45 ? 0.03 : 1;
+            s0.emissive = e0 * k;
+            if (u < 0.45) live = true; else s0._emp = false;
+          }
+          return live;
+        },
+      });
+      // a few arcs from the hand to what it kills
+      let life = 0.3;
+      if (arcs.length) effects.push({ update(dt) { life -= dt; for (const c of arcs) if (rnd() < 0.6) bolt(hx, hy, c[0], c[1], [0.7, 0.85, 1.4]); return life > 0; } });
+    },
+  };
+
+  const list = [stomp, meteor, ray, storm, implode, dash, tele, tornado, freeze, pulse];
   let active = 0;                   // 0 = the carbine, 1..6 a power
   const cool = new Array(list.length + 1).fill(0);
 
@@ -494,8 +706,8 @@ export function attachPowers(engine, game, bridge, o = {}) {
   const arsenal = o.arsenal && game.arsenal && typeof game.arsenal.register === 'function' ? game.arsenal : null;
   if (arsenal) {
     for (const p of list) {
-      arsenal.register({ id: 'poder-' + p.key, key: String(p.key), name: p.name, glyph: p.glyph,
-        fire: (ctx) => use(p.key, ctx), hold: (dt, ctx) => aim(ctx), release: () => {} });
+      arsenal.register({ id: 'poder-' + (p.id || p.key), key: p.key <= 6 ? String(p.key) : null, name: p.name, glyph: p.glyph, desc: p.desc,
+        fire: (ctx) => use(p.key, ctx), hold: (dt, ctx) => aim(ctx), release: () => { if (p.key === tele.key) held.last = -1e9; } });
     }
   }
 
@@ -518,7 +730,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
 
   function select(i) { active = i === active ? 0 : Math.max(0, Math.min(list.length, i)); drawHud(); }
   /** the live aim while the trigger is held (the game's ctx: { target: {x, y, z}, aim: [dx, dy], ... }) */
-  function aim(ctx) { if (ctx) aimCtx = ctx; }
+  function aim(ctx) { if (ctx) aimCtx = ctx; if (held.live) { held.last = game.time; held.used = true; } }
   function use(i = active, ctx = null) {
     const p = list[i - 1];
     if (!p || cool[i] > 0) return false;

@@ -222,7 +222,7 @@ export function createPhysics(sys, o = {}) {
       }
       // ground (+ piles)
       const ext = Math.abs(hw[i] * Math.sin(a[i])) + Math.abs(hh[i] * Math.cos(a[i]));
-      const gy = sys.groundAt(x[i], z[i]) + pileAt(x[i], z[i]);
+      const gy = sys.groundAt(x[i], z[i], y[i]) + pileAt(x[i], z[i]);
       if (y[i] - ext <= gy) {
         y[i] = gy + ext;
         if (vy[i] < 0) {
@@ -258,7 +258,7 @@ export function createPhysics(sys, o = {}) {
         let q = Math.round(a[i] / (Math.PI / 2));
         if ((hw[i] < hh[i] * 0.8 && (q & 1) === 0) || (hh[i] < hw[i] * 0.8 && (q & 1) === 1)) q += 1;
         a[i] = q * (Math.PI / 2);
-        y[i] = sys.groundAt(x[i], z[i]) + pileAt(x[i], z[i]) + ((q & 1) ? hw[i] : hh[i]);
+        y[i] = sys.groundAt(x[i], z[i], y[i]) + pileAt(x[i], z[i]) + ((q & 1) ? hw[i] : hh[i]);
         sleep(i); continue;
       }
       if (y[i] < -300 || z[i] < -110 || z[i] > 3000) remove(i);

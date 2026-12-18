@@ -75,20 +75,24 @@ export function makeSceneDestructible(destruct, engine, o = {}) {
 }
 
 /**
- * The height of the scene's ground at (x, z): the highest ground plane over that point (the road at -6, the
- * pavement and the floors at 0), 0 where there is none.
- * @param {Object} scene @returns {(x: number, z: number) => number}
+ * The height of the scene's ground at (x, z) under height y: the highest ground plane over that point that is not
+ * above y + 8 (the road at -6, the pavement and the floors at 0, a mezzanine, a skybridge for what falls on it);
+ * below them all, the lowest. Without y: the street's level (the highest plane up to 60). 0 where there is none.
+ * @param {Object} scene @returns {(x: number, z: number, y?: number) => number}
  */
 export function groundOfScene(scene) {
   const gs = scene.grounds.filter((g) => g.visible !== false && g.lit !== false).map((g) => ({
     x0: Math.min(g.x0, g.x1), x1: Math.max(g.x0, g.x1), z0: Math.min(g.z0, g.z1), z1: Math.max(g.z0, g.z1), y: g.y || 0,
   }));
-  return (x, z) => {
-    let y = -Infinity;
+  return (x, z, at = 60) => {
+    let y = -Infinity, low = Infinity;
+    const top = at + 8;
     for (let i = 0; i < gs.length; i++) {
       const g = gs[i];
-      if (x >= g.x0 && x <= g.x1 && z >= g.z0 && z <= g.z1 && g.y > y) y = g.y;
+      if (x < g.x0 || x > g.x1 || z < g.z0 || z > g.z1) continue;
+      if (g.y <= top && g.y > y) y = g.y;
+      if (g.y < low) low = g.y;
     }
-    return y === -Infinity ? 0 : y;
+    return y > -Infinity ? y : low < Infinity ? low : 0;
   };
 }

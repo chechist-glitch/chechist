@@ -102,6 +102,9 @@ def('planta', { label: 'tierra / planta', density: 0.6, strength: 5, bond: 0.3, 
 // (added last: the ids above are the material maps' bytes) the china of the rooms: plates, cups, pots - it bursts
 def('ceramica', { label: 'loza', density: 2.2, strength: 8, bond: 0.2, restitution: 0.3, friction: 0.3, drag: 0.05,
   dust: D(0.30, 0.29, 0.27), dustAmount: 0.3, spark: null, burns: false, core: [0, 0, 0], pattern: 'voronoi', cell: [4, 4], thick: 0, fracture: 'shatter' });
+// what the freezing power leaves: anything frosted over bursts into shards of ice at a knock
+def('hielo', { label: 'hielo', density: 0.9, strength: 5, bond: 0.12, restitution: 0.4, friction: 0.03, drag: 0.05,
+  dust: D(0.55, 0.62, 0.7), dustAmount: 0.6, spark: null, burns: false, core: [0, 0, 0], pattern: 'voronoi', cell: [4, 4], thick: 0, fracture: 'shatter' });
 
 const ID_YESO = MATERIALS.yeso.id, ID_HORMIGON = MATERIALS.hormigon.id, ID_LADRILLO = MATERIALS.ladrillo.id;
 

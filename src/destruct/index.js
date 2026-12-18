@@ -528,7 +528,7 @@ export function createDestruct(engine, opts = {}) {
     if (popAt >= 0) pop(t, popAt);
     if (burnAt >= 0 && !isImpact) {
       t.cellWorld(burnAt, tmp);
-      fx.fire(tmp.x, Math.max(sys.groundAt(tmp.x, tmp.z), tmp.y - 6), tmp.z, 4 + rnd() * 6, 0.6 + rnd() * 0.5);
+      fx.fire(tmp.x, Math.max(sys.groundAt(tmp.x, tmp.z, tmp.y), tmp.y - 6), tmp.z, 4 + rnd() * 6, 0.6 + rnd() * 0.5);
       emit('ignite', { x: tmp.x, y: tmp.y, z: tmp.z });
     }
     // chain reactions: gas bottles, cars
@@ -978,7 +978,7 @@ export function createDestruct(engine, opts = {}) {
         sys.smoke.emit({ x: X, y: Y + 6, z: Z, r: R * 0.55, fuel: 16 * k, heat: 30 * k, soot: 4 * k, push: R * 1.6, up: 60, dur: 0.2 });
         sys.smoke.emit({ x: X, y: Y + 12, z: Z - 4, r: R * 0.75, soot: 9 * k, heat: 8 * k, up: 30, dur: 1.3 });
       }
-      fx.shockDust(X, sys.groundAt(X, Z), Z, R, E);
+      fx.shockDust(X, sys.groundAt(X, Z, Y), Z, R, E);
       if (sys.craters && e.crater !== false) sys.craters.blast(X, Y, Z, R, E);
     }
     phys.blast(X, Y, Z, R * 1.8, E * 4);
@@ -1046,7 +1046,7 @@ export function createDestruct(engine, opts = {}) {
       fx.glowLight(X, Y + R * 0.4, wall.z - 14, [c[0], c[1], c[2]], 2.2 * k, Math.min(R * 5, 420), 0.5);
     }
     const c = [1, 0.7, 0.45];
-    fx.glowLight(X, sys.groundAt(X, Z) + 6, Z - 20, c, 1.4 * k, Math.min(R * 4, 360), 0.4);
+    fx.glowLight(X, sys.groundAt(X, Z, Y) + 6, Z - 20, c, 1.4 * k, Math.min(R * 4, 360), 0.4);
   }
   /** fireball light reflected by the colour of a slab at (X, Y): orange x albedo, normalised */
   function surfaceColor(t, X, Y) {

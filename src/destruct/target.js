@@ -570,6 +570,42 @@ export class Target {
     this.touch(0, 0, fw - 1, fh - 1);
   }
 
+  /**
+   * Frost over what lies within r texels of (cx, cy): its cells turn to ice (material ice, their bonds a fraction of
+   * what they were: a knock bursts them) and its pixels to frost - pale blue, glossy, their glow dying, white specks.
+   */
+  frost(cx, cy, r, iceId, rnd) {
+    this.own();
+    const A = this.sd.albedo, N = this.sd.normal, E = this.sd.emissive, fw = this.fw, fh = this.fh, r2 = r * r;
+    for (let c = 0; c < this.nc; c++) {
+      if (!this.cAlive[c] || this.cMat[c] === iceId) continue;
+      const dx = this.cCx[c] - cx, dy = this.cCy[c] - cy;
+      if (dx * dx + dy * dy > r2) continue;
+      this.cMat[c] = iceId;
+      for (let k = this.adjStart[c]; k < this.adjStart[c + 1]; k++) this.eHp[this.adjE[k]] *= 0.15;
+    }
+    const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(fw - 1, Math.ceil(cx + r)), y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(fh - 1, Math.ceil(cy + r));
+    if (x0 > x1 || y0 > y1) return;
+    for (let by = y0 & ~1; by <= y1; by += 2) for (let bx = x0 & ~1; bx <= x1; bx += 2) {
+      const dx = bx + 1 - cx, dy = by + 1 - cy, d2 = dx * dx + dy * dy;
+      if (d2 > r2) continue;
+      const q = 1 - Math.sqrt(d2) / r, f = Math.min(1, 0.45 + 0.7 * q) * (0.75 + 0.25 * rnd()), speck = rnd() < 0.06;
+      for (let ty = Math.max(by, y0); ty <= Math.min(by + 1, y1); ty++) {
+        let i = this.sheetIndex(Math.max(bx, x0), ty);
+        for (let tx = Math.max(bx, x0); tx <= Math.min(bx + 1, x1); tx++, i += 4) {
+          if (!A[i + 3]) continue;
+          const l = (A[i] + A[i + 1] + A[i + 2]) / 3;
+          A[i] += (l * 0.6 + 120 - A[i]) * f; A[i + 1] += (l * 0.7 + 140 - A[i + 1]) * f; A[i + 2] += (l * 0.8 + 165 - A[i + 2]) * f;
+          if (speck) { A[i] = 235; A[i + 1] = 245; A[i + 2] = 255; }
+          N[i + 2] = Math.max(N[i + 2], 215);
+          E[i] *= 1 - 0.7 * f; E[i + 1] *= 1 - 0.7 * f; E[i + 2] *= 1 - 0.6 * f;
+          if (this.mat) this.mat[ty * fw + tx] = iceId;
+        }
+      }
+    }
+    this.touch(x0, y0, x1, y1);
+  }
+
   /** Darken the texels around (cx, cy) (scorch of a blast): f = strength 0..1 at the centre, r in texels. */
   scorch(cx, cy, r, f) {
     this.own();
