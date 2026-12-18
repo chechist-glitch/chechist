@@ -862,12 +862,12 @@ vec3 tonemap(vec3 col) {
 void main() {
   vec3 col = textureLod(u_scene, v_uv, 0.0).rgb;
   col += textureLod(u_bloom, v_uv, 0.0).rgb * u_tone.y;
+  col *= u_tone.x;
   if (u_halo.x > 0.0) {
     // halation: a tight warm halo around the strong lights only (film: light bounced back through the emulsion)
     vec3 h = textureLod(u_scene, v_uv, u_halo.z).rgb;
-    col += u_haloTint * (max(max(h.r, h.g), h.b) - u_halo.y > 0.0 ? (max(max(h.r, h.g), h.b) - u_halo.y) * u_halo.x : 0.0);
+    col += u_haloTint * (max(max(h.r, h.g), h.b) - u_halo.y > 0.0 ? (max(max(h.r, h.g), h.b) - u_halo.y) * u_halo.x * u_tone.x : 0.0);
   }
-  col *= u_tone.x;
   col = tonemap(col);
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = max(mix(vec3(l), col, u_lens.y), 0.0);
