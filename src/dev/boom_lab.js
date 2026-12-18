@@ -5,6 +5,8 @@
 //   boom=A..F      the proposal (src/destruct/booms/*); boom=0 = the explosion the game has today (destruct.explode);
 //                  boom=none = no blast (the street as it is: shadow comparisons)
 //                  SECOND ROUND, physical voxels (src/destruct/booms/physical.js): boom=viento|pesada|ligera|fuego|humo|cadena
+//                  THIRD ROUND, experiments with the real destruction (src/destruct/booms/scenarios.js):
+//                  boom=acera|bombona|coche|escaparate|cornisa|calzada|lluvia|onda|techo   (real=0: keep the old visuals)
 //   viento=<px/s>  the wind of the force field (default: the proposal's own; + = to the right)   rafagas=0..1
 //   t0=1           game time of the blast (s)            t=<s>  (with manual=1) draw the frame t seconds after the blast
 //   loop=1         live: a blast every `every` seconds (default 4.5), cycling A..F with loop=all
@@ -20,6 +22,7 @@ import { moreShadows } from '../destruct/booms/shadows.js';
 import { PHYS } from '../destruct/booms/physical.js';
 import { createVoxels } from '../destruct/booms/voxels.js';
 import { installForces } from '../engine/forces.js';
+import { SCEN, AT, bridgeDestruction, createShove } from '../destruct/booms/scenarios.js';
 
 const params = new URLSearchParams(location.search);
 const num = (k, d) => (params.has(k) && isFinite(Number(params.get(k))) ? Number(params.get(k)) : d);
@@ -42,22 +45,34 @@ function install(A) {
   const scene = engine.scene;
   const kit = createBoomKit(engine, { seed: num('seed', 7), scale: num('escala', 1.3) });
   const raw = (params.get('boom') || 'A');
+  const scen = SCEN[raw.toLowerCase()] ? raw.toLowerCase() : null;
   const phys = PHYS[raw.toLowerCase()] ? raw.toLowerCase() : null;
-  const key = phys || raw.toUpperCase();
+  const key = scen || phys || raw.toUpperCase();
   // the force field and the physical voxels (second round)
   const forces = installForces(engine);
   const vox = createVoxels(engine, kit, { world: { platforms: (A.info && A.info.platforms) || [] }, caster: params.get('sombras') === '0' ? -1 : 0 });
-  const ctx = { kit, vox, forces, game };
+  const ctx = { kit, vox, forces, game, A, engine, extra: {} };
   if (phys) forces.setWind({ ...PHYS[phys].wind });
+  let shove = null, aimX = null;
+  if (scen) {
+    const S = SCEN[scen];
+    forces.setWind({ ...S.wind });
+    ctx.extra = { ...(S.extra || {}) };
+    if (params.get('real') !== '0') bridgeDestruction(ctx);
+    if (S.shove || params.get('empujon') === '1') shove = createShove(ctx);
+    if (S.rain) { scene.rain.intensity = S.rain; engine.post.splashes = 1; vox.wet = true; }
+    if (AT[scen]) { aimX = AT[scen](ctx, game.player.x + num('bx', -100)); game.player.x = aimX - 90; }
+    if (S.walk) { const T0w = num('t0', 1.6); game.input.script = (t) => ({ right: t > T0w - 0.7 && t < T0w + 2.8 }); }
+  }
   if (params.has('viento')) forces.setWind({ x: num('viento', 0) });
   if (params.has('rafagas')) forces.setWind({ gust: num('rafagas', 0) });
   const rain0 = scene.rain.wind || 0;
-  const T0 = num('t0', 1), every = num('every', 4.5), loop = params.get('loop');
+  const T0 = num('t0', SCEN[raw.toLowerCase()] ? 1.6 : 1), every = num('every', 4.5), loop = params.get('loop');
   const shadows = params.get('sombras') === '0' ? null : moreShadows(engine, { casters: true, lights: params.get('luces') === '1' });
   const noDuck = params.get('duck') === '0';
   let next = T0, k = 0, last = null;
   const order = phys ? Object.keys(PHYS) : Object.keys(BOOMS);
-  const where = () => ({ x: game.player.x + num('bx', -100), y: 0, z: num('bz', 0) });
+  const where = () => ({ x: aimX !== null ? aimX : game.player.x + num('bx', SCEN[key] && SCEN[key].walk ? 70 : -100), y: 0, z: num('bz', 0) });
 
   function fire(which) {
     const w = where();
@@ -66,6 +81,7 @@ function install(A) {
       A.destruct.destruct.explode({ x: w.x, y: w.y + 6, z: w.z, radius: 64, energy: 100 });
       return;
     }
+    if (SCEN[which]) { SCEN[which].fn(ctx, w.x); return; }
     if (PHYS[which]) {
       const r = PHYS[which].fn(ctx, w.x, w.y, w.z);
       if (r && r.shake && game.cameraHit) game.cameraHit({ shake: r.shake * 0.6, zoom: 0.01 });
@@ -88,6 +104,7 @@ function install(A) {
     forces.update(dt);
     kit.update(dt);
     vox.update(dt);
+    if (shove) shove.update(dt);
     if (noDuck) engine.post.duck = 0;
     // the rain leans with the wind, and a wave passing the camera throws it for a moment
     const cx = engine.camera.x, a = forces.air(cx, 80, -60);

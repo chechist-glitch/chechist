@@ -18,25 +18,28 @@ import { blastLight } from './common.js';
 export function blast(ctx, X, Y, Z, p) {
   const { kit, vox, forces } = ctx, rnd = kit.rnd;
   const group = { x: X, y: Y + (p.R || 40) * 0.5, z: Z };
+  // DEPTH: the blast fills several layers of the street at once (sphere squashed only a little in z), so its voxels
+  // stand in front of and behind the people, the cars and the lamp posts, and fly towards the camera and away
+  const D = p.depth === undefined ? 1.1 : p.depth;
   const sphere = (sz = 0.5) => { const u = rnd() * 2 - 1, a = rnd() * Math.PI * 2, s = Math.sqrt(1 - u * u); return [s * Math.cos(a), u, s * Math.sin(a) * sz]; };
   const cy = Y + (p.lift0 === undefined ? 14 : p.lift0);
   for (let i = 0; i < (p.fire || 0); i++) {
-    const d = sphere(), f = Math.cbrt(rnd()), sp = p.speed * (0.25 + 0.75 * f);
-    vox.add({ type: 'fire', x: X + d[0] * 5, y: cy + d[1] * 5, z: Z + d[2] * 8, vx: d[0] * sp, vy: d[1] * sp * 0.85 + 30, vz: d[2] * sp * 0.7,
+    const d = sphere(D), f = Math.cbrt(rnd()), sp = p.speed * (0.25 + 0.75 * f);
+    vox.add({ type: 'fire', x: X + d[0] * 5, y: cy + d[1] * 5, z: Z + d[2] * 8, vx: d[0] * sp, vy: d[1] * sp * 0.85 + 30, vz: d[2] * sp,
       size: (p.fs || 8) * (0.65 + 0.7 * rnd()), T: (p.heat || 1) * (0.78 + 0.22 * (1 - f)), group });
   }
   // smoke: what was already burnt in the blast, thrown out with it a moment later
   if (p.smoke) kit.task((t, dt) => {
     const n = Math.round(p.smoke * dt / 0.3 * (t < 0.3 ? 1 : 0));
     for (let i = 0; i < n; i++) {
-      const d = sphere(0.6), sp = p.speed * (0.15 + 0.45 * rnd());
-      vox.add({ type: 'smoke', x: X + d[0] * (p.R || 40) * 0.3, y: cy + 8 + d[1] * (p.R || 40) * 0.3, z: Z + d[2] * 10, vx: d[0] * sp, vy: d[1] * sp * 0.6 + 20, vz: d[2] * sp * 0.5,
+      const d = sphere(D), sp = p.speed * (0.15 + 0.45 * rnd());
+      vox.add({ type: 'smoke', x: X + d[0] * (p.R || 40) * 0.3, y: cy + 8 + d[1] * (p.R || 40) * 0.3, z: Z + d[2] * 14, vx: d[0] * sp, vy: d[1] * sp * 0.6 + 20, vz: d[2] * sp * 0.8,
         size: (p.ss || 10) * (0.7 + 0.6 * rnd()), T: 0.35 + 0.2 * rnd(), grow: 0.3 + 0.3 * rnd(), pal: rnd() < (p.soot || 0.4) ? 'soot' : 'char' });
     }
   }, 0.3);
   for (let i = 0; i < (p.debris || 0); i++) {
     const a = Math.PI * (0.08 + 0.84 * rnd()), sp = (p.debrisSpeed || 380) * (0.45 + 0.7 * rnd());
-    vox.add({ type: 'debris', x: X + (rnd() - 0.5) * 10, y: Y + 6, z: Z - rnd() * 8, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, vz: -(rnd() * 120),
+    vox.add({ type: 'debris', x: X + (rnd() - 0.5) * 10, y: Y + 6, z: Z - rnd() * 8, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, vz: (rnd() - 0.62) * 260,
       size: (p.ds || 4) * (0.7 + 0.8 * rnd()), T: 0, pal: rnd() < 0.5 ? 'stone' : 'char', va: (rnd() - 0.5) * 18, smoking: rnd() < (p.smoking || 0.3) ? 26 : 0 });
   }
   for (let i = 0; i < (p.sparks || 0); i++) {
@@ -45,7 +48,7 @@ export function blast(ctx, X, Y, Z, p) {
   }
   if (p.wave) forces.addWave({ x: X, y: Y + 4, z: Z, speed: p.waveSpeed || 1100, reach: p.reach || 300, strength: p.wave, width: p.width || 54, life: p.waveLife || 0.85, dust: p.dust === undefined ? 160 : p.dust });
   if (p.flow) forces.addFlow({ x: X, y: cy + 10, z: Z, strength: p.flow, radius: (p.R || 40) * 1.4, life: 1.4, rise: 0.15 });
-  blastLight(kit, X, Y, Z, { centre: group, ...(p.light || {}) });
+  blastLight(kit, X, Y, Z, { centre: group, tempColor: true, ballSpec: 2.2, ballSize: 3, ...(p.light || {}) });
   return group;
 }
 

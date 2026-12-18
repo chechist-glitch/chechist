@@ -24,19 +24,30 @@ export function blastLight(kit, X, Y, Z, o = {}) {
   const c = o.centre;
   const life = o.ballLife || 1.6, st = o.steps || 0;
   kit.light({ x: X, y: Y + 26, z: Z - 12, color: o.ball || [1, 0.48, 0.16], intensity: o.ballI || 5, radius: (o.radius || 640) * 0.62 * (kit.scale || 1),
-    size: o.ballSize || 5, falloff: 0.16, castShadow: true, volumetric: 0.25 },
+    size: o.ballSize || 5, falloff: 0.16, castShadow: true, volumetric: 0.25, specular: o.ballSpec || 1.4 },
   (t) => {
     const tt = st ? Math.floor(t / st) * st : t;
     const att = Math.min(1, tt / 0.05), dec = Math.exp(-tt * (o.ballDecay || 1.2)) * Math.max(0, 1 - tt / life);
     const fl = o.flicker === 0 ? 1 : 0.78 + 0.22 * Math.sin(tt * 53) * Math.sin(tt * 31 + 1);
     return att * dec * fl;
-  }, life, c ? (L) => { L.x = c.x; L.y = c.y; L.z = (c.z === undefined ? Z : c.z) - 12; } : null);
+  }, life, (c || o.tempColor) ? (L, t) => {
+    if (c) { L.x = c.x; L.y = c.y; L.z = (c.z === undefined ? Z : c.z) - 12; }
+    // the colour temperature of the fireball: white in the flash, then orange, red, ember (what is round takes it)
+    if (o.tempColor) { const K = tempColor(t); L.color[0] = K[0]; L.color[1] = K[1]; L.color[2] = K[2]; }
+  } : null);
   // what keeps burning on the ground under the cloud: a low, dim, warm light that lights the smoke from below
   if (o.embersLight !== 0) kit.light({ x: X, y: Y + 6, z: Z - 6, color: o.ball || [1, 0.42, 0.12], intensity: 1.3, radius: 260 * (kit.scale || 1), size: 8, falloff: 0.2, castShadow: false, volumetric: 0 },
     (t) => Math.min(1, t / 0.4) * (0.8 + 0.2 * Math.sin(t * 19) * Math.sin(t * 7)) * Math.max(0, 1 - t / (o.embersLife || 3.4)), o.embersLife || 3.4);
   // the duck: the street lamps, neons, windows, sky dim while it flashes and come back in about a second
   const D = o.duck === undefined ? 0.7 : o.duck, dl = o.duckLife || 1.0;
   if (D > 0) kit.duck((t) => (t < 0.16 ? D * Math.min(1, t / 0.02) : D * Math.pow(Math.max(0, 1 - (t - 0.16) / (dl - 0.16)), 1.6)), dl);
+}
+
+const TEMP = [[0, [1, 0.96, 0.88]], [0.08, [1, 0.8, 0.5]], [0.3, [1, 0.5, 0.18]], [0.9, [0.95, 0.28, 0.08]], [1.8, [0.65, 0.13, 0.04]]];
+/** Colour of the fireball light at t seconds: white -> orange -> red -> ember. */
+export function tempColor(t) {
+  for (let i = 1; i < TEMP.length; i++) if (t < TEMP[i][0]) { const [t0, a] = TEMP[i - 1], [t1, b] = TEMP[i], k = (t - t0) / (t1 - t0); return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]; }
+  return TEMP[TEMP.length - 1][1];
 }
 
 /** Chunks thrown out that draw a smoke trail (dark blocks puffing ash blocks behind them). */

@@ -29,6 +29,8 @@ const TYPES = {
   dust:   { drag: 2.4, weight: 0.12, lift: 0, cool: 0, bounce: 0, fric: 3, life: [1.3, 2.3] },
   debris: { drag: 0.06, weight: 1, lift: 0, cool: 0.5, bounce: 0.35, fric: 5, life: [3, 4.5] },
   spark:  { drag: 0.7, weight: 0.65, lift: 0, cool: 1.6, bounce: 0.3, fric: 6, life: [0.6, 1.3] },
+  water:  { drag: 1.0, weight: 0.9, lift: 0, cool: 0, bounce: 0, fric: 8, life: [0.5, 0.9] },
+  steam:  { drag: 3.0, weight: 0.02, lift: 1.6, cool: 0.9, bounce: 0, fric: 2, life: [0.8, 1.4] },
 };
 const FIRE_RAMP = [[0.86, 'core'], [0.73, 'cream'], [0.6, 'yellow'], [0.46, 'orange'], [0.34, 'red'], [0, 'ember']];
 
@@ -51,6 +53,7 @@ export function createVoxels(engine, kit, o = {}) {
     const v = { type: 'fire', x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 8, T: 1, t: 0, life: P.life[0] + (P.life[1] - P.life[0]) * rnd(), rot: 0, va: 0,
       grow: 0, still: 0, asleep: false, group: null, pal: null, smoking: 0, sAcc: 0, ...q };
     v.s0 = v.size;
+    v.wz = v.z < wallZ ? wallZ : Infinity;     // a blast inside a shop pours out through its front: no wall for it
     v.sprite = layer.add(sheet.sd, { x: v.x, y: v.y, dz: v.z, frame: 0, caster: o.caster === undefined ? 0 : o.caster });
     list.push(v);
     return v;
@@ -69,6 +72,8 @@ export function createVoxels(engine, kit, o = {}) {
       case 'fire': case 'spark': for (const [t, p] of FIRE_RAMP) if (v.T >= t) return p; return 'ember';
       case 'smoke': return v.T > 0.3 ? 'ember' : v.pal || 'char';
       case 'ash': return v.T > 0.4 ? 'red' : 'ash';
+      case 'water': return 'glass';
+      case 'steam': return v.t < 0.2 ? 'white' : 'ash';
       default: return v.pal || (v.type === 'dust' ? 'dust' : 'stone');
     }
   }
@@ -79,10 +84,11 @@ export function createVoxels(engine, kit, o = {}) {
     if (q > 0.7) s *= Math.max(0, (1 - q) / 0.3);
     if (s < 1.2) { sp.visible = false; return; }
     sp.visible = true;
-    const si = v.type === 'debris' || v.type === 'spark' || v.type === 'ash' ? Math.max(0, SIZES.findIndex((S) => S >= s) - (s < SIZES[0] ? 0 : 0)) : sizeIndex(s);
+    const hard = v.type === 'debris' || v.type === 'spark' || v.type === 'ash' || v.type === 'water';
+    const si = hard ? Math.max(0, SIZES.findIndex((S) => S >= s) - (s < SIZES[0] ? 0 : 0)) : sizeIndex(s);
     const pal = palette(v);
     sp.frame = sheet.frame(pal, Math.max(0, si));
-    sp.scale = v.type === 'debris' || v.type === 'spark' || v.type === 'ash' ? 1 : s / SIZES[si];
+    sp.scale = hard ? 1 : s / SIZES[si];
     sp.step = SIZES[si] > 20 ? 3 : SIZES[si] > 11 ? 2 : 1;
     sp.x = v.x; sp.y = v.y; sp.dz = v.z; sp.rot = v.rot;
     const P = PALETTES[pal];
@@ -102,6 +108,7 @@ export function createVoxels(engine, kit, o = {}) {
         const a = rnd() * Math.PI * 2, x = wv.x + Math.cos(a) * wv.r, z = wv.z + Math.sin(a) * wv.r * 0.6;
         if (z > wallZ - 2 || z < -130 || wv.y > 40) continue;
         const sp = Math.min(500, wv.v) * (0.25 + 0.25 * rnd());
+        if (V.wet && rnd() < 0.6) { V.add({ type: 'water', x, y: groundAt(x, z) + 1, z, vx: Math.cos(a) * sp * 0.6, vy: 80 + 160 * rnd() * wv.k, vz: Math.sin(a) * sp * 0.3, size: 3, T: 0 }); continue; }
         V.add({ type: 'dust', x, y: groundAt(x, z) + 2, z, vx: Math.cos(a) * sp, vy: 30 + 90 * rnd() * wv.k, vz: Math.sin(a) * sp * 0.4,
           size: 5 + 6 * rnd(), grow: 0.6, pal: rnd() < 0.5 ? 'dust' : 'ash', T: 0 });
       }
@@ -141,12 +148,18 @@ export function createVoxels(engine, kit, o = {}) {
       v.rot += v.va * dt;
       const r = v.size * 0.45;
       // the facade: a wall at the back of the pavement
-      if (v.z > wallZ - r * 0.5) { v.z = wallZ - r * 0.5; v.vz = -Math.abs(v.vz) * P.bounce; v.vx *= 0.9; }
+      if (v.z > v.wz - r * 0.5) { v.z = v.wz - r * 0.5; v.vz = -Math.abs(v.vz) * P.bounce; v.vx *= 0.9; }
       // cornices, balconies, walkways: shelves to land on (from above)
       if (v.vy < 0) for (const sh of shelves) {
         if (v.x < sh.x0 || v.x > sh.x1 || Math.abs(v.z - sh.z) > 16) continue;
         const top = sh.y + r;
         if (v.y < top && v.y - v.vy * dt >= top - 0.5) { v.y = top; v.vy = -v.vy * P.bounce; if (Math.abs(v.vy) < 20) v.vy = 0; v.vx *= 0.7; }
+      }
+      // ... and from below: rising smoke and fire hit the underside and spill out sideways along it
+      if (v.vy > 0 && (v.type === 'smoke' || v.type === 'fire' || v.type === 'steam' || v.type === 'dust')) for (const sh of shelves) {
+        if (v.x < sh.x0 || v.x > sh.x1 || Math.abs(v.z - sh.z) > 18) continue;
+        const bot = sh.y - 4 - r;
+        if (v.y > bot && v.y - v.vy * dt <= bot + 0.5) { v.y = bot; v.vx += (v.x < (sh.x0 + sh.x1) / 2 ? -1 : 1) * Math.abs(v.vy) * 0.6; v.vy = -Math.abs(v.vy) * 0.1; }
       }
       // the ground: bounce, roll, stop
       const g = groundAt(v.x, v.z) + r;
@@ -157,6 +170,9 @@ export function createVoxels(engine, kit, o = {}) {
         const f = Math.exp(-P.fric * dt);
         v.vx *= f; v.vz *= f;
         if (v.type === 'debris') v.va = v.vx / Math.max(1, r);
+        // wet street: hot voxels touching it hiss into steam
+        if (V.wet && v.type === 'fire' && v.T > 0.3 && rnd() < dt * 8) V.add({ type: 'steam', x: v.x, y: v.y, z: v.z - 1, vx: v.vx * 0.2, vy: 30, vz: 0, size: 5 + 4 * rnd(), T: 0.5, grow: 1.2 });
+        if (v.type === 'water') { v.t = Math.max(v.t, v.life - 0.05); }
         if (v.type !== 'smoke' && v.type !== 'dust' && Math.abs(v.vx) + Math.abs(v.vz) + Math.abs(v.vy) < 6) {
           v.still += dt;
           if (v.still > 0.3) { v.asleep = true; v.va = 0; v.rot = Math.round(v.rot / (Math.PI / 2)) * (Math.PI / 2); }
