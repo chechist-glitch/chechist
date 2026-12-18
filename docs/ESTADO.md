@@ -112,6 +112,18 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 - **Capturas:** `tools/shot.cjs --gpu` dibuja en la GPU de verdad (ANGLE / D3D11). Es unas tres veces más rápido que
   SwiftShader y tiene los mismos límites que un navegador. Sin `--gpu` sigue usando SwiftShader.
 
+## Tanda 2: CERRADA (18-12-2026, principal 4b61c6e)
+
+Todo lo de abajo está unido en la principal y en `dist/play.html`, incluida la pasada final de rendimiento:
+- 95–99 fps de media en vivo a 1920×1080 en la RTX 2080 Ti, y 60 fps clavados a 60 Hz con el p99 en 16,8 ms;
+- 58 fps en gama media aproximada con `autoQuality`;
+- llamadas de dibujo: 557 → 419 en reposo y 1261 → 850 con explosiones, con la misma imagen.
+Ninguna rama hija tiene trabajo sin unir. Lo que quedó fuera:
+- que una explosión tumbe al personaje;
+- los poderes de agujero de gusano y de metralla;
+- las volutas del humo;
+- comprobar a mano el mando y el ratón dentro de los locales.
+
 ## Tanda 2 (encargada el 18-12-2026, tras la primera partida del propietario)
 
 **Pantalla de carga y menú de opciones (Carga): CERRADO (cdbe5bb, ea741f8 y d6821da):**
