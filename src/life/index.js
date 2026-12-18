@@ -22,7 +22,7 @@ export const SYSTEMS = ['smoke', 'people', 'ambient', 'rain', 'ground', 'shade',
 export function installLife(engine, info, opts = {}) {
   const systems = {};
   const on = (k) => opts[k] !== false;
-  systems.smoke = installSmoke(engine, info, opts);
+  systems.smoke = installSmoke(engine, info, opts, systems);   // reads systems.traffic / people lazily (disturbance)
   systems.people = installPeople(engine, info, opts);
   systems.ambient = installAmbient(engine, info, opts);
   systems.rain = installRain(engine, info, opts);

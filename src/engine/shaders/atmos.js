@@ -550,7 +550,8 @@ uniform sampler2D u_g3;
 uniform sampler2D u_glow;
 uniform sampler2D u_vol;
 uniform vec4 u_plume;
-uniform vec4 u_plumeLook;   // (diffuse 0..1, extra opacity, puffing 0..1, 0); 0 = the first look
+uniform vec4 u_plumeLook;   // (diffuse 0..1, extra opacity, puffing 0..1, rolling billows 0..1); 0 = the first look
+uniform vec4 u_plumeLook2;  // (swirl 0..1, light contrast 0..1, 0, 0): look 3
 uniform float u_glowNorm;
 uniform vec3 u_ambient;
 in vec2 v_l;
@@ -593,6 +594,12 @@ void main() {
   // advection: noise space rises with the gas; features grow as the column widens
   float sc = 1.0 / (6.0 + 0.55 * halfw) * (1.0 - 0.55 * soft);
   vec2 q = vec2(x * sc, (y - t * v_b.x) * sc * 0.8) + vec2(ph * 3.0, 0.0);
+  if (u_plumeLook2.x > 0.0) {
+    // swirl: the gas turns on itself as it rises (a slow vortex around the centre line, changing sense with height)
+    float ang = u_plumeLook2.x * (0.9 * sin(t * 0.55 + y * 0.018 + ph) + 0.5 * sin(t * 1.1 - y * 0.041)) * (0.3 + vc);
+    vec2 c0 = vec2(0.0, (y - t * v_b.x) * sc * 0.8);
+    q = c0 + mat2(cos(ang), sin(ang), -sin(ang), cos(ang)) * (q - c0);
+  }
   vec2 w = vec2(fbm(q * 0.6 + vec2(0.0, t * 0.11), sd + 11), fbm(q * 0.6 + vec2(5.2, -t * 0.09), sd + 17)) - 0.5;
   q += w * (0.9 + 0.8 * vc);
   float n = fbm(q, sd);
@@ -607,6 +614,27 @@ void main() {
     // dynamic: the source puffs (thicker bands rise with the gas) and the whole plume breathes with the gusts
     float puff = sin((y - t * v_b.x) * 0.045 + ph * 5.0 + sin(t * 0.7 + ph) * 1.5);
     dens *= 1.0 + u_plumeLook.z * (0.55 * puff + 0.3 * sin(t * 0.9 + ph * 3.0));
+  }
+  float core = 0.0;
+  if (u_plumeLook.w > 0.0) {
+    // rolling billows: round puffs born at the source swell, rise and wear away; their outline is torn by the
+    // same noise, so they read as gas, not as balls. Four per plume, out of step.
+    float bill = 0.0;
+    for (int k = 0; k < 4; k++) {
+      float life = fract(t * v_b.x / (h * 0.9) + float(k) * 0.25 + v_b.z * 1.7);
+      float by = life * h * 0.92;
+      float bv = by / h;
+      float bw = 0.5 * v_a.y * (1.0 + (v_a.z - 1.0) * pow(bv, 0.65));
+      float bx = v_a.w * h * bv * bv + sin(float(k) * 2.1 + ph + t * 0.6) * bw * 0.35;
+      float br = min(bw * (0.75 + 0.55 * life), h * 0.32);            // never taller than the plume's own box
+      vec2 dd = vec2(v_l.x - bx, (y - by) * 1.15);
+      float d = length(dd) / br + (n - 0.5) * 0.9;
+      float b = smoothstep(1.0, 0.25, d) * smoothstep(0.0, 0.12, life) * pow(1.0 - life, 0.8);
+      bill = max(bill, b);
+    }
+    core = bill;
+    bill *= 1.0 - smoothstep(0.55, 0.97, v);                       // worn away before the top of the box
+    dens = mix(dens, max(dens, bill * (1.35 - 0.5 * vc)), u_plumeLook.w);
   }
   float a = 1.0 - exp(-max(dens, 0.0) * v_b.y * 3.0 * (1.0 + u_plumeLook.y));
   // soft where it meets the scene (a stall roof, the ground)
@@ -647,6 +675,11 @@ void main() {
   float kl = 1.0 / (1.0 + 0.6 * u_plumeLook.y);
   if (u_plumeLook.y > 0.0) light /= 1.0 + dot(light, vec3(0.333)) * 0.6 * u_plumeLook.y;   // soft ceiling right at a lamp
   vec3 col = v_c.rgb * (u_ambient * 1.6 + (light * u_plume.w + glow * u_plume.y) * kl) + sh * u_plume.z * kl * (1.0 + 2.0 * (1.0 - a));
+  if (u_plumeLook2.y > 0.0) {
+    // cinema smoke: thick cores swallow the light, thin edges catch it (silver lining against the lamps)
+    float thick = clamp(dens * v_b.y * 1.6 + core * 0.4, 0.0, 1.0);
+    col *= mix(1.0, mix(1.45, 0.5, thick), u_plumeLook2.y);
+  }
   if (v_c.a < 0.5) col = v_c.rgb;
   float T = fogTransmittance(P);
   col = col * T + u_fogColor * (1.0 - T) * 0.5;

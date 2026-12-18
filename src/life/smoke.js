@@ -2,7 +2,12 @@
 // particle puffs. Cooking steam from the noodle stalls, grill smoke, the alley vent, manholes and kerb grates,
 // vents and chimneys the kit marks on the facades, and a few sparks over the grills (particles, additive).
 //
-//   installSmoke(engine, info, opts) -> { plumes, set(on), stats() }
+//   installSmoke(engine, info, opts, systems) -> { plumes, set(on), stats() }
+//
+// WIND: every plume leans with one shared wind, read every frame from scene.wind (world px of drift per px of
+// height, + = to the right; a weather system only has to change that number), else scene.rain.wind, plus slow
+// gusts. DISTURBANCE: the camera (the player), the traffic and the walkers push the plumes they pass: the column
+// is dragged along in their direction and slowly settles back (an impulse that decays).
 //
 // The market (src/world/market.js) adds one soft particle emitter per 'steam' / 'smoke' fx point; they are taken
 // over here (disabled, their plume added at the same spot). Deterministic: no Math.random.
@@ -17,16 +22,24 @@ const SMOKE = { kind: 'smoke', color: [0.58, 0.57, 0.58], rise: 21, density: 0.5
  * @param {Object} info   returned by buildMarket (anchors, bounds)
  * @param {Object} [opts] { wind: number }
  */
-export function installSmoke(engine, info, opts = {}) {
+export function installSmoke(engine, info, opts = {}, systems = {}) {
   const scene = engine.scene;
   const wind = opts.wind === undefined ? (scene.rain.wind || 0.1) : opts.wind;
   const plumes = [];
   const taken = [];
   // the look the owner asked for: denser, more diffuse, fading out long and soft, alive
-  const LOOK = { plumeDiffuse: 0.6, plumeOpacity: 1.2, plumePuff: 0.7, plumeShafts: 0.3, plumeGlow: 0.45 };
-  const FIRST = { plumeDiffuse: 0, plumeOpacity: 0, plumePuff: 0, plumeShafts: engine.post.plumeShafts, plumeGlow: engine.post.plumeGlow };
+  // (look 3 on top: rolling billows, swirl, dark cores with bright edges, denser)
+  const LOOK = { plumeDiffuse: 0.55, plumeOpacity: 1.9, plumePuff: 0.8, plumeShafts: 0.3, plumeGlow: 0.5, plumeBillow: 0.85, plumeSwirl: 0.8, plumeContrast: 0.6 };
+  const FIRST = { plumeDiffuse: 0, plumeOpacity: 0, plumePuff: 0, plumeShafts: engine.post.plumeShafts, plumeGlow: engine.post.plumeGlow, plumeBillow: 0, plumeSwirl: 0, plumeContrast: 0 };
   Object.assign(engine.post, LOOK);
-  const add = (o) => { const p = scene.addPlume({ wind, ...o, h: (o.h || 120) * 1.35, spread: (o.spread || 3.2) * 1.7, wind: (o.wind === undefined ? wind : o.wind) * 1.3 }); plumes.push(p); return p; };
+  // o.lean = how much this plume follows the shared wind (light steam a lot, a hot chimney less); the plume's own
+  // wind (o.wind, relative to the shared one) is its own slant
+  const add = (o) => {
+    const p = scene.addPlume({ ...o, h: (o.h || 120) * 1.35, spread: (o.spread || 3.2) * 1.7, wind: 0 });
+    p._own = (o.wind === undefined ? 0 : o.wind - wind) * 1.3; p._lean = o.lean === undefined ? 1.3 : o.lean; p._imp = 0; p._w = 0;
+    plumes.push(p);
+    return p;
+  };
 
   // the market's soft puff emitters -> plumes
   let k = 0;
@@ -48,10 +61,13 @@ export function installSmoke(engine, info, opts = {}) {
   }
   if (taken.length && engine.particles) engine.particles.clear();
 
-  // street furniture: manholes on the road, a kerb grate, the alley vent base
+  // street furniture: manholes on the road (the steam of a 90s film: it pours out thick, rolls and lies down with
+  // the wind, and a creeping sheet of it crawls over the wet asphalt), a kerb grate, the alley vent base
   const zRoad = -40, zSide = -24;
-  [[355, zRoad, 1.0], [1010, zRoad + 6, 0.8], [1540, zRoad - 4, 0.9]].forEach(([x, z, s]) =>
-    add({ ...STEAM, x, y: 0, z, w: 22 * s, h: 150 * s, rise: 12, density: 0.55, spread: 2.6, sheets: 3, depth: 14 }));
+  [[355, zRoad, 1.0], [1010, zRoad + 6, 0.8], [1540, zRoad - 4, 0.9], [640, zRoad - 2, 0.85]].forEach(([x, z, s]) => {
+    add({ ...STEAM, x, y: -6, z, w: 26 * s, h: 170 * s, rise: 15, density: 0.75, spread: 2.8, sheets: 3, depth: 16, lean: 1.8, color: [0.86, 0.9, 0.96] });
+    add({ ...STEAM, x, y: -7, z: z - 3, w: 60 * s, h: 34 * s, rise: 5, density: 0.5, spread: 3.2, sheets: 1, lean: 4.5, color: [0.8, 0.85, 0.92] });
+  });
   add({ ...STEAM, x: 790, y: 0, z: zSide, w: 12, h: 90, rise: 10, density: 0.35, spread: 3 });
   // the noodle bar under the FIDEOS sign breathes steam out of its door and its extractor
   add({ ...STEAM, x: 826, y: 40, z: 24, w: 16, h: 170, rise: 13, density: 0.6, spread: 3.6, wind: wind + 0.05, sheets: 2 });
@@ -61,10 +77,44 @@ export function installSmoke(engine, info, opts = {}) {
     add({ ...STEAM, x: ax - 10, y: 0, z: 210, w: 30, h: 320, rise: 14, density: 0.6, spread: 2.4, sheets: 3, depth: 30 });
   }
 
+  // ---- wind and disturbance, every frame
+  let lastCam = engine.camera.x, lastT = null, enabled = true;
+  const movers = [];
+  scene.onUpdate((t, dt) => {
+    if (!enabled) return;
+    dt = Math.max(dt || 1 / 30, 1e-3);
+    const base = scene.wind !== undefined ? scene.wind : (scene.rain.wind || 0.1);
+    const gust = 0.12 * Math.sin(t * 0.23) + 0.07 * Math.sin(t * 0.71 + 1.3) + 0.04 * Math.sin(t * 1.9);
+    const W = base + gust * (0.4 + Math.abs(base) * 3);
+    // what moves near the plumes: the camera (the player), the vehicles, the walkers of the near bands
+    movers.length = 0;
+    const cam = engine.camera.x, cv = lastT === null ? 0 : (cam - lastCam) / dt;
+    lastCam = cam; lastT = t;
+    if (Math.abs(cv) > 5) movers.push(cam, -60, cv);
+    const tr = systems.traffic;
+    if (tr && tr.vehicles) for (const v of tr.vehicles) if (v.L.z < 100) movers.push(v.X, v.L.z, v.dir * v.speed);
+    const pp = systems.people;
+    if (pp && pp.people) for (const q of pp.people) if (q.mode === 'walk' && !q.lod && q.layer.z < 20 && !(q.pause > 0)) movers.push(q.X, q.layer.z, q.dir * q.speed * 0.6);
+    const decay = Math.exp(-dt * 0.9);
+    for (const p of plumes) {
+      p._imp *= decay;
+      for (let i = 0; i < movers.length; i += 3) {
+        const dx = p.x - movers[i], dz = Math.abs(p.z - movers[i + 1]);
+        if (dz > 90 || Math.abs(dx) > 140) continue;
+        const k = (1 - Math.abs(dx) / 140) * (1 - dz / 90);
+        p._imp += movers[i + 2] * 0.0035 * k * dt * 30 * (1 - Math.min(1, Math.abs(p._imp) / 2.5));
+      }
+      const target = p._own + W * p._lean + p._imp;
+      p._w += (target - p._w) * Math.min(1, dt * 2.5);           // the column follows with some lag
+      p.wind = p._w;
+    }
+  });
+
   function set(on) {
+    enabled = on;
     Object.assign(engine.post, on ? LOOK : FIRST);
     for (const p of plumes) p.enabled = on;
     for (const e of taken) e.enabled = !on;
   }
-  return { plumes, set, stats: () => ({ plumes: plumes.length }) };
+  return { plumes, set, stats: () => ({ plumes: plumes.length, wind: +(plumes[0] ? plumes[0].wind : 0).toFixed(3) }) };
 }
