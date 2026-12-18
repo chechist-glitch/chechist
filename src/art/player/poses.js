@@ -5,6 +5,14 @@
 // P.pivot (a flip, a roll: drawn turned, texel by texel, never a rotated sprite); P.sling puts the carbine on the
 // back (hands busy). Pure numbers; character.js draws them. The climbing numbers below (HANG, MANTLE, CLIMB) are
 // shared with the controller (src/game/player.js), so the hands land exactly on what is held.
+//
+// SIZE: poses are authored in DESIGN px (the figure 74 tall) and drawn at SCALE: the character stands 58 px in the
+// world (a door of 68 clears the head by a little, as 2.05 m does 1.75 m). The cels rasterise the shapes straight at
+// that size (raster.js, scale) - native texels, not a shrunk picture. Everything exported for the game (HANG,
+// MANTLE, CLIMB, GAIT_CYCLE, BODY) is in WORLD px.
+
+/** design px -> world px */
+export const SCALE = 58 / 74;
 
 export const BONES = { thigh: 17.5, shin: 17, ankle: 2.5, upper: 12.5, fore: 12 };
 
@@ -17,14 +25,21 @@ export const CLIPS = {
   shimmy: { n: 4, aim: false }, mantle: { n: 6, aim: false }, climb: { n: 6, aim: false },
 };
 
+// the climbing numbers in design px (the poses use these) ...
+const HANG_D = { x: 10, y: 86 };
+const MANTLE_D = { h: [86, 72, 58, 44, 30, 16], cx: [10, 10, 10, 8, 2, -5], over: 12 };
+const CLIMB_D = { cycle: 30, hx: 8 };
+// ... and in world px for the controller
 /** hanging: the hands (on the edge) relative to the feet */
-export const HANG = { x: 10, y: 86 };
+export const HANG = { x: HANG_D.x * SCALE, y: HANG_D.y * SCALE };
 /** pulling up over an edge, frame by frame: height of the edge above the feet (h) and how far ahead of the body it is
  *  (cx; the body goes over it: 10 = against the wall, < 0 = already on top). The controller steps the body so the
  *  hands stay on the edge; it ends standing MANTLE.over px past the edge. */
-export const MANTLE = { h: [86, 72, 58, 44, 30, 16], cx: [10, 10, 10, 8, 2, -5], over: 12 };
+export const MANTLE = { h: MANTLE_D.h.map((v) => v * SCALE), cx: MANTLE_D.cx.map((v) => v * SCALE), over: MANTLE_D.over * SCALE };
 /** ladders and pipes: distance climbed per cycle (two hand-overs), how far ahead of the body the hands hold */
-export const CLIMB = { cycle: 30, hx: 8 };
+export const CLIMB = { cycle: CLIMB_D.cycle * SCALE, hx: CLIMB_D.hx * SCALE };
+/** the body in world px (feet origin, facing right): height, chest, the hand of a hanging arm, the aiming shoulder */
+export const BODY = { h: 58, chest: 46 * SCALE, hand: HANG.y, shoulder: [1.9, 44.5] };   // shoulder of the idle pose (per frame: sheet.shoulder)
 
 /** gait of the walk and the run: stride half-length S, foot lift, share of the cycle in stance, heel kick.
  *  cycle = ground covered by one full cycle (two steps) without the planted foot sliding: 2 S / stance. */
@@ -33,6 +48,8 @@ export const GAIT = {
   run: { S: 15, lift: 7, st: 0.38, kick: 9 },
 };
 for (const k in GAIT) GAIT[k].cycle = 2 * GAIT[k].S / GAIT[k].st;
+/** world px covered by one gait cycle (the controller's walkCycle / runCycle / crouchCycle: the feet do not slide) */
+export const GAIT_CYCLE = { walk: GAIT.walk.cycle * SCALE, run: GAIT.run.cycle * SCALE, crouch: 2 * 8 / 0.55 * SCALE };
 
 const TAU = Math.PI * 2;
 const smooth = (u) => u * u * (3 - 2 * u);
@@ -185,11 +202,11 @@ export function poseOf(clip, i) {
     const sw = clip === 'hang' ? Math.sin(TAU * ph) : 0.4 * Math.sin(TAU * ph), s2 = clip === 'shimmy' ? Math.sin(TAU * ph) : 0;
     P.hip = [0.5 + sw * 1.2, 41.5]; P.lean = -0.06;
     P.feet = { front: [4 + 2.5 * sw, 5], back: [-1 + 2 * sw, 7] }; P.tilt = { front: 0.7, back: 0.9 };
-    P.hands = { front: [HANG.x + 2 + 3 * s2, HANG.y], back: [HANG.x - 3 + 3 * Math.sin(TAU * ph - 1.6), HANG.y] };
+    P.hands = { front: [HANG_D.x + 2 + 3 * s2, HANG_D.y], back: [HANG_D.x - 3 + 3 * Math.sin(TAU * ph - 1.6), HANG_D.y] };
     P.coat = { flare: 0.15, lift: -2, sway: sw }; P.head = -0.3; P.sling = true;
   } else if (clip === 'mantle') {
     // up over an edge MANTLE.h[i] above the feet and MANTLE.cx[i] ahead: hands on it, then a knee, then a foot
-    const h = MANTLE.h[i], cx = MANTLE.cx[i];
+    const h = MANTLE_D.h[i], cx = MANTLE_D.cx[i];
     const K = [
       { hip: [0.5, 41.5], lean: -0.06, f: [4, 5], b: [-1, 7], tf: 0.7, tb: 0.9, lift: -2, head: -0.3 },   // hang
       { hip: [1, 37], lean: 0.05, f: [9, 15], b: [1, 4], tf: -0.3, tb: 0.8, lift: 0, head: -0.15 },        // pull, a foot on the wall
@@ -206,8 +223,8 @@ export function poseOf(clip, i) {
     // a ladder or a pipe, side on: hand over hand, the opposite foot pushing
     const s = Math.sin(TAU * ph), c = Math.cos(TAU * ph);
     P.hip = [-1, 40 + 1.2 * c]; P.lean = 0.12;
-    P.hands = { front: [CLIMB.hx, 74 + 7 * s], back: [CLIMB.hx - 1, 74 - 7 * s] };
-    P.feet = { front: [CLIMB.hx - 2, 14 - 7 * s], back: [CLIMB.hx - 3, 14 + 7 * s] };
+    P.hands = { front: [CLIMB_D.hx, 74 + 7 * s], back: [CLIMB_D.hx - 1, 74 - 7 * s] };
+    P.feet = { front: [CLIMB_D.hx - 2, 14 - 7 * s], back: [CLIMB_D.hx - 3, 14 + 7 * s] };
     P.tilt = { front: 0.1, back: 0.1 };
     P.coat = { flare: 0.15, lift: 0, sway: 0.5 * s }; P.head = -0.2; P.sling = true;
   }

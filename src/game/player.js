@@ -19,11 +19,13 @@
 //   ballistic  p.free (a rope swing, a throw): the controller leaves vx alone until the player lands.
 //
 // The art reads p.state (and p.anim = { clip, frame } for the moves drawn step by step), the camera p.support.
-// Units: world px of the walk plane (1 m = 42 px, the player is 74 px tall), seconds. All tuning lives in
-// PLAYER_TUNING and can be changed live (player.tune).
+// Units: world px of the walk plane (the player stands 58 px: poses.js SCALE), seconds. All tuning lives in
+// PLAYER_TUNING and can be changed live (player.tune). The numbers below are written for the 74 px design figure;
+// every LENGTH among them (speeds, accelerations, gravity, the box) is scaled once to the body (K), so the moves keep
+// their timing and their distances shrink with the character.
 
 import { moveBox, isFree, touchWall } from './physics.js';
-import { HANG, MANTLE, CLIMB } from '../art/player/poses.js';
+import { HANG, MANTLE, CLIMB, SCALE as K, GAIT_CYCLE } from '../art/player/poses.js';
 
 export const PLAYER_TUNING = {
   walk: 104, run: 212, crouchWalk: 46,          // top speeds, px/s
@@ -37,7 +39,7 @@ export const PLAYER_TUNING = {
   apexV: 90, apexGravity: 0.6,                   // holding jump near the top (|vy| < apexV): gravity x apexGravity
   coyote: 0.1, buffer: 0.13,                     // seconds
   airJumps: 1, doubleJump: 510, flipTime: 0.44,  // jumps in the air (the flip), its speed and how long it turns
-  longJumpAfter: 0.45, longJumpVy: 500, longJumpVx: 300,   // s at full sprint that make a jump long; its speeds
+  longJumpAfter: 0.45, longJumpVy: 520, longJumpVx: 345,   // s at full sprint that make a jump long; its speeds
   slideMin: 150, slideBoost: 45, slideFriction: 140, slideStop: 60, slideMinTime: 0.3, slideH: 30,
   wallSlideMax: 140, wallJumpVx: 250, wallJumpVy: 545, wallLock: 0.2, wallJumpTime: 0.22, wallCoyote: 0.1,
   landHard: 640, landSoft: 300,                  // fall speed (px/s) of a hard / soft landing
@@ -49,8 +51,14 @@ export const PLAYER_TUNING = {
   mantleFrame: 0.062, shimmy: 62, climbUp: 78, climbDown: 120, hopTime: 0.24, hopReach: 100,
   w: 20, h: 68, crouchH: 44,                     // collision box
   aimHold: 0.4,                                  // seconds the arms stay up after a shot
-  walkCycle: 43, runCycle: 79, crouchCycle: 32,  // px per gait cycle (art/player/poses.js GAIT: feet do not slide)
 };
+const LENGTHS = ['walk', 'run', 'crouchWalk', 'accel', 'decel', 'turn', 'runAccel', 'skid', 'skidMin', 'airAccel', 'airDecel', 'airDrag',
+  'gravity', 'maxFall', 'jumpSpeed', 'runJumpBonus', 'apexV', 'doubleJump', 'longJumpVy', 'longJumpVx', 'slideMin', 'slideBoost',
+  'slideFriction', 'slideStop', 'slideH', 'wallSlideMax', 'wallJumpVx', 'wallJumpVy', 'landHard', 'landSoft', 'rollSpeed', 'rollH',
+  'rollMin', 'grabV', 'shimmy', 'climbUp', 'climbDown', 'hopReach', 'w', 'h', 'crouchH'];
+for (const k of LENGTHS) PLAYER_TUNING[k] = Math.round(PLAYER_TUNING[k] * K * 100) / 100;
+// px per gait cycle (art/player/poses.js GAIT: the feet do not slide)
+Object.assign(PLAYER_TUNING, { walkCycle: GAIT_CYCLE.walk, runCycle: GAIT_CYCLE.run, crouchCycle: GAIT_CYCLE.crouch });
 
 const COLUMN = { ladder: 1, pipe: 1, wall: 1, fireEscape: 1 };
 
@@ -98,6 +106,8 @@ export function createPlayer(o) {
     free: false,
     /** jumps left in the air (the double jump) */
     airJumps: T.airJumps,
+    /** standing at the foot of a stair (W there walks up it: a shop door next to it should not take the W) */
+    stairFoot: false,
     _coyote: 0, _buffer: 0, _landT: 0, _jumpHeld: false, _regrab: 0, _lock: 0, _flipT: 0, _wjT: 0, _wallT: 0, _wallDir: 0,
     _wallSlide: 0, _slideT: 0, _rollT: 0, _sprintT: 0, _long: false, _hangT: 0, _shimmy: 0, _climbD: 0, _skid: false,
     _lastX: o.x || 0, _lastY: o.y || 0, _world: o.world,
@@ -149,8 +159,10 @@ export function createPlayer(o) {
     const axis = p._lock > 0 ? 0 : I.axis;
     const sp0 = Math.abs(p.vx);
     // ---- crouch (only on the ground; stands up only where there is room); down at a sprint slides
+    // (down + jump on a ledge drops through it: that wins over a slide)
+    const dropping = p._buffer > 0 && (p.groundKind === 'ledge' || p.groundKind === 'ramp');
     if (p.mode === 'ground' && p.grounded && I.down && !p.crouching) {
-      if (I.downP && sp0 >= T.slideMin && !p.free) startSlide();
+      if (I.downP && sp0 >= T.slideMin && !p.free && !dropping) startSlide();
       else p.crouching = true;
     } else if (p.mode === 'ground' && p.crouching && (!I.down || !p.grounded) && room(T.h)) p.crouching = false;
     p.running = I.run && !p.crouching;
@@ -169,7 +181,7 @@ export function createPlayer(o) {
     } else if (p.mode === 'roll') {
       p._rollT += dt;
       const s = Math.sign(p.vx) || p.facing;
-      p.vx = s * Math.max(T.rollMin * 0.6, Math.abs(p.vx) - 160 * dt);
+      p.vx = s * Math.max(T.rollMin * 0.6, Math.abs(p.vx) - 160 * K * dt);
       p.facing = s;
       if (p._rollT >= T.rollTime) { p.mode = 'ground'; p.crouching = !room(T.h); }
     } else if (p._lock > 0 && !p.grounded) {
@@ -231,6 +243,7 @@ export function createPlayer(o) {
     }
     p.vy = Math.max(p.vy, -T.maxFall);
     // ---- stairs: walked once boarded (holding up at the foot) or from above the street floor
+    p.stairFoot = p.grounded && atStairFoot(0);
     const stairs = p.y > W.floorY + 0.5 || (I.up && p.grounded && atStairFoot(axis));
     // ---- move
     const fallV = -p.vy, was = p.grounded;
@@ -252,7 +265,7 @@ export function createPlayer(o) {
     } else if (p.mode === 'ground' && I.up && !p.crouching && !p.free) {
       const col = columnAt(I);
       if (col && (I.upP || p.vx === 0 || Math.abs(p.vx) < T.walk)) return startClimb(col);
-      const e = I.axis !== 0 && cornerAhead(Math.sign(I.axis), 26, 64);   // a chest-high wall: straight over it
+      const e = I.axis !== 0 && cornerAhead(Math.sign(I.axis), 26 * K, 64 * K);   // a chest-high wall: straight over it
       if (e && e.top !== null) return startMantle(e, e.y - p.y);
     }
     animate(dt);
@@ -270,7 +283,7 @@ export function createPlayer(o) {
     p.landSpeed = fallV;
     p.landK = Math.max(0, Math.min(1, (fallV - T.landSoft) / (T.landHard - T.landSoft)));
     p.vy = 0; p.airJumps = T.airJumps; p._flipT = 0; p._wjT = 0; p._long = false;
-    const moving = Math.abs(p.vx) > 60 || I.axis !== 0;
+    const moving = Math.abs(p.vx) > 60 * K || I.axis !== 0;
     if (fallV > T.rollSpeed && moving && room(T.rollH)) {
       p.mode = 'roll'; p._rollT = 0;
       const s = Math.sign(p.vx) || Math.sign(I.axis) || p.facing;
@@ -344,9 +357,9 @@ export function createPlayer(o) {
       if (gap > 3 || gap < -1.5) continue;
       const hrel = s.y1 - p.y;
       if (hrel < hrel0 || hrel > hrel1) continue;
-      if (s.y0 > p.y + 30) continue;                                  // an overhang, not a wall to climb
+      if (s.y0 > p.y + 30 * K) continue;                              // an overhang, not a wall to climb
       if (s.x1 - s.x0 < 12) continue;                                 // a pole: a wall to kick off, not a top
-      if (!isFree(W, Math.min(cx, cx + d * 8), Math.max(cx, cx + d * 8), s.y1 + 0.5, s.y1 + 26)) continue;  // something on it
+      if (!isFree(W, Math.min(cx, cx + d * 8 * K), Math.max(cx, cx + d * 8 * K), s.y1 + 0.5, s.y1 + 26 * K)) continue;  // something on it
       const endX = cx + d * MANTLE.over;
       const top = room(T.crouchH, endX, s.y1) ? s.y1 : null;
       return { kind: 'corner', x: cx, y: s.y1, dir: d, z: 0, top, src: s };
@@ -357,11 +370,11 @@ export function createPlayer(o) {
     // a wall pushed into (or slid down): its top corner
     for (const d of [1, -1]) {
       if (!(I.axis * d > 0 || p._wallSlide === d)) continue;
-      const e = cornerAhead(d, 26, HANG.y + 6);
+      const e = cornerAhead(d, 26 * K, HANG.y + 6 * K);
       if (!e) continue;
       const hrel = e.y - p.y;
-      if (hrel <= 64 && e.top !== null) { startMantle(e, hrel); return true; }
-      if (hrel >= HANG.y - 12) { startHang(e); return true; }
+      if (hrel <= 64 * K && e.top !== null) { startMantle(e, hrel); return true; }
+      if (hrel >= HANG.y - 12 * K) { startHang(e); return true; }
     }
     // a bar along x: near ones by themselves (unless running past), deep ones (a facade) only with up
     for (const c of p.world.climbs) {
@@ -369,12 +382,12 @@ export function createPlayer(o) {
       const deep = (c.z || 0) > T.grabDepth;
       if (deep ? !I.up : !(I.up || Math.abs(p.vx) < T.walk * 1.05)) continue;
       const hrel = c.y1 - p.y;
-      if (hrel < 26 || hrel > HANG.y + 6) continue;
+      if (hrel < 26 * K || hrel > HANG.y + 6 * K) continue;
       const top = topOfBar(c, p.x);
       const e = { kind: 'bar', x: p.x, y: c.y1, x0: c.x0, x1: c.x1, dir: p.facing, z: c.z || 0, top, src: c };
       // under a platform a jump catches its edge on the way down (hang); holding up goes straight over it
-      if (hrel <= 64 && top !== null && I.up) { startMantle(e, hrel); return true; }
-      if (hrel >= HANG.y - 12) { startHang(e); return true; }
+      if (hrel <= 64 * K && top !== null && I.up) { startMantle(e, hrel); return true; }
+      if (hrel >= HANG.y - 12 * K) { startHang(e); return true; }
     }
     return false;
   }
@@ -389,13 +402,14 @@ export function createPlayer(o) {
   }
   function jumpOff(d) {
     hold = null; p.mode = 'air'; p.grounded = false;
-    p.vy = d ? 440 : T.jumpSpeed * 0.92; p.vx = d * 200;
+    p.vy = d ? 440 * K : T.jumpSpeed * 0.92; p.vx = d * 200 * K;
     if (d) { p.facing = d; p._lock = 0.12; }
     p._regrab = d ? 0.25 : 0.12; p._buffer = 0; p.airJumps = T.airJumps; p._jumpHeld = false;
     emit('jump', { x: p.x, y: p.y, vx: p.vx, kind: 'off' });
   }
 
   function startHang(e) {
+    if (e.kind === 'bar') e.face = p.facing;
     hold = e; p.mode = 'hang'; p.vx = 0; p.vy = 0; p.grounded = false; p.crouching = false; p.airJumps = T.airJumps;
     p._hangT = 0; p._flipT = 0; p._long = false;
     placeHang();
@@ -404,14 +418,14 @@ export function createPlayer(o) {
   function placeHang() {
     const e = hold;
     p.y = e.y - HANG.y;
-    if (e.kind === 'corner') { p.x = e.x - e.dir * HANG.x; p.facing = e.dir; }
+    if (e.kind === 'corner') { p.x = e.x - e.dir * HANG.x; p.facing = e.dir; } else p.facing = e.face || p.facing;
   }
   /** the next bar above the hold within reach (a facade climbed floor by floor) */
   function barAbove(e) {
     let best = null;
     for (const c of p.world.climbs) {
       if (c.kind !== 'ledge' || p.x < c.x0 + 4 || p.x > c.x1 - 4) continue;
-      if (c.y1 > e.y + 20 && c.y1 <= e.y + T.hopReach && (!best || c.y1 < best.y1)) best = c;
+      if (c.y1 > e.y + 20 * K && c.y1 <= e.y + T.hopReach && (!best || c.y1 < best.y1)) best = c;
     }
     return best;
   }
@@ -444,15 +458,16 @@ export function createPlayer(o) {
       if (c) {
         if (c !== e.src) hold = asBar(c, nx);
         p.x = nx; hold.x = nx; hold.top = topOfBar(hold.src, nx);
-        p.facing = Math.sign(I.axis); p._shimmy += T.shimmy * dt; moving = true;
+        hold.face = Math.sign(I.axis); p._shimmy += T.shimmy * dt; moving = true;
       }
     }
     placeHang();
     setState(moving ? 'shimmy' : 'hang');
-    p.anim = moving ? { clip: 'shimmy', frame: Math.floor(p._shimmy / 11) % 4 } : { clip: 'hang', frame: Math.floor(p._hangT * 2.5) % 4 };
+    p.anim = moving ? { clip: 'shimmy', frame: Math.floor(p._shimmy / (11 * K)) % 4 } : { clip: 'hang', frame: Math.floor(p._hangT * 2.5) % 4 };
   }
 
   function startHop(e) {
+    e.face = p.facing;
     hop = { e, y0: p.y, t: 0 };
     hold = null; p.mode = 'hang';
   }
@@ -460,6 +475,7 @@ export function createPlayer(o) {
     hop.t += dt;
     const u = Math.min(1, hop.t / T.hopTime), s = u * u * (3 - 2 * u);
     p.y = hop.y0 + (hop.e.y - HANG.y - hop.y0) * s;
+    p.facing = hop.e.face;
     setState('hang');
     p.anim = u < 0.55 ? { clip: 'mantle', frame: 1 } : { clip: 'hang', frame: 0 };
     if (u >= 1) { const e = hop.e; hop = null; startHang(e); }
@@ -470,8 +486,8 @@ export function createPlayer(o) {
   // ---------------------------------------------------------------------------------------------------------
   function startMantle(e, hrel) {
     let k = 0;
-    while (k < MANTLE.h.length - 1 && MANTLE.h[k] > hrel + 4) k++;
-    hold = null; mant = { e, k, t: 0 };
+    while (k < MANTLE.h.length - 1 && MANTLE.h[k] > hrel + 4 * K) k++;
+    hold = null; mant = { e, k, t: 0, face: e.kind === 'corner' ? e.dir : p.facing };
     p.mode = 'mantle'; p.vx = 0; p.vy = 0; p.grounded = false; p.crouching = false; p._flipT = 0; p._long = false;
     placeMantle();
     emit('grab', { x: p.x, y: e.y, kind: e.kind });
@@ -484,12 +500,14 @@ export function createPlayer(o) {
   function stepMantle(dt) {
     const e = mant.e;
     if (!holdValid(e)) { letGo(); return; }
+    p.facing = mant.face;
     mant.t += dt;
     if (mant.t >= T.mantleFrame) {
       mant.t -= T.mantleFrame; mant.k++;
       if (mant.k >= MANTLE.h.length) {
         p.y = e.top;
         if (e.kind === 'corner') p.x = e.x + e.dir * MANTLE.over;
+        else if (e.endX !== null && e.endX !== undefined) p.x = e.endX;
         mant = null; p.mode = 'ground'; p.grounded = true; p.vy = 0; p.vx = 0; p.crouching = !room(T.h);
         p.groundKind = e.kind === 'corner' ? 'solid' : 'ledge';
         setState('idle'); animate(0);
@@ -528,7 +546,7 @@ export function createPlayer(o) {
   function startClimb(c) {
     const wb = wallBy(c);
     if (wb) p.facing = wb.dir;
-    hold = { kind: 'column', x: (c.x0 + c.x1) / 2, y: c.y1, z: c.z || 0, src: c, wall: wb };
+    hold = { kind: 'column', x: (c.x0 + c.x1) / 2, y: c.y1, z: c.z || 0, src: c, wall: wb, face: p.facing };
     p.mode = 'climb'; p.vx = 0; p.vy = 0; p.grounded = false; p.crouching = false; p._climbD = 0; p._flipT = 0; p._long = false;
     p.x = hold.x - p.facing * CLIMB.hx;
     p.y = Math.max(p.y, c.y0);
@@ -541,10 +559,10 @@ export function createPlayer(o) {
       p._buffer = 0;
       return jumpOff(I.axis !== 0 ? Math.sign(I.axis) : (e.wall ? -e.wall.dir : -p.facing));
     }
-    const k = c.kind === 'pipe' ? 0.8 : 1;
+    const k = c.kind === 'pipe' ? 0.8 : c.kind === 'fireEscape' ? 2.2 : 1;     // fire escapes: up the flights
     const v = (I.up ? T.climbUp * k : 0) - (I.down ? T.climbDown : 0);
     let ny = p.y + v * dt;
-    const topY = c.y1 - HANG.y + 4;
+    const topY = c.y1 - HANG.y + 4 * K;
     if (ny >= topY) {
       ny = topY;
       if (I.up) {
@@ -553,8 +571,14 @@ export function createPlayer(o) {
           const s = e.wall.s, endX = e.wall.x + e.wall.dir * MANTLE.over;
           if (room(T.crouchH, endX, s.y1)) { p.y = ny; return startMantle({ kind: 'corner', x: e.wall.x, y: s.y1, dir: e.wall.dir, z: 0, top: s.y1, src: s }, s.y1 - ny); }
         }
-        const l = W.ledges.find((q) => Math.abs(q.y - c.y1) <= 10 && p.x + 6 >= q.x0 && p.x - 6 <= q.x1);
-        if (l) { p.y = ny; return startMantle({ kind: 'bar', x: p.x, y: l.y, dir: p.facing, z: c.z || 0, top: l.y, src: c }, l.y - ny); }
+        // a platform at the top: over it (one that starts beside the column: step across onto its end)
+        const l = W.ledges.find((q) => Math.abs(q.y - c.y1) <= 10 && q.x0 <= c.x1 + 12 && q.x1 >= c.x0 - 12 && q.x1 - q.x0 > 24);
+        if (l) {
+          p.y = ny;
+          const endX = p.x < l.x0 + 6 ? l.x0 + 10 * K : p.x > l.x1 - 6 ? l.x1 - 10 * K : null;
+          if (endX !== null) p.facing = endX > p.x ? 1 : -1;
+          return startMantle({ kind: 'bar', x: p.x, y: l.y, dir: p.facing, z: c.z || 0, top: l.y, src: c, endX }, l.y - ny);
+        }
       }
     }
     const floor = Math.max(W.floorY, c.y0);
@@ -564,7 +588,8 @@ export function createPlayer(o) {
     }
     p._climbD += ny - p.y;
     p.y = ny;
-    if (!e.wall && I.axis !== 0) p.facing = Math.sign(I.axis);
+    if (!e.wall && I.axis !== 0) e.face = Math.sign(I.axis);
+    p.facing = e.face;
     p.x = e.x - p.facing * CLIMB.hx;
     setState('climb');
     const n = 6, f = Math.floor(p._climbD / CLIMB.cycle * n);
