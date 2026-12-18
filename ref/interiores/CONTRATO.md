@@ -139,3 +139,20 @@ agujero en esa planta). El kit está en `src/art/city/floors.js`.
   bloque o baldosa.
 - Aparejos según el edificio: ladrillo visto, bloque de hormigón, azulejo, chapa ondulada, panel prefabricado,
   cristal con montantes, papel pintado y enfoscado. El detalle está en `docs/kit_api.md`, sección 10.
+
+## Objetos sueltos, materiales y edificios conectados
+
+- Todo lo que puede caer o romperse por su cuenta es una pieza suelta en las capas de la sala, con
+  `layer.loose = { material, breaks }` y nombre `sala-<material>-<cosa>`.
+  - Materiales que se rompen: vidrio, cerámica, madera, papel y pantalla.
+  - Materiales que caen enteros: metal, plástico y tela (una llave inglesa no se rompe).
+  - Hoy son sueltos: botellas, taburetes, bombillas, fluorescentes, carteles, monitores, productos del súper, caja
+    registradora, macetas, cestas, tele, portátil, móvil y botes; en las plantas altas, cajas, teles, monitores,
+    macetas, herramientas y ollas.
+- Las capas de la sala llevan su material en el nombre: `sala-<material>-…`. En las plantas altas, la del fondo es
+  `sala-<material>-pared-<tipo>`.
+- Cada tramo de cada edificio tiene un núcleo de escalera o ascensor en todas sus plantas: `floor.core` y
+  `floor.coreX`. Todos los tabiques de una planta tienen puerta.
+- `buildMarket(engine).cores`: un núcleo por tramo, de la planta más baja a la más alta. El de las bases baja hasta
+  la calle, así que se puede entrar y subir por todos los edificios. El detalle está en `docs/kit_api.md`,
+  sección 14.
