@@ -195,6 +195,25 @@ async function load(params, num, loader, at) {
   const gear = attachPhysicalWeapons(engine, game, destruct);   // 7 harpoon, 8 magnet, 9 hammer; wave and saw on the wheel
   // the sight finds what is under it at its own depth (the nearest destructible texel along the view ray)
   game.aim.pick = (cx, cy) => destruct.destruct.pick(cx, cy);
+  // holes: the front of a room (its cutaway wall, its door and the ground-floor wall they sit in, as destruction
+  // pieces) broken through where the player stands - nothing solid across a body's width from over a low sill (14 px)
+  // to over the head - lets them in and out there
+  const frontOf = new Map();
+  game.rooms.openAt = (b, x) => {
+    let ts = frontOf.get(b);
+    const all = destruct.destruct.targets, n = all.length;
+    if (!ts || ts.n !== n) {
+      const sp = new Set([...(b.cutaways || []), ...(b.doors || [])]);
+      const own = all.filter((t) => sp.has(t.sprite)), z = own.length ? own[0].zBase : null;
+      ts = own.concat(z === null ? [] : all.filter((t) => !sp.has(t.sprite) && t.kind === 'building' && Math.abs(t.zBase - z) < 4 &&
+        t.X0 < b.slot.x1 && t.X1 > b.slot.x0 && t.Y0 < 20));
+      ts.n = n; frontOf.set(b, ts);
+    }
+    const here = ts.filter((t) => x >= t.X0 && x <= t.X1);
+    if (!here.length) return false;
+    for (const t of here) for (let y = 14; y <= 50; y += 6) for (const ox of [-6, 0, 6]) if (t.solidAt(x + ox, y)) return false;
+    return true;
+  };
   // the storm's sight brackets the neon nearest the point under it (what the storm strikes first)
   if (game.aim.sights) game.aim.sights.find = (x, y, z) => {
     let best = null, bd = 260;

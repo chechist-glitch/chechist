@@ -204,6 +204,7 @@ export function createRooms(engine, o) {
   });
   const roomLights = new Set(built.flatMap((b) => b.lights));
   let streetWorld = null, cur = null, phase = 'street', t = 0, fromX = 0, k = 0, rack = 0, fill0 = null, fillR0 = null, atm = null;
+  let gateX = 0;                                    // where the player passes the shopfront: the door, or a hole in it
   const dimmed = [];
 
   /** a: 0 street .. 1 inside. The street lights dim (snapshot taken as the player goes in, so lights added since are
@@ -252,6 +253,17 @@ export function createRooms(engine, o) {
     /** inside a room (game/weapon.js): the height of its ceiling and the depth of its glass front, else null */
     get ceiling() { return cur && phase !== 'street' ? ((cur.world && cur.world.floorY) || 0) + (cur.slot.roomH || 110) : null; },
     get front() { return cur && phase !== 'street' ? FACADE_Z : null; },
+    /** HOLES: (b, x) => true when the shopfront of room b is broken through at world x (a gap the player fits
+     *  through). Set by the page (src/dev/play_entry.js, from the destruction's pieces); null = doors only. */
+    openAt: null,
+    /** the room whose shopfront has a hole where the player stands (street side, or inside), or null */
+    holeHere(player) {
+      if (!rooms.openAt || !player.grounded || player.y > 2) return null;
+      const inRoom = (b) => player.x > b.world.x0 + 10 && player.x < b.world.x1 - 10;
+      if (phase === 'inside') return cur && inRoom(cur) && rooms.openAt(cur, player.x) ? cur : null;
+      if (phase !== 'street') return null;
+      return built.find((b) => player.x > b.slot.x0 + 6 && player.x < b.slot.x1 - 6 && inRoom(b) && rooms.openAt(b, player.x)) || null;
+    },
     /** the slot whose door the player stands in (street side), or null */
     doorHere(player) {
       if (phase !== 'street' || !player.grounded) return null;
@@ -265,9 +277,12 @@ export function createRooms(engine, o) {
       const ex = phase === 'street' ? 1 : 1 + (T.insideExposure - 1) * (phase === 'inside' ? 1 : k);
       rooms.exposure += (ex - rooms.exposure) * approach(dt, T.adapt);
       if (phase === 'street') {
-        const b = rooms.doorHere(player);
-        // at the foot of a fire escape up boards the stairs: there only E (use) goes in
-        if (b && ((A.up.pressed && !player.stairFoot) || (A.use && A.use.pressed)) && player.control) {
+        const want = (A.up.pressed && !player.stairFoot) || (A.use && A.use.pressed);
+        // the door, else a hole broken in the shopfront; at the foot of a fire escape up boards the stairs: only E
+        const door = want && player.control ? rooms.doorHere(player) : null, hole = want && player.control && !door ? rooms.holeHere(player) : null;
+        const b = door || hole;
+        if (b) {
+          gateX = door ? doorOf(b) : player.x;
           cur = b; phase = 'entering'; t = 0; fromX = player.x; streetWorld = player.world; dimmed.length = 0;
           player.control = false; player.vx = 0;
           setLights(b, true);
@@ -275,12 +290,12 @@ export function createRooms(engine, o) {
         }
         return false;
       }
-      const b = cur, zIn = FACADE_Z + b.room.walk.zRel, dx = doorOf(b);
+      const b = cur, zIn = FACADE_Z + b.room.walk.zRel, dx = gateX;
       if (phase === 'entering' || phase === 'leaving') {
         t += dt;
         const u = Math.min(1, t / T.enterTime), s = smoothstep(0, 1, u);
         k = phase === 'entering' ? s : 1 - s;
-        // walk: first to the door's centre, then in (the depth changes, x stays)
+        // walk: first to the door's centre (or the hole), then in (the depth changes, x stays)
         player.x = phase === 'entering' ? fromX + (dx - fromX) * Math.min(1, u * 2) : dx;
         player.y = 0;
         rooms.z = zIn * k;
@@ -305,8 +320,9 @@ export function createRooms(engine, o) {
       const zr = standingZRel(b, player);
       if (zr !== null) rooms.z += (FACADE_Z + zr - rooms.z) * approach(dt, 0.06);
       if (o.director) o.director.frame(rooms.framing(b, true, rack, player.y));
-      const atDoor = Math.abs(player.x - dx) < b.slot.doorW / 2 + 4 && player.y < 2 && player.grounded;
-      if (atDoor && (A.down.pressed || (A.use && A.use.pressed)) && player.control) {
+      const atDoor = Math.abs(player.x - doorOf(b)) < b.slot.doorW / 2 + 4 && player.y < 2 && player.grounded;
+      if ((A.down.pressed || (A.use && A.use.pressed)) && player.control && (atDoor || rooms.holeHere(player))) {
+        gateX = atDoor ? doorOf(b) : player.x;
         phase = 'leaving'; t = 0; player.control = false; player.vx = 0; player.crouching = false;
         player.world = streetWorld;
       }
