@@ -72,40 +72,42 @@ def('none', { label: 'nada', density: 0, strength: 1e9, bond: 1, restitution: 0,
 def('ladrillo', { label: 'ladrillo', density: 1.9, strength: 40, bond: 0.55, restitution: 0.22, friction: 0.65, drag: 0.05,
   dust: D(0.20, 0.10, 0.07), dustAmount: 1.2, spark: null, burns: false, core: [74, 40, 34], pattern: 'brick', cell: [8, 3], thick: 2, fracture: 'crumble' });
 def('hormigon', { label: 'hormigón', density: 2.4, strength: 60, bond: 0.75, restitution: 0.18, friction: 0.7, drag: 0.05,
-  dust: D(0.16, 0.16, 0.16), dustAmount: 2.0, spark: null, burns: false, core: [70, 70, 72], pattern: 'voronoi', cell: [7, 7], thick: 3, fracture: 'crumble' });
+  dust: D(0.16, 0.16, 0.16), dustAmount: 2.0, spark: null, burns: false, core: [70, 70, 72], pattern: 'grid', cell: [6, 6], thick: 3, fracture: 'crumble' });
 def('yeso', { label: 'yeso', density: 1.1, strength: 15, bond: 0.35, restitution: 0.1, friction: 0.8, drag: 0.1,
-  dust: D(0.30, 0.29, 0.27), dustAmount: 2.6, spark: null, burns: false, core: [96, 90, 82], pattern: 'voronoi', cell: [5, 5], thick: 1, fracture: 'crumble' });
+  dust: D(0.30, 0.29, 0.27), dustAmount: 2.6, spark: null, burns: false, core: [96, 90, 82], pattern: 'grid', cell: [5, 5], thick: 1, fracture: 'crumble' });
 def('azulejo', { label: 'azulejo', density: 2.0, strength: 22, bond: 0.3, restitution: 0.35, friction: 0.3, drag: 0.05,
   dust: D(0.22, 0.21, 0.2), dustAmount: 0.6, spark: null, burns: false, core: [110, 100, 88], pattern: 'grid', cell: [5, 5], thick: 1, fracture: 'crumble' });
 def('cristal', { label: 'cristal', density: 2.5, strength: 4, bond: 0.1, restitution: 0.45, friction: 0.04, drag: 0.05,
-  dust: null, dustAmount: 0, spark: D(1.6, 1.8, 2.0), burns: false, core: [0, 0, 0], pattern: 'voronoi', cell: [5, 5], thick: 0, fracture: 'shatter' });
+  dust: null, dustAmount: 0, spark: D(1.6, 1.8, 2.0), burns: false, core: [0, 0, 0], pattern: 'grid', cell: [4, 4], thick: 0, fracture: 'shatter' });
 def('metal', { label: 'metal', density: 7.8, strength: 110, bond: 1.0, restitution: 0.35, friction: 0.4, drag: 0.03,
-  dust: null, dustAmount: 0, spark: D(4.0, 2.2, 0.7), burns: false, core: [40, 40, 44], pattern: 'voronoi', cell: [10, 10], thick: 1, fracture: 'bend' });
+  dust: null, dustAmount: 0, spark: D(4.0, 2.2, 0.7), burns: false, core: [40, 40, 44], pattern: 'grid', cell: [6, 6], thick: 1, fracture: 'bend' });
 def('chapa', { label: 'chapa', density: 7.8, strength: 55, bond: 0.9, restitution: 0.3, friction: 0.4, drag: 0.15,
-  dust: null, dustAmount: 0, spark: D(4.0, 2.0, 0.6), burns: false, core: [36, 36, 40], pattern: 'voronoi', cell: [8, 8], thick: 0, fracture: 'bend' });
+  dust: null, dustAmount: 0, spark: D(4.0, 2.0, 0.6), burns: false, core: [36, 36, 40], pattern: 'grid', cell: [6, 6], thick: 0, fracture: 'bend' });
 def('madera', { label: 'madera', density: 0.7, strength: 25, bond: 0.5, restitution: 0.3, friction: 0.6, drag: 0.1,
   dust: D(0.14, 0.09, 0.05), dustAmount: 0.5, spark: null, burns: true, core: [92, 64, 38], pattern: 'splinter', cell: [2, 8], thick: 1, fracture: 'splinter' });
 def('plastico', { label: 'plástico', density: 1.0, strength: 20, bond: 0.6, restitution: 0.55, friction: 0.5, drag: 0.2,
-  dust: null, dustAmount: 0, spark: null, burns: true, core: [50, 50, 54], pattern: 'voronoi', cell: [6, 6], thick: 1, fracture: 'crumble' });
+  dust: null, dustAmount: 0, spark: null, burns: true, core: [50, 50, 54], pattern: 'grid', cell: [5, 5], thick: 1, fracture: 'crumble' });
 def('tela', { label: 'tela / toldo', density: 0.3, strength: 6, bond: 0.3, restitution: 0.05, friction: 0.9, drag: 2.2,
   dust: null, dustAmount: 0, spark: null, burns: true, core: [0, 0, 0], pattern: 'strips', cell: [2, 9], thick: 0, fracture: 'tear' });
 def('neon', { label: 'neón', density: 2.5, strength: 6, bond: 0.2, restitution: 0.4, friction: 0.05, drag: 0.05,
-  dust: null, dustAmount: 0, spark: D(2.5, 3.0, 3.5), burns: false, core: [0, 0, 0], pattern: 'voronoi', cell: [3, 3], thick: 0, fracture: 'pop' });
+  dust: null, dustAmount: 0, spark: D(2.5, 3.0, 3.5), burns: false, core: [0, 0, 0], pattern: 'grid', cell: [3, 3], thick: 0, fracture: 'pop' });
 def('pantalla', { label: 'pantalla', density: 2.0, strength: 12, bond: 0.4, restitution: 0.3, friction: 0.2, drag: 0.05,
   dust: null, dustAmount: 0, spark: D(2.0, 2.6, 3.6), burns: false, core: [10, 10, 14], pattern: 'grid', cell: [4, 4], thick: 0, fracture: 'pop' });
 def('cable', { label: 'cable', density: 3.0, strength: 10, bond: 0.95, restitution: 0.2, friction: 0.7, drag: 0.4,
   dust: null, dustAmount: 0, spark: D(3.0, 2.6, 1.4), burns: false, core: [0, 0, 0], pattern: 'grid', cell: [3, 3], thick: 0, fracture: 'whip' });
 def('asfalto', { label: 'asfalto / adoquín', density: 2.3, strength: 70, bond: 0.7, restitution: 0.2, friction: 0.75, drag: 0.05,
-  dust: D(0.09, 0.09, 0.1), dustAmount: 1.5, spark: null, burns: false, core: [30, 30, 34], pattern: 'voronoi', cell: [6, 6], thick: 2, fracture: 'crumble' });
+  dust: D(0.09, 0.09, 0.1), dustAmount: 1.5, spark: null, burns: false, core: [30, 30, 34], pattern: 'grid', cell: [6, 6], thick: 2, fracture: 'crumble' });
 def('planta', { label: 'tierra / planta', density: 0.6, strength: 5, bond: 0.3, restitution: 0.1, friction: 0.9, drag: 1.6,
-  dust: D(0.08, 0.07, 0.05), dustAmount: 0.8, spark: null, burns: true, core: [40, 30, 20], pattern: 'voronoi', cell: [3, 3], thick: 0, fracture: 'crumble' });
+  dust: D(0.08, 0.07, 0.05), dustAmount: 0.8, spark: null, burns: true, core: [40, 30, 20], pattern: 'grid', cell: [3, 3], thick: 0, fracture: 'crumble' });
 // (added last: the ids above are the material maps' bytes) the china of the rooms: plates, cups, pots - it bursts
 def('ceramica', { label: 'loza', density: 2.2, strength: 8, bond: 0.2, restitution: 0.3, friction: 0.3, drag: 0.05,
-  dust: D(0.30, 0.29, 0.27), dustAmount: 0.3, spark: null, burns: false, core: [0, 0, 0], pattern: 'voronoi', cell: [4, 4], thick: 0, fracture: 'shatter' });
+  dust: D(0.30, 0.29, 0.27), dustAmount: 0.3, spark: null, burns: false, core: [0, 0, 0], pattern: 'grid', cell: [4, 4], thick: 0, fracture: 'shatter' });
 // what the freezing power leaves: anything frosted over bursts into shards of ice at a knock
 def('hielo', { label: 'hielo', density: 0.9, strength: 5, bond: 0.12, restitution: 0.4, friction: 0.03, drag: 0.05,
-  dust: D(0.55, 0.62, 0.7), dustAmount: 0.6, spark: null, burns: false, core: [0, 0, 0], pattern: 'voronoi', cell: [4, 4], thick: 0, fracture: 'shatter' });
+  dust: D(0.55, 0.62, 0.7), dustAmount: 0.6, spark: null, burns: false, core: [0, 0, 0], pattern: 'grid', cell: [4, 4], thick: 0, fracture: 'shatter' });
 
+// (the chunky materials break on a grid of square cells - clean voxel cubes - and not along Voronoi chunks: the
+// owner wants crisp cubes, not ragged noise; makeKeyer's Voronoi stays for any material that asks for it)
 const ID_YESO = MATERIALS.yeso.id, ID_HORMIGON = MATERIALS.hormigon.id, ID_LADRILLO = MATERIALS.ladrillo.id;
 
 // most cells torn off together as one piece

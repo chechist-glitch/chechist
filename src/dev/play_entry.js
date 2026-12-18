@@ -217,6 +217,7 @@ async function load(params, num, loader, at) {
   };
   await at(0.836, 'dress');
   const dress = attachDress(engine, game);      // the rooms dressed: things, life, light (src/life/dress.js)
+  if (destruct.rooms) destruct.rooms.setDress(dress);   // (a shop broken into from the street is dressed too)
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
   if (script && PICKS[script]) {

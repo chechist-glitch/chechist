@@ -226,7 +226,8 @@ export function createDestruct(engine, opts = {}) {
         px[o + 4] = t.sx > 0 ? Ns[si] : 255 - Ns[si]; px[o + 5] = Ns[si + 1]; px[o + 6] = Ns[si + 2];
         // its own little volume: the material's thickness + what it stood out of the piece's lowest texel (max 2,
         // a chunk keeps up to 5 levels of its relief)
-        px[o + 7] = keep ? 4 : 4 * (cm.thick + Math.min(big ? 5 : 2, Math.round((Ns[si + 3] - minCode) * t.levelScale)));
+        // (a small piece is one clean cube: the same thickness all over; a chunk keeps its relief)
+        px[o + 7] = keep ? 4 : 4 * (cm.thick + (big ? Math.min(5, Math.round((Ns[si + 3] - minCode) * t.levelScale)) : 1));
         const ek = popped ? 0 : 0.3;
         px[o + 8] = Es[si] * ek; px[o + 9] = Es[si + 1] * ek; px[o + 10] = Es[si + 2] * ek;
       }

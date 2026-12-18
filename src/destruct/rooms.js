@@ -18,6 +18,10 @@
 // HOW THEY BREAK (index.js hitLoose): a hit knocks the thing off whole - bottles fly off the shelf and burst on the
 // floor, plates break where they land, stools tip over, boxes spill what they held; screens crack and spark (a
 // blast throws them); lamps swing on their cable and fall at the next hit, their light with them.
+// FROM THE STREET: a blast or a shot that reaches into a shop registers it and has it dressed (Vida's dress API,
+// rooms.setDress) and shown, so its things break too, seen through the broken front; aimed through the window, the
+// bullets strike them (the sight picks what is under it at its depth). A shop with most of its things broken is
+// WRECKED: its lights flicker out and the game hears 'roomWrecked' { shop } on its bus.
 // THE ROOM KEEPS ITS DEBRIS: every body that comes from a room carries its tag (physics.js); while the player is
 // inside they bounce off its side walls and its front (they do not fly into the next shop or out onto the street).
 // Each room has a pool of its own (ROOM_BODIES, added to the street's): a new piece past it takes the place of the
@@ -42,7 +46,8 @@ export const ROOM_BODIES = 260;
 export function attachRooms(destruct, game, engine) {
   const R = game.rooms, bus = game.bus, sys = destruct._sys, phys = sys.phys;
   if (!R || !R.built || !bus) return null;
-  const registered = new Set(), dressed = new Set();
+  const registered = new Set(), dressed = new Set(), wrecked = new Set();
+  let dressAPI = null;
   const roomOf = (shop) => R.built.find((b) => b.slot === shop || (shop && b.slot.id === shop.id)) || null;
   const tagOf = (b) => Math.min(255, R.built.indexOf(b) + 1);
   sys.roomCap = ROOM_BODIES;
@@ -114,18 +119,41 @@ export function attachRooms(destruct, game, engine) {
   bus.on('dressed', (e) => { const b = roomOf(e.shop); if (b) { registerRoom(b); registerDress(b, e.pieces); } });
   // walking out: what still flies about in the room goes (what lies on its floor stays)
   bus.on('exit', (e) => { const b = roomOf(e.shop); if (b) phys.eachTagged(tagOf(b), (i, asleep) => { if (!asleep) phys.remove(i); }); });
-  // a blast or a shot from the street that reaches into a room nobody has entered yet
+  // a blast or a shot from the street that reaches into a room: registered, dressed and shown (once)
   (sys.blastHooks || (sys.blastHooks = [])).push((X, Y, Z, r) => {
-    if (registered.size === R.built.length) return;
     for (const b of R.built) {
-      if (registered.has(b.slot.id) || X + r < b.slot.x0 || X - r > b.slot.x1 || Z + r < b.z0 || Z - r > b.z1) continue;
+      if (dressed.has(b.slot.id) || X + r < b.slot.x0 || X - r > b.slot.x1 || Z + r < b.z0 || Z - r > b.z1) continue;
       registerRoom(b);
+      if (dressAPI && !b.dress && !b.room.dress && R.current !== b) {
+        try { const d = dressAPI.dress(b); dressAPI.show(d, true); registerDress(b, d.pieces); } catch (e) { /* the dressing is Vida's: never break the game for it */ }
+      }
       if (b.dress || b.room.dress) registerDress(b, b.dress || b.room.dress);
     }
   });
 
+  // ---- a shop with most of its things broken is wrecked: its lights flicker out
+  let wreckT = 0;
+  function wreckCheck() {
+    for (const b of R.built) {
+      const id = b.slot.id;
+      if (!registered.has(id) || wrecked.has(id)) continue;
+      let n = 0, gone = 0;
+      for (const t of sys.targets) if (t.room === id && t.loose) { n++; if (t._launched) gone++; }
+      if (n < 6 || gone < n * 0.65) continue;
+      wrecked.add(id);
+      for (const l of b.lights) {
+        const i0 = l.intensity;
+        sys.later(0.05, () => { l.intensity = i0 * 2; }); sys.later(0.12, () => { l.intensity = 0.05; });
+        sys.later(0.3, () => { l.intensity = i0 * 0.6; }); sys.later(0.42, () => { l.intensity = 0; l.enabled = false; });
+      }
+      if (b.i0) b.i0 = b.i0.map(() => 0);   // (rooms.js eases the room lights back to these)
+      bus.emit('roomWrecked', { shop: b.slot });
+    }
+  }
+
   // ---- the debris stays in the room (the share of the pool: index.js spawnPiece / spawnChunk, sys.roomCap)
   function update() {
+    if ((wreckT += 1 / 60) > 0.5) { wreckT = 0; wreckCheck(); }
     const b = R.current;
     if (!b || R.phase === 'street') return;
     const w = b.room.walk || {}, x0 = Math.max(b.slot.x0, w.x0 === undefined ? b.slot.x0 : w.x0) + 3, x1 = Math.min(b.slot.x1, w.x1 === undefined ? b.slot.x1 : w.x1) - 3;
@@ -172,5 +200,5 @@ export function attachRooms(destruct, game, engine) {
     return best;
   }
 
-  return { update, march, registered };
+  return { update, march, registered, wrecked, /** Vida's dress API (src/life/dress.js): dress(b), show(d, on) */ setDress(d) { dressAPI = d; } };
 }
