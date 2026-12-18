@@ -97,7 +97,26 @@ export function createDestruct(engine, opts = {}) {
 
   drawGrenade(atlas);
   drawSmokeVoxels(atlas);
+  drawFlameVoxels(atlas);
   sys.smokeCells = [1, 2, 3, SMALL_CELLS, SMALL_CELLS + 1];
+  sys.flameCells = [4, 5, 6, 7];
+  /**
+   * A FLAME VOXEL: a little opaque stack of lonchas that glows (white-yellow cooling to dark red), rises fast and
+   * shrinks; most turn into a smoke voxel when they die. v = [vx, vy, vz] (default: a lick of flame going up).
+   */
+  sys.flame = (X, Y, Z, s = 1, v = null, smoke = 0.55) => phys.add({
+    x: X, y: Y, z: Z, vx: v ? v[0] : (rnd() - 0.5) * 24 * s, vy: v ? v[1] : 30 + 50 * rnd() * s, vz: v ? v[2] : (rnd() - 0.5) * 10,
+    a: rnd() * 6.28, va: (rnd() - 0.5) * 4, hw: 5 * s, hh: 5 * s, mat: 0, cell: sys.flameCells[Math.floor(rnd() * 4)], kind: 2,
+    fuse: 0.3 + 0.4 * rnd(), grow: -0.55, texelWorld: 5 * s / 6, drag: 0, glow: 1.25 + 0.5 * rnd(), lift: 70,
+    onDone: (x, y, z, size) => { if (rnd() < smoke) sys.smokeVoxel(x, y + 2, z, Math.max(4, size * 1.6)); },
+  });
+  /** A SMOKE VOXEL: an opaque, lit, chunky puff that rises, swells and shrinks away (no see-through fade). */
+  sys.smokeVoxel = (X, Y, Z, half = 8, v = null, life = 0) => {
+    const big = half > 9, cell = big ? SMALL_CELLS + (rnd() < 0.5 ? 0 : 1) : 1 + Math.floor(rnd() * 3);
+    return phys.add({ x: X, y: Y, z: Z, vx: v ? v[0] : (rnd() - 0.5) * 14, vy: v ? v[1] : 12 + 14 * rnd(), vz: v ? v[2] : (rnd() - 0.5) * 8,
+      a: rnd() * 6.28, va: (rnd() - 0.5) * 0.8, hw: half, hh: half, mat: 0, cell, kind: 2, fuse: life || 1.6 + 1.8 * rnd(), grow: 0.9 + 0.8 * rnd(),
+      texelWorld: half / (big ? 12 : 6), drag: 0, lift: 18 });
+  };
 
   function emit(name, e) {
     const l = listeners[name];
@@ -708,7 +727,7 @@ export function createDestruct(engine, opts = {}) {
     const t0 = performance.now();
     const X = e.x, Y = e.y, Z = e.z, R = e.radius || 60, E = e.energy === undefined ? 100 : e.energy;
     sys.stats.explosions++;
-    if (!e.quiet) { fx.explosion(X, Y, Z, R, E); voxelSmoke(X, Y, Z, R, E); bounceLight(X, Y, Z, R, E); }
+    if (!e.quiet) { fx.explosion(X, Y, Z, R, E); voxelSmoke(X, Y, Z, R, E); bounceLight(X, Y, Z, R, E); flashCasters(X, Z, R, 0.6); }
     phys.blast(X, Y, Z, R * 1.8, E * 4);
     // the flash, the push and the shake are now; the slabs break over the next update(s) within the time budget
     hitAll(sys.targets, X, Y, Z, R, E, false, null, opts.immediate !== true);
@@ -728,16 +747,34 @@ export function createDestruct(engine, opts = {}) {
    * to a soft particle of its size when it dies, so the cloud goes from voxels to smooth smoke in about a second.
    */
   function voxelSmoke(X, Y, Z, R, E) {
-    const n = Math.min(26, Math.round(8 + 10 * E / 100));
+    // a thick column of opaque voxels: they burst out, slow down, swell, rise and shrink away over 2 - 4 s; they
+    // billow towards the street (out of a shop through its front), where they are seen
+    const n = Math.min(40, Math.round(12 + 16 * E / 100)), out = Z > 28 ? 1.6 : 1;
     for (let k = 0; k < n; k++) {
-      const ang = rnd() * Math.PI * 2, sp = R * (0.4 + 1.2 * rnd());
-      const cell = sys.smokeCells[Math.floor(rnd() * sys.smokeCells.length)];
-      const big = cell >= SMALL_CELLS, half = (big ? 12 : 6) * (0.6 + 0.5 * rnd());
-      const life = 0.5 + 0.8 * rnd();
-      phys.add({ x: X + Math.cos(ang) * R * 0.2, y: Y + 6 + rnd() * R * 0.3, z: Z - 3 - rnd() * 12, vx: Math.cos(ang) * sp, vy: Math.abs(Math.sin(ang)) * sp * 0.6 + 30,
-        vz: (rnd() - 0.6) * 60, a: rnd() * 6.28, va: (rnd() - 0.5) * 2, hw: half, hh: half, mat: 0, cell, kind: 2, fuse: life, grow: 0.8 + rnd(),
-        texelWorld: half / (big ? 12 : 6), drag: 0,
-        onDone: (x, y, z, size) => fx.puff(x, y, z, size * 2.4) });
+      const ang = rnd() * Math.PI * 2, sp = R * (0.3 + 1.1 * rnd());
+      const half = (rnd() < 0.45 ? 12 : 6) * (0.6 + 0.6 * rnd()) * Math.min(1.5, 0.7 + R / 140);
+      sys.smokeVoxel(X + Math.cos(ang) * R * 0.2, Y + 6 + rnd() * R * 0.3, Z - 3 - rnd() * 12, half,
+        [Math.cos(ang) * sp, Math.abs(Math.sin(ang)) * sp * 0.6 + 30, -(20 + 70 * rnd()) * out], 1.8 + 2.2 * rnd());
+    }
+  }
+
+  /**
+   * HARD SHADOWS FROM A BLAST: for the moment of the flash, the things around it (props, stalls, cars, signs, lamp
+   * posts) cast shadows on the walls (the engine's caster planes: CASTER_Z), then go back to how the street had them.
+   */
+  const CASTER_PLANES = [0, -72, 25.6, 96];
+  function flashCasters(X, Z, R, life) {
+    let n = 0;
+    for (const t of sys.targets) {
+      if (n >= 40 || t.kind === 'building' || t.sprite.caster >= 0 || t._launched) continue;
+      if (Math.abs((t.X0 + t.X1) / 2 - X) > R * 4 || Math.abs((t.zBase + t.zFront) / 2 - Z) > R * 2) continue;
+      const zc = (t.zBase + t.zFront) / 2;
+      let c = -1, best = 24;
+      for (let k = 0; k < 4; k++) if (Math.abs(CASTER_PLANES[k] - zc) < best) { best = Math.abs(CASTER_PLANES[k] - zc); c = k; }
+      if (c < 0) continue;
+      const s = t.sprite;
+      s.caster = c; n++;
+      later(life, () => { if (s.caster === c) s.caster = -1; });
     }
   }
 
@@ -1032,6 +1069,33 @@ function drawGrenade(atlas) {
   atlas.touch(0);
 }
 
+/** Paint the flame voxels: 4 small cells (16) of tongues of 2x2 blocks, white-yellow at the core to orange at the rim,
+ *  glowing (emissive), a plateau 1..4 texels high, so a flame is a little stack of flat layers like the smoke. */
+function drawFlameVoxels(atlas) {
+  const sd = atlas.sd, W = sd.w;
+  let seed = 31;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  for (const cell of [4, 5, 6, 7]) {
+    const r = atlas.rect(cell), S = r.s, c = S / 2;
+    for (let by = 0; by < S; by += 2) for (let bx = 0; bx < S; bx += 2) {
+      // a tongue: wide at the bottom, pointed at the top
+      const dx = bx + 1 - c, up = (S - by) / S;
+      const wdt = S * 0.36 * (0.35 + 0.65 * Math.min(1, (by + 2) / S * 1.3)) * (0.85 + 0.3 * rnd());
+      if (Math.abs(dx + Math.sin(by * 0.6 + cell) * 1.5) > wdt || by < S * 0.08 * (1 + (cell & 1))) continue;
+      const q = 1 - Math.abs(dx) / wdt, hot = Math.min(1, q * 0.8 + (1 - up) * 0.5);
+      const h = Math.max(1, Math.round(3.5 * q + rnd()));
+      const col = [255, 150 + 105 * hot, 40 + 170 * hot * hot];
+      for (let yy = 0; yy < 2; yy++) for (let xx = 0; xx < 2; xx++) {
+        const k = ((r.y + by + yy) * W + r.x + bx + xx) * 4;
+        sd.albedo[k] = col[0]; sd.albedo[k + 1] = col[1]; sd.albedo[k + 2] = col[2]; sd.albedo[k + 3] = 255;
+        sd.emissive[k] = col[0]; sd.emissive[k + 1] = col[1] * 0.9; sd.emissive[k + 2] = col[2] * 0.7;
+        sd.normal[k] = 128; sd.normal[k + 1] = 128; sd.normal[k + 2] = 8; sd.normal[k + 3] = 4 * h;
+      }
+    }
+    atlas.touch(cell);
+  }
+}
+
 /** Paint the smoke voxels: 3 small (16) and 2 big (32) cells of chunky grey blobs made of 2x2 blocks, each block a
  *  plateau 1..4 texels high (lighter at the top-left), so the puff is a little stack of flat layers. */
 function drawSmokeVoxels(atlas) {
@@ -1047,7 +1111,7 @@ function drawSmokeVoxels(atlas) {
       if (d > lumpy) continue;
       const h = Math.max(1, Math.round(4 * (1 - d / lumpy) + rnd()));
       const shade = 0.75 + 0.25 * (-(dx + dy) / (2 * R0)) + 0.1 * rnd();
-      const v = Math.max(40, Math.min(150, 105 * shade));
+      const v = Math.max(60, Math.min(175, 130 * shade));
       for (let yy = 0; yy < 2; yy++) for (let xx = 0; xx < 2; xx++) {
         const k = ((r.y + by + yy) * W + r.x + bx + xx) * 4;
         sd.albedo[k] = v; sd.albedo[k + 1] = v * 0.97; sd.albedo[k + 2] = v * 0.93; sd.albedo[k + 3] = 255;
