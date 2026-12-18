@@ -25,6 +25,7 @@ import { createRooms } from './rooms.js';
 import { createFeel } from './feel.js';
 import { createOccluders } from './occluders.js';
 import { createArsenal } from './arsenal.js';
+import { createAim } from './aim.js';
 
 /**
  * @param {Object} engine
@@ -75,6 +76,10 @@ export function createGame(engine, o = {}) {
     engine, bus, input, player, avatar, weapon, director, rooms, world, feel, occluders,
     /** the weapons and powers (arsenal.js): game.arsenal.register({ id, key, name, fire, hold, release, update }) */
     arsenal: null,
+    /** the mouse / right-stick aim and the sight (aim.js): game.aim.target, game.aim.pick = (cssX, cssY) => ... */
+    aim: null,
+    /** the secondary action (right mouse button) when the active entry has no alt(ctx): set by the page */
+    secondary: null,
     /** extra systems: { update(dt, game) } (abilities, powers ... see the header) */
     abilities: [],
     /**
@@ -100,11 +105,15 @@ export function createGame(engine, o = {}) {
       for (const a of game.abilities) a.update(dt, game);
       avatar.z = rooms.z;
       avatar.update(player, t);
+      game.aim.update(dt);
       const free = !busy && rooms.phase !== 'entering';
       game.arsenal.update(dt, t, free);
       weapon.update(dt, player, avatar, input, free && !!game.arsenal.active.carbine);
+      const aim = game.aim, sight = aim.active && aim.recent;
       director.update(dt, t, { x: player.x, y: player.y, vx: player.vx, vy: player.vy, facing: player.facing,
-        grounded: player.grounded, running: player.running, still: player.aim < 0.8 ? 0 : player.still, aiming: player.aim < player.tune.aimHold, z: rooms.z });
+        grounded: player.grounded, running: player.running, still: player.aim < 0.8 || sight ? 0 : player.still,
+        aiming: player.aim < player.tune.aimHold, z: rooms.z,
+        sight: sight ? { x: aim.plane.x, y: aim.plane.y, z: aim.target.z } : null });
       director.pose(pose1);
       feel.update(dt, player, rooms.z, rooms.phase === 'street' && engine.scene.rain && engine.scene.rain.intensity > 0);
       occluders.update(dt, player, rooms.z, pose1, rooms.opening);
@@ -118,6 +127,7 @@ export function createGame(engine, o = {}) {
       engine.post.exposure = baseExposure * rooms.exposure * Math.max(0.35, 1 + flash);
       if (flash) flash = Math.abs(flash) < 0.01 ? 0 : flash * 0.72;
       avatar.place(alpha);
+      game.aim.draw();
       engine.draw(loop.t - (1 - alpha) * loop.step);
     },
     /**
@@ -148,6 +158,7 @@ export function createGame(engine, o = {}) {
   } });
   game.loop = loop;
   game.arsenal = createArsenal(game, { hud: o.hud });
+  game.aim = createAim(game, { sight: o.hud, help: o.hud });
   director.snap({ x: player.x, y: player.y, facing: player.facing, z: 0 });
   director.update(0, 0, { x: player.x, y: player.y, vx: 0, vy: 0, facing: player.facing, grounded: true, running: false, still: 0, z: 0 });
   director.pose(pose1); Object.assign(pose0, pose1);

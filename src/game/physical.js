@@ -17,7 +17,9 @@
 //                pushed, the rain is blown sideways and the windows burst one after the other along the facade.
 //     鋸 SIERRA  (mouse wheel) a spinning disc that bounces along the street, between the pavement and the facades,
 //                cutting everything it touches for three seconds.
-// Aim (arsenal.js): horizontal, UP = 55 degrees up, DOWN in the air = 45 degrees down.
+// Aim (arsenal.js): the sight (mouse / right stick: ctx.aim and ctx.target, the point of the world under it), or with
+// the keys only horizontal, UP = 55 degrees up, DOWN in the air = 45 degrees down. The harpoon bites exactly where
+// the sight is when there is something there; the magnet's ball lands there; the wave and the saw go towards it.
 // STREET ONLY: inside a shop (game.rooms.phase !== 'street') they do not fire - the disc's bounce, the wave's windows
 // and the reach of the hook and the hammer are built for the street's planes.
 // BUDGET: no new pieces are torn off while the destruction has more than 1000 bodies or the particles pass 2200;
@@ -93,8 +95,12 @@ export function attachPhysicalWeapons(engine, game, bridge) {
     id: 'arpon', key: '7', name: 'ARPÓN', glyph: '銛',
     fire(c) {
       if (H.state !== 'idle') { detach(); return; }
-      // flat, the hook flies along the street (stalls, posts, signs: not the facade behind); aimed up, into the wall
-      Object.assign(H, { state: 'fly', x: c.x, y: c.y, z: c.z, vx: c.aim[0] * 1500, vy: c.aim[1] * 1500, t: 0, target: null, hold: true, zMax: c.aim[1] > 0.3 ? 60 : c.z + 24, free: c.aim[1] > 0.3 ? 230 : 0 });   // aimed up it flies 230 px before it can bite (the wall is everywhere)
+      // at the sight: the hook flies to the point under it and bites there, whatever its depth
+      const g = c.target && c.target.hit, q = game.aim && game.aim.active ? game.aim.plane : null;
+      H.goal = g && q ? { x: c.target.x, y: c.target.y, z: c.target.z, target: g.target, dist: Math.hypot(q.x - c.x, q.y - c.y) } : null;
+      H.travel = 0;
+      // else, flat, it flies along the street (stalls, posts, signs: not the facade behind); aimed up, into the wall
+      Object.assign(H, { state: 'fly', x: c.x, y: c.y, z: c.z, vx: c.aim[0] * 1500, vy: c.aim[1] * 1500, t: 0, target: null, hold: true, zMax: H.goal || c.aim[1] <= 0.3 ? c.z + 24 : 60, free: c.aim[1] > 0.3 ? 230 : 0 });   // aimed up it flies 230 px before it can bite (the wall is everywhere)
       game.cameraHit({ shake: 0.12, zoom: 0.015 });
     },
     release() { H.hold = false; if (H.state === 'swing') detach(true); },
@@ -104,8 +110,10 @@ export function attachPhysicalWeapons(engine, game, bridge) {
       const hx = c.x, hy = c.y, hz = c.z;
       if (H.state === 'fly') {
         const nx = H.x + H.vx * dt, ny = H.y + H.vy * dt, len = Math.hypot(nx - H.x, ny - H.y);
-        H.free -= len;
-        const hit = H.free > 0 ? null : march(H.x, H.y, (nx - H.x) / len, (ny - H.y) / len, len, -40, H.zMax);
+        H.free -= len; H.travel += len;
+        // with a point under the sight the hook goes there, over whatever stands in between; else the first thing
+        let hit = H.goal ? null : H.free > 0 ? null : march(H.x, H.y, (nx - H.x) / len, (ny - H.y) / len, len, -40, H.zMax);
+        if (H.goal && H.travel >= H.goal.dist) hit = { x: H.goal.x, y: H.goal.y, z: H.goal.z, target: H.goal.target };
         if (hit) attach(hit);
         else if (H.t > 0.5 || ny < -6) { detach(); return; }
         else { H.x = nx; H.y = ny; }
@@ -211,8 +219,10 @@ export function attachPhysicalWeapons(engine, game, bridge) {
       const C = { x: P.x + c.facing * 6, y: P.y + 50, z: c.z - 6 };
       const ball = phys.near(C.x, C.y, C.z, 340, 90, metalMats);
       for (const i of ball) { phys.wake(i); phys.vel(i, c.aim[0] * (950 + 250 * rnd()) + (rnd() - 0.5) * 120, c.aim[1] * 950 + 60 + (rnd() - 0.5) * 120, 40 + (rnd() - 0.5) * 80); }
-      // where the ball lands it hits like a car
-      const hit = march(C.x, C.y, c.aim[0], c.aim[1], 760, -40, c.aim[1] > 0.3 ? 60 : c.z + 24);
+      // where the ball lands it hits like a car: the point under the sight, else the first thing along the throw
+      const g = c.target && c.target.hit;
+      const hit = g ? { x: c.target.x, y: c.target.y, z: c.target.z, t: Math.hypot(c.target.x - C.x, c.target.y - C.y) }
+        : march(C.x, C.y, c.aim[0], c.aim[1], 760, -40, c.aim[1] > 0.3 ? 60 : c.z + 24);
       if (hit && ball.length) {
         const n = ball.length;
         at(hit.t / 1000, () => {

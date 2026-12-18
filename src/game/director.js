@@ -21,6 +21,9 @@
 //            interesting thing nearby (a point of interest, else the shop windows), moving again racks back;
 //            entering a shop racks from the player to the room. Running also opens the far blur (more bokeh).
 //   LENS     the house style: a low camera (about knee height) looking up (contrapicado), soft fisheye.
+//   SIGHT    with the mouse / right stick (aim.js) the frame drifts a little towards the sight (no more than ~3 m,
+//            slowly: it must not swim) and the focus goes to the depth of what is under it, the zone wide enough to
+//            keep the player in focus too; the rest moves (crane, rack) wait while the sight moves.
 //   CRANE    standing still for a while the camera sinks a little, tilts further up and widens, slowly, to show the
 //            towers over the street; it comes back as soon as the player moves.
 //
@@ -61,6 +64,7 @@ export const DIRECTOR_TUNING = {
   rackAfter: 1.1, rackFreq: 0.55, rackBack: 1.5, rackZone: 0.7, // seconds still before racking; rack speed out / back;
   rackNear: 0.3,                               // zone x rackZone at the target; near blur x rackNear while racked
   poiRange: 260,                               // px: points of interest closer than this compete for the rack
+  sightLead: 0.28, sightLeadMax: 120, sightLeadY: 0.2, sightFocus: 0.75,   // the frame towards the sight; focus share
   idleFocusZ: 38.4,                            // rack target with no point of interest: the shop windows
   fisheyeRun: 0.02,
   // crane at rest: seconds still before it starts, how far it goes (degrees of pitch, zoom fraction, px down)
@@ -150,11 +154,12 @@ export function createDirector(engine, o = {}) {
       const runSpeed = 212;
       const vn = clamp(sub.vx / runSpeed, -1, 1);
       // anticipation: lead towards the facing, longer the faster we go
-      S.lead.target = sub.facing * lerp(T.leadIdle, T.lead, Math.min(1, Math.abs(vn) * 1.4));
+      S.lead.target = sub.sight ? clamp((sub.sight.x - sub.x) * T.sightLead, -T.sightLeadMax, T.sightLeadMax)
+        : sub.facing * lerp(T.leadIdle, T.lead, Math.min(1, Math.abs(vn) * 1.4));
       S.x.target = sub.x + S.lead.value;
       // vertical: follow the ground, less while airborne
       const yk = sub.grounded ? T.yFollow : T.yFollowAir;
-      S.y.target = T.y + sub.y * yk;
+      S.y.target = T.y + sub.y * yk + (sub.sight ? clamp((sub.sight.y - sub.y - 40) * T.sightLeadY, -25, 45) : 0);
       S.roll.target = T.dutch * sub.facing + T.roll * vn;
       S.orbit.target = T.orbit * vn;
       S.run.target = Math.min(1, Math.abs(vn) * (sub.running ? 1.2 : 0.6));
@@ -167,6 +172,7 @@ export function createDirector(engine, o = {}) {
       S.crane.freq = resting ? T.craneFreq : T.craneBack;
       // focus: player's plane, or a rack to the most interesting thing nearby once we stand still
       let fz = sub.z || 0, zone = 1;
+      if (sub.sight) { fz = lerp(fz, sub.sight.z, T.sightFocus); zone = 1 + Math.abs(sub.sight.z - (sub.z || 0)) / 45; }
       poiNow = null;
       if (override && override.focusZ !== undefined) { fz = override.focusZ; zone = override.zone || T.rackZone; }
       else if (sub.still > T.rackAfter) {

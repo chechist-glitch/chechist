@@ -1,18 +1,19 @@
 // AZAHAR game - input: keyboard + gamepad (standard mapping) folded into a handful of ACTIONS, polled once per
 // simulation step. Every action has  held  (boolean),  pressed  (went down this step) and  released.
 //
-//   Actions   left right up down   jump   run   shoot   next prev (arsenal.js)
-//   Keyboard  A D / arrows, W / up (enter a shop), S / down (crouch, leave a shop)
-//             Space / K / Z jump,   Shift run,   J / X / mouse button shoot,   Tab next / Q previous weapon
+//   Actions   left right up down   jump   run   shoot   alt   use   next prev (arsenal.js)
+//   Keyboard  A D / arrows, W / up (enter a shop), S / down (crouch, leave a shop), E use (a shop door: in / out)
+//             Space / K / Z jump,   Shift run,   J / X / left mouse button shoot,   right mouse button alt
+//             (secondary: a grenade at the sight),   Tab next / Q previous weapon
 //   Gamepad   left stick or d-pad (stick pushed past 85 % also runs), A jump, X / RT shoot, B / LT run, RB / LB
-//             next / previous weapon
+//             next / previous weapon, right stick aims (input.stick: [x, y], y up, 0 inside the dead zone)
 //   Also per poll: input.digit (the digit key pressed since the last poll, '0'..'9', or null) and input.wheel
 //   (mouse wheel notches since the last poll, + = down / next).
 //
 // A SCRIPT can replace the devices (captures, demos, tests): input.script = (t) => ({ right: true, jump: t > 1 })
 // is asked every step for the actions held at simulation time t; edges are derived the same way.
 
-export const ACTIONS = ['left', 'right', 'up', 'down', 'jump', 'run', 'shoot', 'next', 'prev'];
+export const ACTIONS = ['left', 'right', 'up', 'down', 'jump', 'run', 'shoot', 'alt', 'use', 'next', 'prev'];
 
 const KEYMAP = {
   KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
@@ -20,7 +21,7 @@ const KEYMAP = {
   Space: 'jump', KeyK: 'jump', KeyZ: 'jump',
   ShiftLeft: 'run', ShiftRight: 'run',
   KeyJ: 'shoot', KeyX: 'shoot',
-  Tab: 'next', KeyQ: 'prev',
+  Tab: 'next', KeyQ: 'prev', KeyE: 'use',
 };
 
 /**
@@ -29,7 +30,7 @@ const KEYMAP = {
  */
 export function createInput(target = typeof window !== 'undefined' ? window : null) {
   const keys = new Set();
-  let mouse = false, digit = null, wheel = 0;
+  let mouse = false, mouseR = false, digit = null, wheel = 0;
   const taps = new Set();     // keys that went down since the last poll: a tap shorter than a frame still counts
   const input = {
     /** per action: { held, pressed, released } */
@@ -38,6 +39,8 @@ export function createInput(target = typeof window !== 'undefined' ? window : nu
     axis: 0,
     /** digit key pressed since the last poll ('0'..'9') or null; mouse wheel notches since the last poll */
     digit: null, wheel: 0,
+    /** the gamepad's right stick, [x, y] with y up, [0, 0] inside the dead zone */
+    stick: [0, 0],
     /** true while a gamepad is connected and was used last */
     pad: false,
     /** null, or (t) => { action: boolean, ..., axis?: number }: replaces the devices */
@@ -66,6 +69,8 @@ export function createInput(target = typeof window !== 'undefined' ? window : nu
         for (const code of keys) { const act = KEYMAP[code]; if (act) now[act] = true; }
         for (const code of taps) { const act = KEYMAP[code]; if (act) now[act] = true; }
         if (mouse) now.shoot = true;
+        if (mouseR) now.alt = true;
+        input.stick[0] = 0; input.stick[1] = 0;
         axis = (now.right ? 1 : 0) - (now.left ? 1 : 0);
         const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
         for (const gp of pads || []) {
@@ -88,6 +93,8 @@ export function createInput(target = typeof window !== 'undefined' ? window : nu
           if (b(1) || b(6) || Math.abs(ax) > 0.85) now.run = true;
           if (b(5)) now.next = true;
           if (b(4)) now.prev = true;
+          const rx = gp.axes[2] || 0, ry = gp.axes[3] || 0;
+          if (Math.hypot(rx, ry) > 0.3) { input.stick[0] = rx; input.stick[1] = -ry; input.pad = true; }
         }
       }
       input.axis = Math.max(-1, Math.min(1, axis));
@@ -110,9 +117,10 @@ export function createInput(target = typeof window !== 'undefined' ? window : nu
       if (m && !e.repeat) digit = m[1];
     });
     target.addEventListener('keyup', (e) => keys.delete(e.code));
-    target.addEventListener('blur', () => { keys.clear(); mouse = false; });
-    target.addEventListener('mousedown', (e) => { if (e.button === 0) mouse = true; });
-    target.addEventListener('mouseup', (e) => { if (e.button === 0) mouse = false; });
+    target.addEventListener('blur', () => { keys.clear(); mouse = false; mouseR = false; });
+    target.addEventListener('mousedown', (e) => { if (e.button === 0) mouse = true; if (e.button === 2) mouseR = true; input.pad = false; });
+    target.addEventListener('mouseup', (e) => { if (e.button === 0) mouse = false; if (e.button === 2) mouseR = false; });
+    target.addEventListener('contextmenu', (e) => e.preventDefault());
     target.addEventListener('wheel', (e) => { wheel += Math.sign(e.deltaY); }, { passive: true });
   }
   return input;
