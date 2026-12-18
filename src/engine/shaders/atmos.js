@@ -33,24 +33,24 @@ float fogTransmittance(vec3 P) {
 `;
 
 /**
- * Circle of confusion of the lens. Needs FRAME_GLSL.
- *   u_dof    = (focus zone near z, focus zone far z, near scale, far scale)   scales in reference px
+ * Circle of confusion of the lens: a thin lens on the engine camera (../dof.js). Needs FRAME_GLSL.
+ *   u_dof    = (aperture radius x CAM_D in world px^2, 1 / focus distance, near scale, near cap in reference px)
  *   u_dofMax = (largest near blur, largest far blur) in reference px
- * cocRef(z): signed blur radius in reference px, negative = nearer than the focus zone, 0 inside it.
+ * cocRef(z): signed blur RADIUS in reference px, negative = nearer than the focus plane, 0 only on it. In front of
+ * the focus the blur grows PROGRESSIVELY (scaled, then easing towards the cap) instead of shooting up near the lens.
  */
 export const COC_GLSL = `
 uniform vec4 u_dof;
 uniform vec2 u_dofMax;
 float cocRef(float z) {
-  float w = max(u_cam.w + z, 1.0);
-  float n = max(u_dof.x - z, 0.0) / w * u_dof.z;
-  float f = max(z - u_dof.y, 0.0) / w * u_dof.w;
-  return min(f, u_dofMax.y) - min(n, u_dofMax.x);
+  float c = u_dof.x * (u_dof.y - 1.0 / max(u_cam.w + z, 1.0));
+  if (c < 0.0 && u_dof.w > 0.0) c = -u_dof.w * tanh(-c * u_dof.z / u_dof.w);
+  return clamp(c, -u_dofMax.x, u_dofMax.y);
 }
 `;
 
 /** Lights reaching particles and rain (evaluated per vertex). u_plN lights, at most 8. */
-const PLIGHTS_GLSL = `
+export const PLIGHTS_GLSL = `
 uniform vec4 u_plPos[8];    // xyz, radius
 uniform vec4 u_plCol[8];    // rgb x intensity, falloff length
 uniform vec4 u_plDir[8];    // spot direction, type (0 point, 1 spot)
@@ -303,6 +303,7 @@ uniform sampler2D u_g3;
 uniform float u_layerZ[32];
 uniform int u_layerN;
 uniform vec4 u_refl;
+uniform float u_glint;
 in vec2 v_uv;
 out vec4 o_color;
 ${FRAME_GLSL}
@@ -399,6 +400,16 @@ void main() {
     zo = zHit;
   }
   vec3 col = sc.rgb * (1.0 - 0.55 * R) + refl * R;
+  if (u_glint > 0.0 && R > 0.05) {
+    // GLINTS of the wet ground: in a few world cells (~1.3 px) a ripple facet mirrors what the ground reflects very
+    // brightly; they twinkle as the rain strikes them and as the camera moves. HDR: out of focus, bokeh (dof.js)
+    ivec2 cq = ivec2(floor(P.xz * 0.75));
+    float sw = floor(u_time * (0.5 + 1.5 * hash2i(cq, 11)) + hash2i(cq, 12) * 9.0)
+             + floor(u_cam.x * 0.06 * u_cam.w / wg + hash2i(cq, 13) * 5.0);
+    float on = step(0.975, hash2i(cq + ivec2(int(sw) * 7919, 0), 14));
+    float lum = dot(refl, vec3(0.2126, 0.7152, 0.0722));
+    col += refl * (on * u_glint * 18.0 * R * smoothstep(0.15, 0.6, lum) * smoothstep(0.5, 0.9, gloss));
+  }
   o_color = vec4(col, mix(zg, zo, smoothstep(0.22, 0.5, R)));    // only real mirrors take the depth of what they show
 }`;
 
@@ -462,24 +473,37 @@ layout(location = 0) in vec4 a_pos;
 layout(location = 1) in vec4 a_color;
 layout(location = 2) in vec4 a_misc;
 uniform vec3 u_ambient;
+uniform vec2 u_pbk;    // bokeh of the additive particles in front of the focus: (radius scale, cap ref px), 0 = off
 out vec2 v_q;
 flat out vec4 v_color;
 flat out vec4 v_misc;
 flat out float v_z;
+flat out float v_def;
 ${FRAME_GLSL}
 ${FOG_GLSL}
+${COC_GLSL}
 ${PLIGHTS_GLSL}
 void main() {
   vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
   vec3 P = a_pos.xyz;
   float p = u_cam.w / max(u_cam.w + P.z, 1.0);
-  vec2 fr = frameFromWorld(P) + corner * a_pos.w * 0.5 * p;
+  // ADDITIVE particles out of focus (sparks, tracers, bullets) open into their own disc: grown by their blur, the
+  // energy spread over it (dof.js turns the same thing into bokeh for the lights of the layers)
+  float half0 = a_pos.w * 0.5 * p, def = 0.0;
+  if (a_misc.z > 0.5 && u_pbk.x > 0.0) {
+    float raw = u_dof.x * (u_dof.y - 1.0 / max(u_cam.w + P.z, 1.0));
+    def = raw < 0.0 ? min(-raw * u_pbk.x, u_pbk.y) : abs(cocRef(P.z));
+  }
+  float half1 = half0 + def;
+  vec2 fr = frameFromWorld(P) + corner * half1;
   gl_Position = vec4(fr * u_view.zw, 0.0, 1.0);
   v_q = corner;
   vec3 light = vec3(1.0);
   if (a_misc.y > 0.5) light = u_ambient + lightsAt(P);
   float T = fogTransmittance(P);
   v_color = vec4(a_color.rgb * light * T + u_fogColor * (1.0 - T) * (1.0 - a_misc.z) * a_misc.y, a_color.a);
+  v_def = def / max(half1, 1e-3);
+  if (def > 0.0) v_color.rgb *= (half0 * half0) / (half1 * half1) * 1.27;   // the same energy on the disc (square -> disc)
   v_misc = a_misc;
   v_z = P.z;
 }`;
@@ -490,11 +514,17 @@ in vec2 v_q;
 flat in vec4 v_color;
 flat in vec4 v_misc;
 flat in float v_z;
+flat in float v_def;
 out vec4 o_color;
 ${NOISE_GLSL}
 void main() {
   float a = 1.0;
-  if (v_misc.x > 0.5) {
+  if (v_def > 0.25) {
+    // out of focus: a round disc with the bright rim of the lens (energy-neutral profile)
+    float r = length(v_q);
+    if (r >= 1.0) discard;
+    a = (1.0 - smoothstep(0.9, 1.0, r)) * (0.75 + 0.5 * smoothstep(0.55, 0.95, r)) * mix(1.0, 0.85, v_def);
+  } else if (v_misc.x > 0.5) {
     float r = length(v_q);
     if (r >= 1.0) discard;
     float n = vnoise(v_q * 1.6 + v_misc.w * 61.0, 3) + 0.5 * vnoise(v_q * 3.7 - v_misc.w * 23.0, 5);
@@ -575,6 +605,11 @@ float fbm(vec2 p, int s) {
   a += vnoise(p * 8.07 + 1.3, s + 3) * 0.0625;
   return a / 0.9375;
 }
+// two octaves: for what is low-frequency anyway (the warp of the noise space, the soft billows, the self-shadow);
+// the plumes were the most expensive part of the street (1.85 ms of 12.5 at 1920x804 on an RTX 2080 Ti)
+float fbm2(vec2 p, int s) {
+  return (vnoise(p, s) * 0.5 + vnoise(p * 2.03 + 7.1, s + 1) * 0.25) / 0.75;
+}
 void main() {
   float h = v_a.x, y = v_l.y;
   float v = y / h;
@@ -600,11 +635,11 @@ void main() {
     vec2 c0 = vec2(0.0, (y - t * v_b.x) * sc * 0.8);
     q = c0 + mat2(cos(ang), sin(ang), -sin(ang), cos(ang)) * (q - c0);
   }
-  vec2 w = vec2(fbm(q * 0.6 + vec2(0.0, t * 0.11), sd + 11), fbm(q * 0.6 + vec2(5.2, -t * 0.09), sd + 17)) - 0.5;
+  vec2 w = vec2(fbm2(q * 0.6 + vec2(0.0, t * 0.11), sd + 11), fbm2(q * 0.6 + vec2(5.2, -t * 0.09), sd + 17)) - 0.5;
   q += w * (0.9 + 0.8 * vc);
   float n = fbm(q, sd);
   float dif = u_plumeLook.x;
-  if (dif > 0.0) n = mix(n, 0.6 * fbm(q * 0.42 + vec2(1.7, -t * 0.05), sd + 5) + 0.4 * n, dif);   // big soft billows
+  if (dif > 0.0) n = mix(n, 0.6 * fbm2(q * 0.42 + vec2(1.7, -t * 0.05), sd + 5) + 0.4 * n, dif);   // big soft billows
   float top = 1.0 - smoothstep(mix(0.45, 0.12, dif), 1.0, v);
   float profile = exp(-u * u * mix(1.9, 1.15, dif)) * smoothstep(-0.02, 0.07, v) * top * top * (3.0 - 2.0 * top) / max(mix(1.0, 3.0 - 2.0 * top, dif), 1e-3);
   float breakup = mix(0.18, 0.55, vc) - 0.12 * dif;                 // the column tears into wisps as it rises
@@ -665,7 +700,7 @@ void main() {
     if (lum > best) { best = lum; sdir = normalize(d.xy + vec2(0.0, 1e-3)); }
   }
   // self-shadowing: density a little way towards the strongest light
-  float n2 = fbm(q + sdir * 0.22, sd);
+  float n2 = fbm2(q + sdir * 0.22, sd);
   float occ = smoothstep(breakup, breakup + 0.45, n2) * profile;
   light *= mix(1.0, 0.45, clamp(occ * v_b.y * 1.6, 0.0, 1.0));
   vec2 suv = gl_FragCoord.xy * u_res.zw;
@@ -830,162 +865,20 @@ void main() {
 
 // ------------------------------------------------------------------------------------------------------ lens
 
-/**
- * Half-resolution input of the lens blur: colour + signed blur radius (half-res px) in alpha. Texels that are in
- * focus weigh little when their neighbours are not, so sharp art does not smear into the blur around it.
- *   u_src = full-resolution scene with the optical depth in alpha, u_pxh = half-res px per reference px
- */
-export const DOF_DOWN_FS = `
-uniform sampler2D u_src;
-uniform float u_pxh;
-out vec4 o_color;
-${FRAME_GLSL}
-${COC_GLSL}
-void main() {
-  ivec2 ip = ivec2(gl_FragCoord.xy) * 2;
-  ivec2 mx = textureSize(u_src, 0) - 1;
-  vec4 a = texelFetch(u_src, min(ip, mx), 0);
-  vec4 b = texelFetch(u_src, min(ip + ivec2(1, 0), mx), 0);
-  vec4 c = texelFetch(u_src, min(ip + ivec2(0, 1), mx), 0);
-  vec4 d = texelFetch(u_src, min(ip + ivec2(1, 1), mx), 0);
-  vec4 coc = vec4(cocRef(a.a), cocRef(b.a), cocRef(c.a), cocRef(d.a)) * u_pxh;
-  vec4 w = max(abs(coc), vec4(0.12));
-  float ws = w.x + w.y + w.z + w.w;
-  o_color = vec4((a.rgb * w.x + b.rgb * w.y + c.rgb * w.z + d.rgb * w.w) / ws, dot(coc, w) / ws);
-}`;
-
-/**
- * Lens blur: gather over a golden-angle spiral. A sample counts when its own blur disc reaches this pixel
- * (scatter-as-gather); samples behind the centre are limited by the centre's blur so the background never bleeds
- * over sharper art in front of it. Bright samples weigh more: small lights open into discs (bokeh).
- *   u_g = (largest radius in px of this target, spiral step, highlight boost, 0)
- * Output a = how much blurred NEAR art covers this pixel (it must be blended over art that is in focus).
- */
-export const DOF_GATHER_FS = `
-uniform sampler2D u_src;
-uniform vec2 u_texel;
-uniform vec4 u_g;
-in vec2 v_uv;
-out vec4 o_color;
-${IGN_GLSL}
-void main() {
-  vec4 c0 = texelFetch(u_src, ivec2(gl_FragCoord.xy), 0);
-  float size0 = abs(c0.a);
-  vec3 acc = c0.rgb;
-  float tot = 1.0, near = 0.0, cnt = 1.0;
-  float ang = ign(gl_FragCoord.xy) * 6.2831853;
-  float radius = u_g.y;
-  for (int i = 0; i < 160; i++) {
-    if (radius >= u_g.x) break;
-    vec4 s = textureLod(u_src, v_uv + vec2(cos(ang), sin(ang)) * radius * u_texel, 0.0);
-    float ss = abs(s.a);
-    if (s.a > c0.a) ss = min(ss, size0 * 2.0);
-    float m = smoothstep(radius - 0.5, radius + 0.5, ss);
-    float hi = max(s.r, max(s.g, s.b));
-    float w = 1.0 + u_g.z * m * min(hi, 12.0);
-    if (u_g.w > 0.0) {
-      // bokeh 2: lights open into clean discs (a soft threshold keeps dim art out of it) with a brighter rim, as
-      // the discs of a real lens; u_g.w = rim + highlight gain
-      float lit = smoothstep(0.35, 1.6, hi);
-      float rim = smoothstep(0.55, 0.95, radius / max(ss, 1e-3));
-      w += u_g.z * m * lit * min(hi, 14.0) * (0.8 + u_g.w * 1.4 * rim);
-    }
-    acc += mix(acc / tot, s.rgb, m) * w;
-    tot += w;
-    near += m * step(s.a, -0.5);
-    cnt += 1.0;
-    radius += u_g.y / radius;
-    ang += 2.39996323;
-  }
-  o_color = vec4(acc / tot, clamp(near / cnt * 2.5, 0.0, 1.0));
-}`;
-
-/** Foreground layers (premultiplied, half resolution) -> colour + coverage, and blur radius in quarter-res px. */
-export const FG_PACK_FS = `
-uniform sampler2D u_color;
-uniform sampler2D u_g0;
-uniform sampler2D u_g3;
-uniform float u_pxq;
-layout(location = 0) out vec4 o_color;
-layout(location = 1) out vec4 o_coc;
-${FRAME_GLSL}
-${COC_GLSL}
-void main() {
-  ivec2 ip = ivec2(gl_FragCoord.xy);
-  float a = texelFetch(u_g0, ip, 0).a;
-  o_color = vec4(texelFetch(u_color, ip, 0).rgb, a);
-  o_coc = vec4(a > 0.0 ? max(-cocRef(texelFetch(u_g3, ip, 0).r) * u_pxq, 0.5) : 0.0);
-}`;
-
-/**
- * Disc blur of the foreground layers at quarter resolution, each texel spread over its own disc
- * (energy-conserving scatter-as-gather on premultiplied colour, so silhouettes melt correctly over the scene).
- *   u_g = (largest radius in quarter-res px, taps, 0, 0)
- */
-export const FG_BLUR_FS = `
-uniform sampler2D u_color;
-uniform sampler2D u_coc;
-uniform vec4 u_g;   // (largest radius, taps, highlight boost of the discs (bokeh), 0)
-in vec2 v_uv;
-out vec4 o_color;
-${IGN_GLSL}
-void main() {
-  ivec2 sz = textureSize(u_color, 0);
-  vec2 base = v_uv * vec2(sz);
-  float R = u_g.x;
-  int n = int(u_g.y);
-  float rot = ign(gl_FragCoord.xy) * 6.2831853;
-  vec4 acc = vec4(0.0);
-  for (int i = 0; i < n; i++) {
-    float r = sqrt((float(i) + 0.5) / float(n)) * R;
-    float ang = rot + float(i) * 2.39996323;
-    ivec2 q = clamp(ivec2(base + vec2(cos(ang), sin(ang)) * r * 2.0), ivec2(0), sz - 1);
-    float size = texelFetch(u_coc, q, 0).r;
-    if (size <= 0.0) continue;
-    size = min(size, R);
-    vec4 c = texelFetch(u_color, q, 0);
-    if (u_g.z > 0.0) c.rgb *= 1.0 + u_g.z * smoothstep(0.4, 2.0, max(c.r, max(c.g, c.b))) * (0.7 + 0.6 * smoothstep(size * 0.6, size, r));
-    acc += c * (smoothstep(r - 1.0, r + 1.0, size) * R * R / (size * size));
-  }
-  o_color = acc / float(n);
-}`;
-
-/**
- * Full-resolution lens composite: sharp art where the lens is in focus, the gathered blur elsewhere, then the
- * blurred foreground layers over everything.   u_k = (full-res px per reference px, foreground on, blur on, 0)
- */
-export const DOF_COMPOSITE_FS = `
-uniform sampler2D u_sharp;
-uniform sampler2D u_blur;
-uniform sampler2D u_fg;
-uniform vec4 u_k;
-in vec2 v_uv;
-out vec4 o_color;
-${FRAME_GLSL}
-${COC_GLSL}
-void main() {
-  vec4 s = texelFetch(u_sharp, ivec2(gl_FragCoord.xy), 0);
-  vec3 col = s.rgb;
-  if (u_k.z > 0.5) {
-    vec4 b = textureLod(u_blur, v_uv, 0.0);
-    float k = max(smoothstep(0.6, 2.4, abs(cocRef(s.a)) * u_k.x), b.a);
-    col = mix(col, b.rgb, k);
-  }
-  if (u_k.y > 0.5) {
-    vec4 fg = textureLod(u_fg, v_uv, 0.0);
-    col = col * (1.0 - min(fg.a, 1.0)) + fg.rgb;
-  }
-  o_color = vec4(col, 1.0);
-}`;
+// The lens (depth of field by layers, bokeh) has its own file: ./dof.js.
 
 // ------------------------------------------------------------------------------------------------------ final
 
 /**
  * Bloom, exposure, filmic curve, grade -> the 'graded' target (display space, internal size; LENS_FS takes it to
  * the canvas).
- *   u_tone = (exposure, bloom strength, -, -)     u_lens = (-, saturation, contrast, -)
+ *   u_tone = (exposure, bloom strength, tonemap 0 ACES fit / 1 filmic, desaturation of the top)
+ *   u_curve = filmic curve (a = toe contrast, d = shoulder, b, c from the white point and the mid grey, atmos.js) -
+ *             applied to the brightest channel so the colour keeps its hue (a neon tube stays its colour)
+ *   u_lens = (-, saturation, contrast, -)
  *   u_shadowTint / u_highTint = split toning (added in display space)
  *   u_lift = colour of the lifted blacks
+ *   u_halo = HALATION (looks.js): (strength, scene radiance where it starts, mip level of the halo, 0), u_haloTint
  */
 export const FINAL_FS = `
 uniform sampler2D u_scene;
@@ -993,18 +886,71 @@ uniform sampler2D u_bloom;
 uniform sampler2D u_lut;      // 32^3 grading LUT as 32 tiles of 32 x 32 side by side (atmos.js buildLut)
 uniform float u_lutMix;
 uniform vec4 u_tone;
+uniform vec4 u_curve;
+uniform vec4 u_varnish;   // the sheet over the picture: (scratches, smudges, reflection, -), 0 = off
 uniform vec4 u_lens;
 uniform vec3 u_shadowTint;
 uniform vec3 u_highTint;
 uniform vec3 u_lift;
+uniform vec4 u_halo;
+uniform vec3 u_haloTint;
 in vec2 v_uv;
 out vec4 o_color;
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+// Lottes' curve: x^a / (x^(a d) b + c), through (0.18, mid) and (white, 1); a > 1 is a toe (deep blacks), d < 1 a
+// long shoulder (the highlights roll off instead of clipping flat); b and c come from the CPU
+float filmic(float x, vec4 k) {
+  x = max(x, 0.0);
+  return clamp(pow(x, k.x) / (pow(x, k.x * k.y) * k.z + k.w), 0.0, 1.0);
+}
+// THE VARNISH: a sheet of material in front of the lens, fixed to the frame. Its hairline scratches and the smudges
+// on it scatter only the light that strong lights throw on it (the bloom round them): away from the neon it is
+// invisible. And it reflects, faintly, the street's own glow (mirrored), more towards the frame's edges.
+float vhash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(vhash(i), vhash(i + vec2(1.0, 0.0)), f.x), mix(vhash(i + vec2(0.0, 1.0)), vhash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float scratch(vec2 px, float cell, float seed) {      // a short straight hairline in some cells of a grid
+  vec2 c = floor(px / cell), q = px - (c + 0.5) * cell;
+  if (vhash(c + seed) > 0.3) return 0.0;
+  float a = vhash(c + seed + 7.3) * 3.14159;
+  vec2 d = vec2(cos(a), sin(a));
+  float along = dot(q, d), across = dot(q, vec2(-d.y, d.x)) - (vhash(c + seed + 3.1) - 0.5) * cell * 0.4;
+  float len = cell * (0.18 + 0.24 * vhash(c + seed + 5.7));
+  return exp(-across * across * 1.8) * smoothstep(len, len * 0.4, abs(along)) * (0.4 + vhash(c + seed + 9.1));
+}
+vec3 varnish(vec3 bl) {
+  vec2 px = gl_FragCoord.xy;
+  float s = scratch(px, 46.0, 1.0) + 0.8 * scratch(px + 17.0, 83.0, 4.0) + 0.6 * scratch(px.yx + 5.0, 61.0, 9.0);
+  float sm = smoothstep(0.55, 0.9, vnoise(px / 230.0 + 3.0)) * (0.55 + 0.45 * vnoise(px / 31.0));
+  vec2 m = (vec2(1.0 - v_uv.x, v_uv.y) - 0.5) * 0.9 + 0.5;
+  vec3 rf = textureLod(u_bloom, m, 0.0).rgb * vec3(0.8, 0.9, 1.1);
+  float rim = smoothstep(0.2, 0.75, length((v_uv - 0.5) * vec2(1.0, 0.6)));
+  return bl * (s * u_varnish.x + sm * u_varnish.y) + rf * u_varnish.z * (0.3 + rim);
+}
+vec3 tonemap(vec3 col) {
+  if (u_tone.z < 0.5) return aces(col);
+  float peak = max(max(col.r, col.g), max(col.b, 1e-5));
+  vec3 hue = col * (filmic(peak, u_curve) / peak);                        // the brightest channel on the curve
+  vec3 per = vec3(filmic(col.r, u_curve), filmic(col.g, u_curve), filmic(col.b, u_curve));
+  // near white the light washes out a little (film): mix in the per-channel curve where the picture is brightest
+  float top = smoothstep(0.55, 1.0, max(max(hue.r, hue.g), hue.b));
+  return mix(hue, per, top * u_tone.w);
+}
 void main() {
   vec3 col = textureLod(u_scene, v_uv, 0.0).rgb;
-  col += textureLod(u_bloom, v_uv, 0.0).rgb * u_tone.y;
+  vec3 bl = textureLod(u_bloom, v_uv, 0.0).rgb * u_tone.y;
+  col += bl;
+  if (u_varnish.x + u_varnish.y + u_varnish.z > 0.0) col += varnish(bl);
   col *= u_tone.x;
-  col = aces(col);
+  if (u_halo.x > 0.0) {
+    // halation: a tight warm halo around the strong lights only (film: light bounced back through the emulsion)
+    vec3 h = textureLod(u_scene, v_uv, u_halo.z).rgb;
+    col += u_haloTint * (max(max(h.r, h.g), h.b) - u_halo.y > 0.0 ? (max(max(h.r, h.g), h.b) - u_halo.y) * u_halo.x * u_tone.x : 0.0);
+  }
+  col = tonemap(col);
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = max(mix(vec3(l), col, u_lens.y), 0.0);
   col = pow(col, vec3(1.0 / 2.2));
@@ -1034,9 +980,15 @@ void main() {
  *           u_ls = (shiftY of the output view, shiftY of the internal view, CAM_D, 1 = lens on)
  *           u_li = (1 / internal width, 1 / internal height in frame units, internal width, height in px)
  *           u_fin = (vignette, grain, chroma in internal px at the corners, noise seed)
+ *           u_ly = (cos yaw, sin yaw, -, -)  (yaw: the turn about the vertical axis, lens.js; (1, 0) = none)
+ *           u_heat = heat haze round one screen point (engine.post.heat, game/weapon.js: the muzzle flash):
+ *                    (output uv x, y, radius in screen heights, strength in internal uv; 0 = off), u_heatT = time
  */
 export const LENS_FS = `
 uniform sampler2D u_src;
+uniform vec4 u_heat;
+uniform float u_heatT;
+uniform vec4 u_ly;
 uniform vec4 u_lq;
 uniform vec4 u_lr;
 uniform vec4 u_ls;
@@ -1055,8 +1007,9 @@ vec2 lensUV(vec2 uv) {
   q *= u_lq.z * (1.0 + u_lq.w * dot(q, q));
   q = vec2(u_lr.x * q.x - u_lr.y * q.y, u_lr.y * q.x + u_lr.x * q.y);
   float dy0 = q.y + u_ls.x;
-  float dy = dy0 * u_lr.z + u_ls.z * u_lr.w, dz = -dy0 * u_lr.w + u_ls.z * u_lr.z;
-  vec2 P = u_ls.z * vec2(q.x, dy) / max(dz, 1e-3);
+  float dy = dy0 * u_lr.z + u_ls.z * u_lr.w, dz1 = -dy0 * u_lr.w + u_ls.z * u_lr.z;
+  float dx = q.x * u_ly.x + dz1 * u_ly.y, dz = -q.x * u_ly.y + dz1 * u_ly.x;
+  vec2 P = u_ls.z * vec2(dx, dy) / max(dz, 1e-3);
   return vec2(P.x, P.y - u_ls.y) * u_li.xy + 0.5;
 }
 vec3 catmullRom(vec2 uv) {
@@ -1085,6 +1038,12 @@ void main() {
   vec2 d = v_uv - 0.5;
   float rr = dot(d, d) * 2.0;                                  // 0 at the centre, 1 in the corners
   vec2 uv = u_ls.w > 0.5 ? lensUV(v_uv) : (v_uv - 0.5) * 2.0 * u_lq.xy * u_li.xy + 0.5;
+  if (u_heat.w > 0.0) {                                        // heat haze: rising ripples round one point
+    vec2 hd = (v_uv - u_heat.xy) * vec2(u_lq.x / u_lq.y, 1.0);
+    float hf = 1.0 - smoothstep(0.0, u_heat.z, length(hd));
+    float ph = v_uv.y * 150.0 - u_heatT * 21.0;
+    uv += u_heat.w * hf * hf * vec2(sin(ph + v_uv.x * 47.0), 0.55 * sin(ph * 1.37 + v_uv.x * 29.0 + 1.7));
+  }
   vec3 col = catmullRom(uv);
   // lateral chromatic aberration: red and blue split radially, in screen directions (the difference of two
   // bilinear taps, so the centre stays exactly as crisp as the Catmull-Rom tap)

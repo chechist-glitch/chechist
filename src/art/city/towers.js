@@ -15,17 +15,18 @@
 // The exploded drawing (piece.gap) follows the buildings of the kit (BUILDING_GAP), so a tower stands next to
 // its plinth with the same paper-layer depth.
 //
-// All text is invented Spanish. No real brands.
+// All text is invented, in Japanese or in the invented glyphs of font.js. No real brands.
 
 import { valueNoise2, hash2, mix } from '../pix.js';
 import { PAL, GLOSS } from '../palette.js';
 import { FONT_TINY, FONT_SMALL, FONT_BOLD, FONT_TALL, FONT_DISPLAY } from '../font.js';
 import { M, LV, LIGHT, GLOWS, Rng, Slab, edges, glow, dim, led, neonText, spill, textSize, neonRamp } from './core.js';
 import { createSpriteData } from '../spritedata.js';
+import { recordBond } from './bond.js';
 import { BUILDING_GAP, FLOOR_H } from './buildings.js';
 import { makeBladeSign, makeAdPanel, AD_BRANDS, SIGN_TEXTS } from './signs.js';
-import { makeFireEscape } from './attachments.js';
-import { drainpipe, conduit, cable, junctionBox, vent, grime, streaks } from './fixtures.js';
+import { makeFireEscape, makeBalcony, makeACUnit } from './attachments.js';
+import { drainpipe, conduit, cable, junctionBox, vent, grime, streaks, windowSpill as spillOn, washGlow, poolGlow } from './fixtures.js';
 
 const IR = PAL.iron;
 const GL = PAL.glass;
@@ -33,21 +34,25 @@ const GL = PAL.glass;
 /** Segment styles of a shaft. */
 export const SHAFT_STYLES = ['panel', 'ribbon', 'loggia', 'curtain', 'tile'];
 
-/** Words for the vertical tower signs (invented businesses, Spanish). */
-export const TOWER_WORDS = ['APARTAMENTOS', 'HOTEL', 'KARAOKE', 'CLÍNICA', 'MASAJES', 'PENSIÓN', 'ACADEMIA', 'DENTISTA', 'TATUAJES',
-  'CIBER', 'BILLAR', 'ELECTRÓNICA', 'RELOJES', 'ÓPTICA', 'SEGUROS', 'PRÉSTAMOS', 'GIMNASIO', 'SALÓN', 'BAÑOS', 'FIDEOS',
-  'COMIDAS', 'ABOGADOS', 'TAROT', 'BINGO', 'HOSTAL', 'CAMBIO', 'MÓVILES', 'PELUQUERÍA', 'SAUNA', 'LAVANDERÍA', 'IMPLANTES',
-  'OFICINAS', 'ALQUILER', 'CABINAS', 'REPARACIÓN', 'TINTORERÍA', 'DORMITORIOS', 'FARMACIA', 'CASINO', 'MAHJONG', 'ZAPATERÍA',
-  'TALLER', 'HERBOLARIO', 'AUTOESCUELA', 'IDIOMAS', 'PRENSA', 'BAZAR', 'JOYERÍA', 'KEBAB', 'ARROCES', 'TÉ', 'VINOS', 'CERVEZA',
-  'MUDANZAS', 'SASTRE', 'DISCOS', 'CÓMICS', 'APUESTAS', 'NOTARÍA', 'RADIOTAXI', 'PISOS', 'GUARDERÍA', 'CERRAJERO'];
+/** Words for the vertical tower signs (invented businesses, Japanese). */
+export const TOWER_WORDS = ['マンション', 'ホテル月', 'カラオケ屋', 'クリニック', '医院', 'カプセル宿', 'ジュク', '電子部品', 'タトゥー',
+  'ネットカフェ', 'ビリヤード場', '電気', 'トケイ', 'メガネ', 'ホケン', 'ローン', 'ジム', 'スロット', '湯', '中華',
+  '食堂', 'ベンゴシ', 'タロット', 'ビンゴ', '宿', 'リョウガエ', 'スマホ', 'ヘアサロン', 'サウナ', 'クリーニング', 'インプラント',
+  'オフィス', 'テナント', 'カジノ', 'マージャン', 'クツ', '工場', 'ハーブ', 'ゴガク', 'ニュース', 'ザッカ', '金', 'ケバブ',
+  '茶', 'ビール', 'テーラー', 'レコード', 'マンガ', 'ゲーム', 'ホイク', 'カギ', '焼鳥', '肉', '夜市', '映画', '竜', '花',
+  '満室', '24時間', '本日休業'];
 const KIT_WORDS = new Set(Object.values(SIGN_TEXTS).flat());
-const SMALL_WORDS = ['CLÍNICA', 'TAROT', 'DENTISTA', 'SEGUROS', 'ACADEMIA', 'MASAJES', 'ABOGADOS', 'GESTORÍA', 'PISO 7', 'SE ALQUILA',
-  'PRÉSTAMOS', 'UÑAS', 'INGLÉS', 'TRADUCTOR', 'ORO', 'COPIAS', 'IMPLANTES', 'PSICÓLOGO', 'ÓPTICA', 'NOTARÍA'];
+const SMALL_WORDS = ['クリニック', 'タロット', 'デンタル', 'ホケン', 'ジュク', 'マッサージ', 'ベンゴシ', 'オフィス', '7F', 'テナント',
+  'ローン', 'ネイル', 'エイゴ', 'ホンヤク', 'ゴールド', 'コピー', 'インプラント', 'カウンセラー', 'メガネ', 'ジムショ'];
 
 // lit-room colours (GLOWS keys) and how often they come up: warm homes most, then neon tints
-const ROOM_COLS = ['warm', 'warm', 'warm', 'amber', 'amber', 'cool', 'fluor', 'fluor', 'tv', 'magenta', 'magenta', 'cyan', 'violet', 'red', 'green'];
-const OFFICE_COLS = ['white', 'cool', 'fluor', 'fluor', 'white', 'cyan', 'magenta', 'violet'];
+const ROOM_COLS = ['warm', 'warm', 'warm', 'warm', 'amber', 'amber', 'amber', 'cool', 'cool', 'fluor', 'tv', 'tv', 'magenta', 'cyan'];
+const OFFICE_COLS = ['white', 'cool', 'cool', 'fluor', 'white', 'cool', 'cyan'];
+// the street's neon on the towers keeps to its three colours
+const WASH_COLS = ['cyan', 'magenta', 'amber', 'cyan', 'magenta'];
 const SIGN_COLS = ['magenta', 'cyan', 'amber', 'red', 'green', 'violet', 'white', 'blue'];
+// short neons hung inside a window (a clinic, a bar, a fortune teller on the seventh floor)
+const SMALL_NEON = ['バー', '占', '薬', '酒', '宿', '湯', 'ネイル', 'ゴールド', '24', 'OPEN', '麻雀', '茶', '鍵', '金'];
 
 const MATS = {
   panel: () => [M.conc, M.concWarm, M.concDark, M.plasterBlue, M.plasterRose, M.plasterOchre, M.plasterGreen],
@@ -61,6 +66,82 @@ const MATS = {
 const CM = { x: 6, t: 2, b: 4 };
 const CARD_DZ = 8;       // world px behind the wall slab
 const SERV_DZ = -6;      // services slab in front of the wall face
+// what stands proud of a segment's wall, each its own slab at its own depth (world px in front of the wall face):
+// the grid of fins and ledges, the cornice, the drainpipe, AC units on brackets, a protruding module, balconies
+const VOL_DZ = { pipe: -5, fins: -8, ac: -14, cornice: -13, module: -20, balcony: -28 };
+const volCache = new Map();
+const volPiece = (key, make) => { if (!volCache.has(key)) volCache.set(key, make()); return volCache.get(key); };
+
+/**
+ * The volume of a segment (see VOL_DZ): fins between the bays and ledges at every floor (one slab), the cornice of
+ * its top, a drainpipe off the wall, a module that stands out over one column of bays (its windows sunk behind
+ * it: the wall's own windows show through, with the module's reveals), balconies on another column, AC units on
+ * brackets under some windows. Everything goes on b as parts.
+ */
+function volumeDress(ctx, bays, b, H, r, grip) {
+  const { w, FH, style, R, floors, top } = ctx;
+  const rowOf = (f) => top + (floors - f) * FH;                 // bottom row of floor f (0 = lowest)
+  bays = bays.filter((q) => Number.isFinite(q.cx) && Number.isFinite(q.w));
+  const cols = [...new Set(bays.map((q) => q.cx))].sort((a, c) => a - c);
+  const wallM = (h) => ({ c: R[2], h, g: style === 'tile' ? GLOSS.tile : GLOSS.concrete });
+  // fins and ledges
+  const xs = cols.length >= 2 ? cols.slice(1).map((c, k) => Math.round((cols[k] + c) / 2) - 1) : [];
+  if (style === 'curtain' || style === 'ribbon' || xs.length < 1) for (let x = 24 + r.int(0, 8); x < w - 10; x += 32) xs.push(x);
+  const g = new Slab('torre-reticula', w, H);
+  for (const x of [1, ...xs, w - 4]) g.s.rect(x, top, 3, H - top, { c: R[3], h: 2, g: GLOSS.concrete }).vline(x, top, H - top, { c: R[4], h: 2 }).vline(x + 2, top, H - top, { c: R[1], h: 2 });
+  for (let f = 0; f < floors; f++) { const y = rowOf(f) - 5; g.s.rect(0, y, w, 3, { c: R[3], h: 2, g: GLOSS.concrete }).hline(0, y, w, { c: R[4], h: 2 }).hline(0, y + 2, w, { c: R[1], h: 2 }); }
+  edges(g.s);
+  b.attach(g.done(), 0, H, VOL_DZ.fins);
+  // the cornice of the top of the segment, wider than the wall
+  const cn = new Slab('torre-cornisa', w + 8, 7);
+  cn.s.rect(0, 0, w + 8, 7, { c: R[3], h: 4, g: GLOSS.concrete }).hline(0, 0, w + 8, R[4]).hline(0, 6, w + 8, R[0]);
+  edges(cn.s);
+  b.attach(cn.done(), -4, top + 3, VOL_DZ.cornice);
+  // a drainpipe standing off the wall
+  const px = r.chance(0.5) ? r.int(4, 12) : w - r.int(8, 14);
+  const dp = new Slab('torre-bajante', 5, H - top);
+  dp.s.rect(1, 0, 3, H - top, { c: M.metal[2], h: 7, g: GLOSS.metal }).vline(1, 0, H - top, { c: M.metal[3], h: 7 });
+  for (let y = 10; y < H - top; y += 37) dp.s.rect(0, y, 5, 2, { c: M.metal[1], h: 8, g: GLOSS.metal });
+  b.attach(dp.done(), px, H, VOL_DZ.pipe);
+  grip.climb.push({ kind: 'pipe', x0: px, x1: px + 5, top, bottom: H, dz: VOL_DZ.pipe });
+  if (cols.length < 2 || floors < 3) return;
+  const ww = bays[0].w, hh = bays[0].h, step = cols.length > 1 ? cols[1] - cols[0] : ww + 14;
+  // a module standing out over one column of bays, for a run of floors
+  const used = new Set();
+  if (style !== 'curtain' && style !== 'ribbon' && cols.length >= 3 && r.chance(0.75)) {
+    const ci = r.int(1, cols.length - 2), cx = cols[ci];
+    used.add(ci);
+    const f0 = r.int(0, Math.max(0, floors - 5)), f1 = Math.min(floors - 1, f0 + r.int(4, 12));
+    const mw = Math.min(step + 6, w - 8), mx = Math.round(cx - mw / 2), yTop = rowOf(f1) - FH, mh = rowOf(f0) - yTop;
+    const m = new Slab('torre-modulo', mw, mh);
+    m.s.rect(0, 0, mw, mh, wallM(4));
+    wallTex(m.s, mw, mh, style, R, r.fork('mtex'));
+    for (const q of bays) if (q.cx === cx && q.f >= f0 && q.f <= f1) {
+      const x = q.x - mx, y = q.y - yTop;
+      m.s.frame(x - 2, y - 2, q.w + 4, q.h + 4, { c: R[3], h: LV.frame, g: GLOSS.concrete }, 2).rect(x - 3, y + q.h + 1, q.w + 6, 3, { c: R[4], h: LV.sill, g: GLOSS.concrete });
+      m.s.rect(x, y, q.w, q.h, { erase: true });
+    }
+    m.s.rect(0, 0, mw, 3, { c: R[3], h: 7, g: GLOSS.concrete }).rect(0, mh - 3, mw, 3, { c: R[1], h: 7, g: GLOSS.concrete });
+    edges(m.s);
+    b.attach(m.done(), mx, rowOf(f0), VOL_DZ.module);
+  }
+  // balconies on another column, every other floor of a run
+  if (style !== 'curtain' && r.chance(0.7)) {
+    const free = cols.map((c, k) => k).filter((k) => !used.has(k));
+    const ci = r.pick(free), cx = cols[ci];
+    used.add(ci);
+    const bw = Math.max(36, Math.min(64, step - 4)), seed = (ctx.seed % 7) + 1;
+    const bal = volPiece('balcon:' + bw + ':' + seed, () => makeBalcony(900 + seed, { w: bw, clutter: 0.6 }));
+    const f0 = r.int(0, Math.max(0, floors - 6));
+    for (let f = f0; f < floors; f += r.pick([1, 2, 2])) if (r.chance(0.8)) {
+      b.attach(bal, Math.round(cx - bw / 2), rowOf(f) - 4, VOL_DZ.balcony);
+      grip.platforms.push({ kind: 'balcon', x0: Math.round(cx - bw / 2), x1: Math.round(cx + bw / 2), row: rowOf(f) - 4, dz: VOL_DZ.balcony });
+    }
+  }
+  // AC units on brackets under some windows
+  const ac = volPiece('ac:' + (ctx.seed % 3), () => makeACUnit(700 + (ctx.seed % 3), { size: 'small' }));
+  for (const q of bays) if (!used.has(cols.indexOf(q.cx)) && r.chance(0.12)) b.attach(ac, q.cx + r.int(-4, 4), q.y + q.h + 12, VOL_DZ.ac);
+}
 
 /** The exploded drawing of the kit's buildings, for a shaft segment and its parts. */
 function explode(root, k = 1) {
@@ -82,19 +163,33 @@ function explode(root, k = 1) {
 // Painters: rooms, glass, small services
 // ---------------------------------------------------------------------------------------------------------
 
-/** A lit interior on the rooms card around the opening x, y, w, h (card coordinates = wall coordinates). */
+/** While a segment paints: the surface of its DEEP rooms card (the back walls of the rooms, ROOM_BACK_DZ behind the
+ *  near card with the furniture and the people), so that every lit window shows a room in two layers. */
+let ROOM_BACK = null;
+const ROOM_BACK_DZ = 12;
+
+/** A lit interior on the rooms card around the opening x, y, w, h (card coordinates = wall coordinates): the back
+ *  wall, side walls, ceiling and floor on the deep card (ROOM_BACK, when a segment is painting), the things on s. */
 function roomArt(s, x, y, w, h, gname, rnd, o = {}) {
   const G = GLOWS[gname] || GLOWS.warm;
   const k = o.k === undefined ? 0.55 : o.k;
-  const X = x - CM.x, Y = y - CM.t, Wd = w + 2 * CM.x, Hd = h + CM.t + CM.b;
-  s.rect(X, Y, Wd, Hd, glow(G[1], k * 0.82, 0));
+  const bg = ROOM_BACK || s, m = ROOM_BACK ? 4 : 0;
+  const X = x - CM.x - m, Y = y - CM.t - m, Wd = w + 2 * CM.x + 2 * m, Hd = h + CM.t + CM.b + 2 * m;
+  bg.rect(X, Y, Wd, Hd, glow(mix(G[1], PAL.coat[1], 0.32), k * 0.6, 0));
   // side walls on the margins (darker), ceiling band, floor
-  s.rect(X, Y, CM.x - 1, Hd, glow(G[0], k * 1.2, 0)).rect(X + Wd - CM.x + 1, Y, CM.x - 1, Hd, glow(G[0], k * 1.2, 0));
-  s.rect(X, Y, Wd, CM.t + 2, glow(G[2], k * 0.9, 0));
+  bg.rect(X, Y, CM.x + m - 1, Hd, glow(G[0], k * 1.2, 0)).rect(X + Wd - CM.x - m + 1, Y, CM.x + m - 1, Hd, glow(G[0], k * 1.2, 0));
+  bg.rect(X, Y, Wd, CM.t + m + 2, glow(G[2], k * 0.9, 0));
   const fy = y + h - Math.max(3, Math.round(h * 0.16));
-  s.rect(X, fy, Wd, Y + Hd - fy, glow(G[0], k * 1.05, 0));
+  bg.rect(X, fy, Wd, Y + Hd - fy, glow(G[0], k * 1.05, 0));
+  if (ROOM_BACK && w > 10 && rnd.chance(0.5)) bg.rect(x + rnd.int(1, Math.max(1, w - 9)), y + 3, 7, 5, glow(rnd.pick([G[2], G[0], PAL.paper[2]]), k * 1.1, 0));   // a picture
   const dark = { c: PAL.coat[0], e: dim(G[0], 0.22), g: 0.1 };
-  const q = o.kind || rnd.pick(['lamp', 'shelf', 'person', 'tv', 'plant', 'bed', 'empty', 'person', 'lamp']);
+  // the room's light is not even: a pool of light from its lamp (or the ceiling), sometimes a second, cooler one
+  poolGlow(bg, x + rnd.int(2, Math.max(2, w - 2)), Y + 4, Wd * 0.55, Hd * 0.85, G[2], 0.46);
+  if (rnd.chance(0.4)) poolGlow(bg, rnd.chance(0.5) ? X + 3 : X + Wd - 3, fy - 4, Wd * 0.3, Hd * 0.45, rnd.pick([GLOWS.tv[2], PAL.winCool[1], PAL.winAmber[1]]), 0.26);
+  // two things in it, not one
+  const items = o.kind ? [o.kind] : [rnd.pick(['lamp', 'shelf', 'person', 'tv', 'plant', 'bed', 'person', 'lamp'])];
+  if (!o.kind && rnd.chance(0.6)) items.push(rnd.pick(['shelf', 'plant', 'bed', 'tv', 'person']));
+  for (const q of items) {
   if (q === 'lamp' || q === 'person') {
     const lx = x + rnd.int(3, Math.max(3, w - 5));
     s.vline(lx, Y, rnd.int(3, 6), { c: IR[1], e: 0 });
@@ -123,6 +218,7 @@ function roomArt(s, x, y, w, h, gname, rnd, o = {}) {
   } else if (q === 'bed') {
     s.rect(X + 2, fy - 6, Math.min(Wd - 4, 26), 6, { c: M.canvasCream[1], e: dim(G[1], 0.45) });
   }
+  }
 }
 
 /** Office floor behind curtain-wall glass: ceiling light strips, desks, monitors. */
@@ -138,6 +234,12 @@ function officeArt(s, x, y, w, h, gname, rnd) {
     if (rnd.chance(0.7)) s.rect(xx + 2, fy - 12, 4, 4, { c: GLOWS.tv[1], e: GLOWS.tv[rnd.int(1, 3)] });
     if (rnd.chance(0.3)) s.rect(xx + 6, fy - 15, 3, 8, { c: PAL.coat[0], e: dim(G[0], 0.2) });
   }
+}
+
+/** The light of a lit window on the wall round it: a halo round the frame and the light falling under the sill,
+ *  emission on the wall's own texels (dithered, so the texture of the wall shows in it). */
+function windowSpill(s, x, y, ww, hh, gname) {
+  spillOn(s, x - 1, y - 1, ww + 2, hh + 2, (GLOWS[gname] || GLOWS.warm)[2], { r: 10, k: 0.28 });
 }
 
 /** Unlit window glass on the wall slab: dark pane with the sky's sheen, sometimes a blind or a curtain. */
@@ -176,25 +278,32 @@ function boxSign(s, x, y, text, gname, off, lv = 4) {
 // Segment floor plans
 // ---------------------------------------------------------------------------------------------------------
 
-/** Wall texture by style (colour only). */
+/** Wall texture by style (colour only), with its bond (bond.js). */
 function wallTex(s, w, h, style, R, rnd) {
   if (style === 'tile') {
     const size = rnd.pick([5, 6]);
     const joint = mix(R[2], R[1], 0.7);
+    recordBond(s, { kind: 'azulejo', x: 0, y: 0, w, h, bw: size, bh: size });
     for (let xx = size - 1; xx < w; xx += size) s.vline(xx, 0, h, { c: joint, atop: true });
     for (let yy = size - 1; yy < h; yy += size) s.hline(0, yy, w, { c: joint, atop: true });
     s.noise(0, 0, w, h, [{ sh: 0.25, atop: true }, null, null, null, { sh: -0.3, atop: true }], { scale: 3, seed: rnd.int(1, 9999) });
   } else if (style === 'ribbon' || style === 'curtain') {
+    recordBond(s, { kind: 'vidrio', x: 0, y: 0, w, h, bw: 8, bh: 37 });
     for (let xx = 3; xx < w; xx += 4) s.vline(xx, 0, h, { sh: (xx >> 2) & 1 ? 0.25 : -0.25, atop: true });
   } else {
-    const pw = rnd.pick([40, 48, 56]);
-    for (let py = 0; py < h; py += 37) {
+    // precast panels in courses, every other course shifted by half a panel
+    const pw = rnd.pick([40, 48, 56]), r0 = rnd.int(0, pw - 1), half = pw >> 1;
+    recordBond(s, { kind: 'panel', x: 0, y: 0, w, h, bw: pw, bh: 37, ox: (pw - r0) % pw, offset: half, joint: 'start' });
+    for (let py = 0, row = 0; py < h; py += 37, row++) {
       s.hline(0, py, w, { sh: -0.45, atop: true });
-      for (let px = rnd.int(0, pw); px < w; px += pw) s.vline(px, py, Math.min(37, h - py), { sh: -0.4, atop: true });
+      for (let px = (((r0 - (row & 1 ? half : 0)) % pw) + pw) % pw; px < w; px += pw) s.vline(px, py, Math.min(37, h - py), { sh: -0.4, atop: true });
     }
     s.noise(0, 0, w, h, [{ sh: 0.3, atop: true }, null, null, { sh: -0.3, atop: true }], { scale: 14, seed: rnd.int(1, 9999) });
   }
   grime(s, 0, 0, w, h, rnd.int(1, 99999), 1);
+  // weathering at the scale of a storey: patches of a different tone, rain streaks down from every ledge
+  s.noise(0, 0, w, h, [{ sh: -0.3, atop: true }, null, null, null, { sh: 0.22, atop: true }], { scale: 9, seed: rnd.int(1, 9999), contrast: 1.3, dither: 0.4 });
+  streaks(s, 0, 0, w, Math.min(h, 160), rnd.int(1, 99999), { density: 0.08 });
 }
 
 /**
@@ -232,6 +341,23 @@ function paintFloors(ctx) {
       s.rect(x + 1, y + 1, cw, hh - 2, cm).rect(x + ww - 1 - cw, y + 1, cw, hh - 2, cm);
       for (let yy = y + 1; yy < y + hh - 1; yy += 3) s.px(x + cw, yy, { c: M.canvasCream[1], e: dim(G[1], 0.4), h: LV.leaf });
     }
+    if (!o.office) {
+      // over or in some windows: a roller shutter half down, a grille, a neon in the glass
+      const q = rnd.next(), fm2 = { c: sash[1], h: LV.sash + 1, g: GLOSS.metal, e: 0 };
+      if (q < 0.12) {
+        const sh = Math.round(hh * rnd.range(0.3, 0.7));
+        s.rect(x, y, ww, sh, { c: M.metal[2], h: LV.sash + 1, g: GLOSS.metal, e: 0 });
+        for (let yy = y + 1; yy < y + sh; yy += 2) s.hline(x, yy, ww, { c: M.metal[1], h: LV.sash + 1, e: 0 });
+        s.hline(x, y + sh - 1, ww, { c: M.metalPale[3], h: LV.sash + 1, e: 0 });
+      } else if (q < 0.24) {
+        for (let xx = x + 2; xx < x + ww - 1; xx += 3) s.vline(xx, y, hh, { c: IR[2], h: LV.sash + 1, g: GLOSS.iron, e: 0 });
+        s.hline(x, y + (hh >> 1), ww, fm2);
+      } else if (q < 0.33 && ww >= 14) {
+        const words = SMALL_NEON.filter((t) => textSize(t, FONT_SMALL).w <= ww - 4);
+        if (words.length) neonText(s, rnd.pick(words), x + (ww >> 1), y + 3, { font: FONT_SMALL, color: rnd.pick(['magenta', 'cyan', 'amber', 'red']), level: LV.leaf, align: 'center' });
+      }
+      windowSpill(s, x, y, ww, hh, gname);
+    }
     return gname;
   };
   const deadWin = (x, y, ww, hh, f, i) => {
@@ -239,6 +365,11 @@ function paintFloors(ctx) {
     const fm = { c: sash[1], h: LV.sash, g: GLOSS.metal, e: 0 };
     s.frame(x, y, ww, hh, fm, 1);
     if (ww > 14) s.vline(x + (ww >> 1), y, hh, fm);
+    if (hash2(i, f, ctx.seed + 31) < 0.06) {
+      // boarded up: planks across, a poster on them
+      for (let yy = y + 2; yy < y + hh - 3; yy += 5) s.rect(x - 1, yy, ww + 2, 4, { c: M.wood[(yy >> 2) % 3], h: LV.sash + 1, g: GLOSS.wood, e: 0 });
+      if (ww > 10) s.rect(x + 2, y + 4, Math.min(ww - 4, 10), 12, { c: PAL.paper[2], h: LV.sash + 2, e: 0 });
+    }
   };
   const frameAround = (x, y, ww, hh) => {
     s.frame(x - 2, y - 2, ww + 4, hh + 4, { c: R[3], h: LV.frame, g: GLOSS.concrete }, 2);
@@ -253,15 +384,20 @@ function paintFloors(ctx) {
     const hh = style === 'tile' ? 20 : 38;
     const balc = new Set();
     if (style === 'panel') for (let k = rnd.int(0, 2); k > 0; k--) balc.add(rnd.int(0, n - 1));
+    // the columns are not all alike: wide windows, narrow slots (a stair, a bathroom), the usual ones
+    const bayW = (w - 2 * edge) / n;
+    const colKind = Array.from({ length: n }, () => rnd.pick(['std', 'std', 'std', 'wide', 'slot']));
     for (let f = 0; f < floors; f++) {
-      const y = yF(f) + (style === 'tile' ? 20 : 14);
+      const y0w = yF(f) + (style === 'tile' ? 20 : 14);
       for (let i = 0; i < n; i++) {
-        const cx = Math.round((bx(i) + bx(i + 1)) / 2);
-        const x = cx - (ww >> 1);
-        frameAround(x, y, ww, hh);
-        if (isLit(i, f)) holeWin(x, y, ww, hh, f, i, { transom: style === 'panel' && rnd.chance(0.3) ? 9 : 0 });
-        else deadWin(x, y, ww, hh, f, i);
-        bays.push({ f, cx, x, y, w: ww, h: hh });
+        const cx = Math.round((bx(i) + bx(i + 1)) / 2), ck = colKind[i];
+        const wi = ck === 'wide' ? Math.min(Math.round(bayW) - 8, ww + 12) : ck === 'slot' ? Math.max(8, Math.round(ww * 0.4)) : ww;
+        const hi = ck === 'slot' ? hh + 6 : hh, y = ck === 'slot' ? y0w - 3 : y0w;
+        const x = cx - (wi >> 1);
+        frameAround(x, y, wi, hi);
+        if (isLit(i, f)) holeWin(x, y, wi, hi, f, i, { transom: style === 'panel' && rnd.chance(0.3) ? 9 : 0, col: ck === 'slot' && rnd.chance(0.6) ? rnd.pick(['fluor', 'green', 'cool']) : undefined });
+        else deadWin(x, y, wi, hi, f, i);
+        bays.push({ f, cx, x, y, w: wi, h: hi });
         if (style === 'panel' && balc.has(i) && (f + i) % 2 === 0) {
           // a cage / railing bolted round the window (services slab, in front)
           const rx = x - 5, rw = ww + 10, ry = y + hh - 10;
@@ -482,12 +618,12 @@ export function makeTowerSign(seed, o = {}) {
 }
 
 const SCREEN_THEMES = {
-  zumo: { text: ['ZUMO', 'ÓRBITA'], c1: 'amber', c2: 'magenta', icon: 'can' },
-  luna: { text: ['VIAJA A', 'LA LUNA'], c1: 'violet', c2: 'cyan', icon: 'moon' },
-  credito: { text: ['CRÉDITO', 'YA 0%'], c1: 'green', c2: 'white', icon: 'bars' },
-  fideos: { text: ['FIDEOS', '24 H'], c1: 'red', c2: 'amber', icon: 'bowl' },
-  nube: { text: ['NUBE', 'AZUL'], c1: 'blue', c2: 'cyan', icon: 'wave' },
-  seguro: { text: ['SEGURO', 'TOTAL'], c1: 'cyan', c2: 'white', icon: 'eye' },
+  zumo: { text: ['ジュース', 'オービタ'], c1: 'amber', c2: 'magenta', icon: 'can' },
+  luna: { text: ['ムーン', 'ツアー'], c1: 'violet', c2: 'cyan', icon: 'moon' },
+  credito: { text: ['ローン', '0%'], c1: 'green', c2: 'white', icon: 'bars' },
+  fideos: { text: ['ラーメン', '24時間'], c1: 'red', c2: 'amber', icon: 'bowl' },
+  nube: { text: ['クラウド', 'ブルー'], c1: 'blue', c2: 'cyan', icon: 'wave' },
+  seguro: { text: ['ホケン', 'セーフ'], c1: 'cyan', c2: 'white', icon: 'eye' },
 };
 export const SCREEN_KINDS = Object.keys(SCREEN_THEMES);
 
@@ -548,7 +684,7 @@ export function makeHoloPanel(seed, o = {}) {
   for (let y = 0; y < h; y += 2) s.hline(0, y, w, faint);
   s.frame(0, 0, w, h, mid, 1);
   for (const [x, y] of [[0, 0], [w - 4, 0], [0, h - 1], [w - 4, h - 1]]) s.hline(x, y, 4, hot);
-  const text = o.text || rnd.pick(['ABIERTO', 'OFERTA', 'NUEVO', 'PISO 12', '24 H', 'ENTRA', 'CITA YA', 'LIBRE']);
+  const text = o.text || rnd.pick(['営業中', '特売', '新', '12F', '24H', '入口', '割引', '空室']);
   s.text(text, w >> 1, h - 18, { font: FONT_BOLD, mat: hot, align: 'center' });
   const cx = w >> 1, cy = Math.round(h * 0.42), r = Math.round(Math.min(w, h) * 0.24);
   const q = rnd.int(0, 2);
@@ -573,12 +709,17 @@ function segmentPieces(seed, seg, o, i, nSeg) {
   const R = seg.R;
   const b = new Slab((o.name || 'torre') + '-tramo' + i, w, H);
   const card = new Slab('torre-salas', w, H);
+  const cardB = new Slab('torre-salas-fondo', w, H);
   const sv = new Slab('torre-servicios', w, H);
   const s = b.s;
   s.rect(0, 0, w, H, { c: R[2], h: LV.wall, g: seg.style === 'tile' ? GLOSS.tile : seg.style === 'ribbon' || seg.style === 'curtain' ? GLOSS.metal : GLOSS.concrete });
   wallTex(s, w, H, seg.style, R, rnd.fork('tex'));
   const ctx = { b, card, sv, w, floors: seg.f, FH, style: seg.style, R, rnd: rnd.fork('fl'), lit: o.lit, top: cap, seed: rnd.seed };
-  const bays = paintFloors(ctx);
+  // what a climber can grab (climb) or stand on (platforms), in segment rows from the top (see makeShaft info)
+  const grip = { climb: [], platforms: [] };
+  ROOM_BACK = cardB.s;
+  let bays;
+  try { bays = paintFloors(ctx); } finally { ROOM_BACK = null; }
   // crown: a ledge (setback below the next segment) or the parapet of the roof with a beacon
   s.rect(0, 0, w, 4, { c: R[3], h: LV.cornice, g: GLOSS.concrete }).hline(0, 3, w, R[1]);
   if (i === nSeg - 1) {
@@ -591,6 +732,16 @@ function segmentPieces(seed, seg, o, i, nSeg) {
   }
   services(ctx, bays);
   edges(s);
+  // the street's neon on the shaft: a coloured edge light down one side, and (lowest segment) the glow of the street
+  // washing up its first storeys
+  {
+    const lr = rnd.fork('neonwash');
+    if (lr.chance(0.7)) {
+      const G = GLOWS[lr.pick(WASH_COLS)] || GLOWS.magenta, left = lr.chance(0.5), bw = Math.min(w >> 2, 26);
+      washGlow(s, left ? 0 : w - bw, cap, bw, H - cap, G[2], 0.18, left ? 'left' : 'right');
+    }
+    if (i === 0) washGlow(s, 0, H - 110, w, 110, (GLOWS[lr.pick(['amber', 'amber', 'magenta'])] || GLOWS.amber)[2], 0.12, 'down');
+  }
   // vertical signs, a screen or an advert, a fire escape (lowest segment)
   const r = rnd.fork('dress');
   const used = [];
@@ -610,7 +761,7 @@ function segmentPieces(seed, seg, o, i, nSeg) {
     const sx0 = left ? x : x - sign.w, sx1 = left ? x + sign.w : x;
     if (yb - sign.h < cap || !free(sx0, yb - sign.h, sx1, yb)) continue;
     used.push([sx0, yb - sign.h, sx1, yb]);
-    b.attach(sign, x, yb - 10, -r.int(16, 26));
+    b.attach(sign, x, yb - 10, -r.int(34, 56));          // banderolas stand well off the wall, on their brackets
   }
   if (r.chance(o.ads)) {
     const aw = Math.min(w - 40, r.int(96, 150)), ah = r.int(90, 170);
@@ -635,14 +786,18 @@ function segmentPieces(seed, seg, o, i, nSeg) {
     const fl = Math.min(seg.f, r.int(4, 7));
     const fw = 78;
     const fx = r.chance(0.5) ? r.int(12, 30) : w - fw - r.int(12, 30);
-    if (free(fx, H - fl * FH, fx + fw, H)) b.attach(makeFireEscape(r.int(1, 99999), { floors: fl, floorH: FH, w: fw }), fx, H - 2, -16);
+    if (free(fx, H - fl * FH, fx + fw, H)) {
+      b.attach(makeFireEscape(r.int(1, 99999), { floors: fl, floorH: FH, w: fw }), fx, H - 2, -16);
+      grip.climb.push({ kind: 'fireEscape', x0: fx, x1: fx + fw, top: H - fl * FH, bottom: H, dz: -16 });
+    }
   }
-  if (card.used) b.attach(card.done(), 0, H, CARD_DZ);
+  volumeDress(ctx, bays, b, H, rnd.fork('vol'), grip);
+  if (card.used) { b.attach(cardB.done(), 0, H, CARD_DZ + ROOM_BACK_DZ); b.attach(card.done(), 0, H, CARD_DZ); }
   b.attach(sv.done(), 0, H, SERV_DZ);
   const p = b.done();
   p.isSegment = true;
   explode(p, o.gap);
-  return { piece: p, bays, H };
+  return { piece: p, bays, H, grip };
 }
 
 /**
@@ -662,7 +817,8 @@ function segmentPieces(seed, seg, o, i, nSeg) {
  * @param {boolean} [o.fire]    fire escape on the lowest segment (default seeded)
  * @param {number} [o.gap]      factor on the exploded drawing (default 1)
  * @param {Set<string>} [o.usedText]  words already on the street (shared, so no two signs say the same)
- * @returns {Object} Piece, info: { w, h, floors, segments: [{x0, x1, y0, y1, dz, style}], holo: [{seg, sd, x, y, dz}] }
+ * @returns {Object} Piece, info: { w, h, floors, floorH, segments: [{x0, x1, y0, y1, dz, style, floors}], holo: [{seg, sd, x, y, dz}] }
+ *          (the storeys of a segment fill it from y0 up, floorH each; the rest at its top is the cornice)
  *          holo: additive hologram panels to add with layer.add(sd, { blend: 'add', holo }) at (x, y) relative to the
  *          anchor of segment `seg` (x from its left, y = rows from its TOP: use info.segments to rebase)
  */
@@ -701,11 +857,15 @@ export function makeShaft(seed, o = {}) {
     lo.parts.sort((a, b) => b.dz - a.dz);
   }
   const p = built[0].piece;
+  const segY = built.map((q, i) => built.slice(0, i).reduce((a, z) => a + z.H, 0));
   let y = 0;
   p.info = {
-    w: W, floors, h: built.reduce((a, q) => a + q.H, 0),
+    w: W, floors, floorH: opts.floorH, h: built.reduce((a, q) => a + q.H, 0),
     segments: segs.map((sg, i) => { const r = { x0: sg.x0, x1: sg.x1, y0: y, y1: y + built[i].H, dz: sg.dz, style: sg.style, floors: sg.f }; y += built[i].H; return r; }),
     holo: opts.holo,
+    // climbable things and platforms of the shaft: x from its left, y up from its bottom (texels), dz from its face
+    climb: segs.flatMap((sg, i) => built[i].grip.climb.map((c) => ({ kind: c.kind, x0: sg.x0 + c.x0, x1: sg.x0 + c.x1, y0: segY[i] + built[i].H - c.bottom, y1: segY[i] + built[i].H - c.top, dz: sg.dz + c.dz }))),
+    platforms: segs.flatMap((sg, i) => built[i].grip.platforms.map((c) => ({ kind: c.kind, x0: sg.x0 + c.x0, x1: sg.x0 + c.x1, y: segY[i] + built[i].H - c.row, dz: sg.dz + c.dz }))),
   };
   return p;
 }

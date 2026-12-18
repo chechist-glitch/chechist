@@ -103,7 +103,7 @@ export function installStreet(engine, info, opts = {}, systems = {}) {
       const dogL = band('ani_dog', -10);
       const p = parallax(dogL.z), s = sprite(dogL, A.dog.walk[0], FUR.dog[0]);
       updates.push((t) => {
-        const X = owner.X + owner.dir * 34;
+        const X = owner.X + owner.dir * 26;          // a short lead (people of ~57 px, the dog ~34)
         s.frame = A.dog.walk[Math.floor(owner.dist / 9) & 3];
         s.x = X * p; s.flipX = owner.dir < 0;
       });
@@ -137,13 +137,16 @@ export function installStreet(engine, info, opts = {}, systems = {}) {
     });
   }
 
+  // (the junk of the near pavement right in front of the lens is the ground session's: src/world, layer 'suelo-fg190')
+
   // ---- steam drifting right past the lens (soft, out-of-focus plumes, blown sideways)
-  [[420, -205, 0.9], [1150, -240, 1.0], [-50, -225, 0.8]].forEach(([x, z, k]) =>
+  [[420, -205, 0.9], [1150, -240, 1.0], [-50, -225, 0.8], [780, -215, 0.85]].forEach(([x, z, k]) =>
     plumes.push(scene.addPlume({ x, y: -6, z, h: 220 * k, w: 70 * k, spread: 2.2, wind: 0.9, rise: 10, density: 0.22, kind: 'steam',
       color: [0.75, 0.8, 0.88], sheets: 1, soft: 1 })));
 
   let cpuMs = 0;
   scene.onUpdate((t) => {
+    t = Math.max(0, t);
     if (!enabled) return;
     const c0 = performance.now();
     for (const u of updates) u(t);

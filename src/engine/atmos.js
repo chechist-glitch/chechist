@@ -8,9 +8,9 @@
 //   shafts    ray-marched in-scattering of lights with volumetric > 0, shadowed by the caster planes (half res)
 //   fog       scene x transmittance + haze colour + glow + shafts  -> hdrA  (alpha = world depth)
 //   reflect   wet-ground reflections, exact per art layer           -> hdrB  (alpha = OPTICAL depth)
-//   forward   'add' / 'alpha' sprites, particles, rain              -> into hdrB
-//   lens      depth of field with bokeh (half-res gather)           \
-//   fg        foreground layers (z < FG_Z): lit apart, disc-blurred  > -> hdrA
+//   forward   'add' / 'alpha' sprites, particles (rain: after the lens, it blurs itself) -> into hdrB
+//   fg        foreground layers (z < FG_Z): lit apart                \
+//   lens      depth of field of a thin lens, by layers, with bokeh   > -> hdrA   (dof.js)
 //   bloom     soft-threshold pyramid                                /
 //   final     bloom, exposure, filmic curve, grade                                              > graded
 //   lens      cine lens (pitch, roll, fisheye: lens.js), chromatic aberration, vignette, grain    > canvas
@@ -20,32 +20,63 @@
 
 import { CAM_D, FG_Z } from '../constants.js';
 import { FULLSCREEN_VS } from './glx.js';
-import { SpriteList, DEBUG_VIEWS } from './renderer.js';
+import { SpriteList, DEBUG_VIEWS, lookReach, lookFalloff } from './renderer.js';
 import { SPRITE_VS } from './shaders/gbuffer.js';
 import {
   VOL_FS, VOL_BLUR_FS, PYR_DOWN_FS, PYR_UP_FS, FOG_FS, REFLECT_FS, FORWARD_FS, PARTICLE_VS, PARTICLE_FS, RAIN_VS, RAIN_FS, PLUME_VS, PLUME_FS, SPLASH_VS, SPLASH_FS,
-  DOF_DOWN_FS, DOF_GATHER_FS, FG_PACK_FS, FG_BLUR_FS, DOF_COMPOSITE_FS, FINAL_FS, LENS_FS, SHOW_FS,
+  FINAL_FS, LENS_FS, SHOW_FS,
 } from './shaders/atmos.js';
+import { installLens } from './dof.js';
+import { installLooks } from './looks.js';
+import { installReflections } from './ssr.js';
+
+/** Lottes' filmic curve x^a / (x^(a d) b + c) through (0.18, mid) and (white, 1): [a, d, b, c] for FINAL_FS. */
+function filmicCurve(a, d, white, mid) {
+  const mi = 0.18, ha = white ** a, had = white ** (a * d), ma = mi ** a, mad = mi ** (a * d);
+  const b = (-ma + ha * mid) / ((had - mad) * mid), c = (had * ma - ha * mad * mid) / ((had - mad) * mid);
+  return [a, d, b, c];
+}
 
 /** Defaults merged into engine.post (existing keys win). Lengths are in REFERENCE px (the 320 px tall frame). */
 export const POST_DEFAULTS = {
   /** master switch: false = the plain resolve of stage E1 */
   enabled: true,
-  /** bloom: strength, radiance where it starts (soft knee), gain of each coarser level (> 1 = wider halos) */
-  bloom: 0.5, bloomThreshold: 0.7, bloomKnee: 0.5, bloomSpread: 1.15,
+  /** bloom: strength, radiance where it starts (soft knee), gain of each coarser level (> 1 = wider halos). Look 3:
+   *  a higher threshold and coarse levels that fade (< 1): the glow stays around what is bright, no veil over all */
+  bloom: 0.5, bloomThreshold: 1.1, bloomKnee: 0.35, bloomSpread: 0.78,
+  /** LIGHT (look 3): the radius of the point and tube lights x lightReach (neon, windows, signs, fills), of the spots
+   *  x spotReach (lamps and headlamps: their cone makes the pool; in the lighting, the shafts and the lights of the
+   *  haze and the smoke), the
+   *  inverse-square core h = max(size, falloff x lightFalloff x radius) (smaller = a hot pool and a fast, physical
+   *  fall), its intensity x lightGain (the pools keep their heart); ambient x the scene's hemisphere ambient (base pass
+   *  and haze). 1, 1, 1, 1 = the light as before. */
+  lightReach: 0.72, spotReach: 1, lightFalloff: 0.5, lightGain: 1.5, ambient: 0.65,
+  /** tonemap: 0 = the ACES fit as before; 1 = filmic on the brightest channel (keeps the hue of neon and light, a
+   *  real toe for the blacks and a long shoulder for the highlights): toe contrast, shoulder, white point (scene
+   *  radiance that maps to white), mid grey out, how much of a plain per-channel curve is mixed in at the top */
+  /** CLAROSCURO, the RIM LIGHT of everything: gain of the light on the cut edge of the flat cards (people,
+   *  vehicles, props) and of every slice of the pixel volumes (facades, the kit's pieces, the player): a light behind
+   *  or beside a layer draws a line of light along its edge (shaders/gbuffer.js, lighting.js). 0 = off */
+  cut: 3,
+  /** THE VARNISH over the picture (shaders/atmos.js FINAL_FS): hairline scratches and smudges that only light up round
+   *  strong lights, a faint mirrored reflection of the street's glow. varnish = 0 turns it all off */
+  varnish: 1, varnishScratch: 1.6, varnishSmudge: 0.45, varnishReflect: 0.018,
+  tonemap: 1, toneContrast: 1.32, toneShoulder: 0.96, toneWhite: 9, toneMid: 0.2, toneDesat: 0.3,
   /** how much the haze glows with the light of the scene (0 = plain fog colour only) */
   scatter: 1.0,
   /** volumetric light: global strength, and how much drifting smoke texture the shafts show (0..1) */
   shafts: 0.6, shaftMax: 0.3, shaftNoise: 0.5,
   /** wet ground: reflection strength, roughness blur, how far ripples bend the image */
   reflections: 1.0, reflectionBlur: 1.0, ripple: 3,
-  /** lens: 0 = everything sharp. World depths focusNear..focusFar are perfectly sharp. dofNear / dofFar = blur
-   *  growth in front of / behind that zone, dofMaxNear / dofMaxFar = largest blur radius, bokeh = highlight boost */
-  dof: 1, focusNear: -34, focusFar: 64, dofNear: 14, dofFar: 5.5, dofMaxNear: 11, dofMaxFar: 4.2, bokeh: 0.5,
+  /** lens: 0 = everything sharp, else a multiplier of the aperture. Focus, f-number, format, bokeh: LENS_DEFAULTS
+   *  in dof.js (focusZ, fStop, focalLength, sensor, ...) */
+  dof: 1,
+  /** glints: tiny strong highlights of glossy surfaces for every light (shaders/lighting.js), 0 = off */
+  glints: 1,
   /** finishing: vignette 0..1, grain amplitude, chromatic aberration at the corners, saturation, contrast */
   vignette: 0.4, grain: 0.03, chroma: 0.45, saturation: 1.06, contrast: 1.05,
   /** split toning (added in display space) and the colour of the lifted blacks */
-  shadowTint: [-0.012, 0.004, 0.022], highTint: [0.018, 0.006, -0.018], lift: [0.01, 0.014, 0.022],
+  shadowTint: [-0.010, 0.003, 0.016], highTint: [0.018, 0.006, -0.018], lift: [0.002, 0.003, 0.006],
   /** rain: drops at intensity 1, fall speed (world px / s), exposure time of a streak (s), brightness */
   rainDrops: 5200, rainSpeed: 560, rainStreak: 0.034, rainBrightness: 0.5,
   /** smoke / steam plumes (scene.addPlume): opacity, how much the light of the scene around them colours them,
@@ -64,9 +95,6 @@ export const POST_DEFAULTS = {
    *  between layers (0..1) and its radius (ref px), emissive bleed into the haze, drifting fog banks, grading LUT
    *  mix (0..1, engine.setLut(fn) changes it), film-like grain distribution (0 / 1) */
   specModel: 0, layerAO: 0, layerAORadius: 3, bleed: 0, fogNoise: 0, lut: 0, filmGrain: 0,
-  /** bokeh 2 (0 = as before): rim + extra highlight gain of the discs of the lens blur; highlight gain of the
-   *  discs of the blurred foreground layers */
-  bokehRim: 0, fgBokeh: 0,
 };
 
 /**
@@ -222,12 +250,17 @@ function createParticles(scene) {
   /** Write the instance data (far to near) into `out` (12 floats each); returns the number of instances. */
   function fill(out) {
     for (let i = 0; i < count; i++) order[i] = i;
-    for (let i = 1; i < count; i++) {           // insertion sort, far first (the order barely changes between frames)
+    // insertion sort, far first (the order barely changes between frames); when a burst of new particles makes it
+    // costly (a blast: hundreds at once), a full sort instead
+    let moves = 0;
+    const limit = count * 12;
+    for (let i = 1; i < count && moves < limit; i++) {
       const v = order[i], z = d[v * PF + 2];
       let j = i - 1;
-      while (j >= 0 && d[order[j] * PF + 2] < z) { order[j + 1] = order[j]; j--; }
+      while (j >= 0 && d[order[j] * PF + 2] < z) { order[j + 1] = order[j]; j--; moves++; }
       order[j + 1] = v;
     }
+    if (moves >= limit) order.subarray(0, count).sort((a, b) => d[b * PF + 2] - d[a * PF + 2]);
     for (let i = 0; i < count; i++) {
       const o = order[i] * PF, q = i * 12;
       const t = d[o + 5] / d[o + 6];
@@ -257,7 +290,10 @@ export function installAtmosphere(engine) {
   }
   for (const k in FOG_DEFAULTS) if (scene.fog[k] === undefined) scene.fog[k] = FOG_DEFAULTS[k];
   for (const v of VIEWS) if (!DEBUG_VIEWS.includes(v)) DEBUG_VIEWS.push(v);
-  r.foregroundInGBuffer = false;          // foreground layers (z < FG_Z) are lit apart and disc-blurred, see stageForeground
+  r.foregroundInGBuffer = false;
+  /** extra forward passes (src/destruct/smoke.js): fn(ctx) after the particles and plumes, into the lit HDR target */
+  r.forwardHooks = r.forwardHooks || [];
+  const hookCtx = { gl, glx, F: r.frame, r, setFog: (p) => setFog(p), setPLights: (p) => setPLights(p), setDof: (p) => setDof(p) };          // foreground layers (z < FG_Z) are lit apart and disc-blurred, see stageForeground
 
   // ------------------------------------------------------------------------------------------------ particles
   const particles = createParticles(scene);
@@ -285,16 +321,13 @@ export function installAtmosphere(engine) {
   r.addTarget('graded', HDR);                // display-space picture before the cine lens
   r.addTarget('vol', HDR, 0.5);
   r.addTarget('vol2', [{ format: 'rgba16f', filter: 'nearest' }], 0.5);
-  r.addTarget('dofIn', HDR, 0.5);
-  r.addTarget('dofOut', HDR, 0.5);
   r.addTarget('gbufferFg', [
     { format: 'rgba8', filter: 'nearest' }, { format: 'rgba16f', filter: 'nearest' },
     { format: 'rgba8', filter: 'nearest' }, { format: 'rgba16f', filter: 'nearest' },
   ], 0.5);
   r.addTarget('fgHDR', HDR, 0.5);
-  r.addTarget('fgPack', [{ format: 'rgba16f', filter: 'nearest' }, { format: 'r16f', filter: 'nearest' }], 0.5);
-  r.addTarget('fgBlur', HDR, 0.25);
-  r.addTarget('fgBlur2', HDR, 0.25);
+  const lensStage = installLens(engine);
+  const tracedReflections = installReflections(engine);   // ssr.js: glass, metal, car paint ... (the ground: below)
   const pyramid = (name, n) => {
     const a = [];
     for (let i = 0; i < n; i++) a.push(r.addTarget(name + i, HDR, 0.5 / (1 << i)));
@@ -324,6 +357,7 @@ export function installAtmosphere(engine) {
   }
   /** Replace the grading function of the LUT: fn(r, g, b) -> [r, g, b], display space 0..1 (rebuilt once). */
   engine.setLut = (fn) => { lutFn = fn || defaultGrade; if (lutTex) buildLut(); };
+  installLooks(engine);                         // looks.js: the image filters as presets (default 'cine')
 
   // ------------------------------------------------------------------------------------------------- programs
   let P = null;
@@ -337,16 +371,11 @@ export function installAtmosphere(engine) {
     p.up = fs('atmUp', PYR_UP_FS, { u_src: 0 });
     p.fog = fs('atmFog', FOG_FS, { u_scene: 0, u_g3: 3, u_vol: 4, u_glow: 5 });
     p.reflect = fs('atmReflect', REFLECT_FS, { u_scene: 0, u_g2: 2, u_g3: 3 });
-    p.dofDown = fs('atmDofDown', DOF_DOWN_FS, { u_src: 0 });
-    p.dofGather = fs('atmDofGather', DOF_GATHER_FS, { u_src: 0 });
-    p.fgPack = fs('atmFgPack', FG_PACK_FS, { u_color: 0, u_g0: 1, u_g3: 2 });
-    p.fgBlur = fs('atmFgBlur', FG_BLUR_FS, { u_color: 0, u_coc: 1 });
-    p.dofComp = fs('atmDofComp', DOF_COMPOSITE_FS, { u_sharp: 0, u_blur: 1, u_fg: 2 });
     p.final = fs('atmFinal', FINAL_FS, { u_scene: 0, u_bloom: 1, u_lut: 2 });
     p.lensOut = fs('atmLens', LENS_FS, { u_src: 0 });
     p.show = fs('atmShow', SHOW_FS, { u_src: 0 });
     p.forward = glx.program('atmForward', SPRITE_VS, FORWARD_FS);
-    p.forward.use().samplers({ u_albedo: 0, u_emissive: 2, u_g3: 3 });
+    p.forward.use().samplers({ u_albedo: 0, u_emissive: 2, u_g3: 3, u_inst: 7 });   // u_inst: spritelist.js (upload binds it)
     p.particle = glx.program('atmParticle', PARTICLE_VS, PARTICLE_FS);
     p.particle.use().samplers({ u_g3: 3 });
     p.rain = glx.program('atmRain', RAIN_VS, RAIN_FS);
@@ -402,19 +431,15 @@ export function installAtmosphere(engine) {
     p.f4('u_fog', fog.density, fog.heightFalloff, fog.start, fog.max);
     p.f3('u_fogColor', fogColor[0], fogColor[1], fogColor[2]);
   }
-  function setDof(p) {
-    const on = post.dof > 0 && engine.quality.dof !== false;
-    p.f4('u_dof', post.focusNear, post.focusFar, on ? post.dofNear * post.dof : 0, on ? post.dofFar * post.dof : 0);
-    p.f2('u_dofMax', post.dofMaxNear, post.dofMaxFar);
-  }
+  const setDof = lensStage.setCoc;
   function setLight(p, L, shadows) {
     const k = L.driver ? L.intensity * L.driver.value : L.intensity;
     const type = L.type === 'spot' ? 1 : (L.type === 'tube' ? 2 : 0);
-    p.f4('u_lpos', L.x, L.y, L.z, L.radius);
+    p.f4('u_lpos', L.x, L.y, L.z, L.radius * lookReach(L, post));
     p.f4('u_lpos2', L.x2, L.y2, L.z2, type);
     p.f4('u_lcolor', L.color[0] * k, L.color[1] * k, L.color[2] * k, Math.max(L.size, 0.01));
     const dl = Math.sqrt(L.dirX * L.dirX + L.dirY * L.dirY + L.dirZ * L.dirZ) || 1;
-    p.f4('u_ldir', L.dirX / dl, L.dirY / dl, L.dirZ / dl, Math.max(L.size, L.falloff * L.radius, 1));
+    p.f4('u_ldir', L.dirX / dl, L.dirY / dl, L.dirZ / dl, Math.max(L.size, L.falloff * lookFalloff(L, post) * L.radius * lookReach(L, post), 1));
     const outer = Math.cos(Math.min(L.angle, 3.1));
     const inner = Math.cos(Math.min(L.angle, 3.1) * (1 - Math.min(Math.max(L.softness, 0.02), 1)));
     p.f4('u_lcone', outer, Math.max(inner, outer + 1e-4), L.castShadow && shadows ? 1 : 0, 0);
@@ -434,21 +459,21 @@ export function installAtmosphere(engine) {
     plN = Math.min(8, plPick.length);
     for (let i = 0; i < plN; i++) {
       const L = plPick[i], k = L.driver ? L.intensity * L.driver.value : L.intensity, o = i * 4;
-      let x = L.x, y = L.y, z = L.z, rad = L.radius;
+      let x = L.x, y = L.y, z = L.z, rad = L.radius * lookReach(L, post);
       if (L.type === 'tube') {
         x = (L.x + L.x2) * 0.5; y = (L.y + L.y2) * 0.5; z = (L.z + L.z2) * 0.5;
         rad += 0.5 * Math.hypot(L.x2 - L.x, L.y2 - L.y, L.z2 - L.z);
       }
       plPos[o] = x; plPos[o + 1] = y; plPos[o + 2] = z; plPos[o + 3] = rad;
       plCol[o] = L.color[0] * k; plCol[o + 1] = L.color[1] * k; plCol[o + 2] = L.color[2] * k;
-      plCol[o + 3] = Math.max(L.size, L.falloff * L.radius, 1);
+      plCol[o + 3] = Math.max(L.size, L.falloff * lookFalloff(L, post) * L.radius * lookReach(L, post), 1);
       const dl = Math.hypot(L.dirX, L.dirY, L.dirZ) || 1;
       plDir[o] = L.dirX / dl; plDir[o + 1] = L.dirY / dl; plDir[o + 2] = L.dirZ / dl; plDir[o + 3] = L.type === 'spot' ? 1 : 0;
       const outer = Math.cos(Math.min(L.angle, 3.1));
       plCone[o] = outer; plCone[o + 1] = Math.max(Math.cos(Math.min(L.angle, 3.1) * (1 - Math.min(Math.max(L.softness, 0.02), 1))), outer + 1e-4);
     }
     const a = scene.ambient;
-    for (let i = 0; i < 3; i++) ambient[i] = (a.sky[i] + a.ground[i]) * 0.5;
+    for (let i = 0; i < 3; i++) ambient[i] = (a.sky[i] + a.ground[i]) * 0.5 * (post.ambient === undefined ? 1 : post.ambient);
   }
   function setPLights(p) {
     p.fv('u_plPos', 4, plPos); p.fv('u_plCol', 4, plCol); p.fv('u_plDir', 4, plDir); p.fv('u_plCone', 4, plCone);
@@ -576,6 +601,7 @@ export function installAtmosphere(engine) {
     p.i1('u_layerN', n);
     const maxLod = Math.max(0, Math.floor(Math.log2(Math.max(F.w, F.h))) - 3);
     p.f4('u_refl', post.reflections, post.reflectionBlur, post.ripple, Math.min(maxLod, 5));
+    p.f1('u_glint', post.glints || 0);
     glx.drawFullscreen();
   }
 
@@ -617,6 +643,8 @@ export function installAtmosphere(engine) {
       r.setFrameUniforms(p);
       setFog(p);
       setPLights(p);
+      setDof(p);
+      lensStage.setPointBokeh(p);
       gl.bindVertexArray(partVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, partVbo);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, instData, 0, n * 12);
@@ -626,22 +654,18 @@ export function installAtmosphere(engine) {
 
     drawPlumes();
 
+    // forward passes of other systems (src/destruct/smoke.js), with the state of this stage
+    if (r.forwardHooks.length) {
+      Object.assign(hookCtx, { glowTex: glowPyr[0].tex[0], glowNorm: glowNormFrame, shaftsTex: T.vol2.tex[0], depthTex: T.gbuffer.tex[3], target: T.hdrB });
+      for (const fn of r.forwardHooks) fn(hookCtx);
+      glx.bindTarget(T.hdrB);
+      gl.enable(gl.BLEND);
+      gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    }
+
     // rain
     const rain = scene.rain;
-    const drops = Math.min(20000, Math.round((rain.intensity || 0) * post.rainDrops));
-    if (drops > 0) {
-      const p = P.rain.use();
-      r.setFrameUniforms(p);
-      setFog(p);
-      setDof(p);
-      setPLights(p);
-      p.f4('u_rain', post.rainSpeed, rain.wind || 0, post.rainStreak, post.rainBrightness);
-      p.f4('u_rainBox', -300, 560, -10, 0);
-      gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE);
-      gl.bindVertexArray(emptyVao);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, drops);
-      glx.drawCalls++;
-    }
+    // (the drops are drawn after the lens: drawRain)
     // splashes on the ground
     const nSplash = Math.min(8000, Math.round((rain.intensity || 0) * (post.splashes || 0)));
     if (nSplash > 0) {
@@ -660,9 +684,35 @@ export function installAtmosphere(engine) {
     gl.disable(gl.BLEND);
   }
 
+  /** Rain over target t: every streak blurs itself with the circle of confusion of its depth (RAIN_VS). */
+  function drawRain(t) {
+    const rain = scene.rain;
+    const drops = Math.min(20000, Math.round((rain.intensity || 0) * post.rainDrops));
+    if (!(drops > 0)) return;
+    glx.bindTarget(t);
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    const p = P.rain.use();
+    r.setFrameUniforms(p);
+    setFog(p);
+    setDof(p);
+    setPLights(p);
+    glx.bindTex(3, T.gbuffer.tex[3]);
+    p.f4('u_rain', post.rainSpeed, rain.wind || 0, post.rainStreak, post.rainBrightness);
+    p.f4('u_rainBox', -300, 560, -10, 0);
+    gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE);
+    gl.bindVertexArray(emptyVao);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, drops);
+    glx.drawCalls++;
+    gl.bindVertexArray(null);
+    gl.disable(gl.BLEND);
+  }
+
   // plumes: far to near, culled against the frame, one instanced draw
   const plOrder = [];
   let glowNormFrame = 1;
+  // out of focus: blur radius against the width of the plume on screen (the lens softens the smoke by itself)
+  const plumeSoft = (pl, z) => Math.abs(engine.lens.cocRef(z)) * (CAM_D + z) / (CAM_D * Math.max(pl.w, 1)) * 2.5;
   function drawPlumes() {
     const list = scene.plumes;
     if (!list.length || !(post.plumes > 0)) return;
@@ -692,7 +742,7 @@ export function installAtmosphere(engine) {
       plumeData[o] = pl.x; plumeData[o + 1] = pl.y; plumeData[o + 2] = z; plumeData[o + 3] = pl.h;
       plumeData[o + 4] = pl.w; plumeData[o + 5] = pl.spread; plumeData[o + 6] = pl.wind; plumeData[o + 7] = pl.density / Math.sqrt(Math.max(1, pl.sheets | 0));
       plumeData[o + 8] = pl.color[0]; plumeData[o + 9] = pl.color[1]; plumeData[o + 10] = pl.color[2]; plumeData[o + 11] = (pl.seed + k * 0.381966) % 1;
-      plumeData[o + 12] = pl.rise; plumeData[o + 13] = (pl.kind === 'smoke' ? 1 : 0) + 2 * Math.round(Math.max(0, Math.min(1, pl.soft || 0)) * 8); plumeData[o + 14] = pl.lit ? 1 : 0; plumeData[o + 15] = pl.alpha;
+      plumeData[o + 12] = pl.rise; plumeData[o + 13] = (pl.kind === 'smoke' ? 1 : 0) + 2 * Math.round(Math.max(0, Math.min(1, Math.max(pl.soft || 0, plumeSoft(pl, z)))) * 8); plumeData[o + 14] = pl.lit ? 1 : 0; plumeData[o + 15] = pl.alpha;
     }
     const p = P.plume.use();
     r.setFrameUniforms(p);
@@ -717,7 +767,7 @@ export function installAtmosphere(engine) {
   const passG = r.passes.find((p) => p.name === 'gbuffer').run;
   const passL = r.passes.find((p) => p.name === 'lighting').run;
 
-  /** Foreground layers: their own small G-buffer, the normal lighting passes, then a disc blur. */
+  /** Foreground layers: their own small G-buffer and the normal lighting passes (the lens blurs them, dof.js). */
   function stageForeground() {
     fgList.begin();
     const dr = scene._drawables;
@@ -725,7 +775,7 @@ export function installAtmosphere(engine) {
       const d = dr[i];
       if (d._kind === 0 && d.visible && d.z < FG_Z) fgList.addLayer(d, F, 1, 0, T.gbufferFg.h / (2 * F.halfH));
     }
-    if (!fgList.count) return null;
+    if (!fgList.count) return false;
     fgList.upload();
 
     const L = r.lists, st = engine.stats;
@@ -743,77 +793,7 @@ export function installAtmosphere(engine) {
 
     gl.disable(gl.SCISSOR_TEST);
     gl.disable(gl.BLEND);
-    let p = P.fgPack.use();
-    glx.bindTarget(T.fgPack);
-    r.setFrameUniforms(p, T.fgPack.w, T.fgPack.h);
-    setDof(p);
-    p.f1('u_pxq', F.pxPerRef * 0.25);
-    glx.bindTex(0, T.fgHDR.tex[0]);
-    glx.bindTex(1, T.gbufferFg.tex[0]);
-    glx.bindTex(2, T.gbufferFg.tex[3]);
-    glx.drawFullscreen();
-    if (!(post.dof > 0) || engine.quality.dof === false) return T.fgPack.tex[0];
-
-    p = P.fgBlur.use();
-    glx.bindTarget(T.fgBlur);
-    glx.bindTex(0, T.fgPack.tex[0]);
-    glx.bindTex(1, T.fgPack.tex[1]);
-    p.f4('u_g', Math.max(post.dofMaxNear * F.pxPerRef * 0.25, 1), engine.quality.fgTaps || 72, post.fgBokeh || 0, 0);
-    glx.drawFullscreen();
-
-    p = P.up.use();                       // a small tent pass hides the sampling pattern
-    glx.bindTarget(T.fgBlur2);
-    glx.bindTex(0, T.fgBlur.tex[0]);
-    p.f2('u_texel', 1 / T.fgBlur.w, 1 / T.fgBlur.h);
-    p.f1('u_gain', 1);
-    glx.drawFullscreen();
-    return T.fgBlur2.tex[0];
-  }
-
-  function stageLens(fgTex) {
-    const dofOn = post.dof > 0 && engine.quality.dof !== false;
-    gl.disable(gl.BLEND);
-    gl.disable(gl.SCISSOR_TEST);
-    let p;
-    if (dofOn) {
-      p = P.dofDown.use();
-      glx.bindTarget(T.dofIn);
-      r.setFrameUniforms(p, T.dofIn.w, T.dofIn.h);
-      setDof(p);
-      p.f1('u_pxh', F.pxPerRef * 0.5);
-      glx.bindTex(0, T.hdrB.tex[0]);
-      glx.drawFullscreen();
-
-      p = P.dofGather.use();
-      glx.bindTarget(T.dofOut);
-      glx.bindTex(0, T.dofIn.tex[0]);
-      p.f2('u_texel', 1 / T.dofIn.w, 1 / T.dofIn.h);
-      // largest blur the main scene can show: the far limit, or the near blur at the first foreground depth
-      const nearAtFg = Math.min(post.dofMaxNear, Math.max(post.focusNear - FG_Z, 0) / Math.max(CAM_D + FG_Z, 1) * post.dofNear * post.dof);
-      const maxR = Math.max(Math.max(post.dofMaxFar, nearAtFg) * F.pxPerRef * 0.5, 1.5);
-      const taps = engine.quality.dofTaps || 56;
-      p.f4('u_g', maxR, Math.max(maxR * maxR / (2 * taps), 0.3), post.bokeh, post.bokehRim || 0);
-      glx.drawFullscreen();
-      if (post.bokehRim > 0) {
-        // bokeh 2: a tent pass hides the sampling grain of the brighter discs (into dofIn, free by now)
-        p = P.up.use();
-        glx.bindTarget(T.dofIn);
-        glx.bindTex(0, T.dofOut.tex[0]);
-        p.f2('u_texel', 1 / T.dofOut.w, 1 / T.dofOut.h);
-        p.f1('u_gain', 1);
-        glx.drawFullscreen();
-      }
-    }
-    const blurTex = dofOn && post.bokehRim > 0 ? T.dofIn.tex[0] : T.dofOut.tex[0];
-    p = P.dofComp.use();
-    glx.bindTarget(T.hdrA);
-    r.setFrameUniforms(p);
-    setDof(p);
-    glx.bindTex(0, T.hdrB.tex[0]);
-    glx.bindTex(1, blurTex);
-    glx.bindTex(2, fgTex || blurTex);
-    p.f4('u_k', F.pxPerRef, fgTex ? 1 : 0, dofOn ? 1 : 0, 0);
-    glx.drawFullscreen();
+    return true;
   }
 
   function show(tex, gain, coc) {
@@ -832,6 +812,7 @@ export function installAtmosphere(engine) {
     programs();
     const view = engine.debugView;
     const ex = post.exposure;
+    lensStage.update();
     pickLights();
 
     const glowNorm = buildPyramid(glowPyr, glowPyr.length, T.sceneHDR.tex[0], F.w, F.h, null, 1.7);
@@ -842,12 +823,13 @@ export function installAtmosphere(engine) {
     stageFog(glowNorm);
     if (view === 'haze') return show(T.hdrA.tex[0], ex, false);
     stageReflect();
+    tracedReflections.run();
     if (view === 'reflect') return show(T.hdrB.tex[0], ex, false);
     stageForward(F.time);
     if (view === 'coc') return show(T.hdrB.tex[0], ex, true);
-    const fgTex = stageForeground();
-    if (view === 'fg') return show(fgTex || T.vol.tex[0], ex, false);
-    stageLens(fgTex);
+    const hasFg = stageForeground();
+    if (view === 'fg') return show(hasFg ? T.fgHDR.tex[0] : T.vol.tex[0], ex, false);
+    lensStage.run(hasFg, drawRain);
 
     const levels = Math.min(bloomPyr.length, Math.max(2, engine.quality.bloomLevels | 0 || 6));
     const bloomNorm = post.bloom > 0
@@ -857,12 +839,17 @@ export function installAtmosphere(engine) {
 
     gl.disable(gl.BLEND);
     gl.disable(gl.SCISSOR_TEST);
+    const halo = +post.halation || 0;
+    if (halo > 0) T.hdrA.generateMips();          // the halo of the halation reads a coarser level of the picture
     let p = P.final.use();
     glx.bindTarget(T.graded);
     r.setFrameUniforms(p);
     glx.bindTex(0, T.hdrA.tex[0]);
     glx.bindTex(1, bloomPyr[0].tex[0]);
-    p.f4('u_tone', ex, post.bloom * bloomNorm, 0, 0);
+    p.f4('u_tone', ex, post.bloom * bloomNorm, post.tonemap || 0, post.toneDesat || 0);
+    p.f4('u_curve', ...filmicCurve(post.toneContrast || 1.32, post.toneShoulder || 0.96, post.toneWhite || 9, post.toneMid || 0.2));
+    const vk = post.varnish === undefined ? 0 : post.varnish;
+    p.f4('u_varnish', (post.varnishScratch || 0) * vk, (post.varnishSmudge || 0) * vk, (post.varnishReflect || 0) * vk, 0);
     p.f4('u_lens', 0, post.saturation, post.contrast, 0);
     p.v3('u_shadowTint', post.shadowTint);
     p.v3('u_highTint', post.highTint);
@@ -870,19 +857,28 @@ export function installAtmosphere(engine) {
     if (post.lut > 0 && !lutTex) buildLut();
     if (lutTex) glx.bindTex(2, lutTex);
     p.f1('u_lutMix', lutTex ? Math.min(1, post.lut || 0) : 0);
+    p.f4('u_halo', halo, +post.halationThreshold || 1.8, +post.halationLevel || 2.5, 0);
+    p.v3('u_haloTint', post.halationTint || [1, 0.3, 0.12]);
     glx.drawFullscreen();
 
     // the cine lens (lens.js): screen pixel -> graded internal picture, then aberration, vignette, grain
-    const L = F.lens, w0 = F.halfW * F.outW / F.w, h0 = F.halfH * F.outH / F.h;
-    p = P.lensOut.use();
+    const br = engine.lens.breath;                 // focus breathing: the picture grows a little focusing closer
+    const L = F.lens, w0 = F.halfW * F.outW / F.w / br, h0 = F.halfH * F.outH / F.h / br;
+    // upscale.js: to the canvas's own pixels (RCAS here, EASU as the lens's filter) when the picture is smaller
+    const up = r.upscale, src = up ? up.sharpen(T.graded) : T.graded;
+    p = ((up && up.lensProgram()) || P.lensOut).use();
     glx.bindTarget(null);
-    glx.bindTex(0, T.graded.tex[0]);
+    glx.bindTex(0, src.tex[0]);
     p.f4('u_lq', w0, h0, L ? L.fit : 1, L ? L.k2 : 0);
     p.f4('u_lr', L ? L.cr : 1, L ? L.sr : 0, L ? L.cp : 1, L ? L.sp : 0);
+    p.f4('u_ly', L && L.cy !== undefined ? L.cy : 1, L && L.sy !== undefined ? L.sy : 0, 0, 0);
     p.f4('u_ls', L ? L.shiftOut : F.shiftY, F.shiftY, CAM_D, L && L.on ? 1 : 0);
     p.f4('u_li', 1 / (2 * F.halfW), 1 / (2 * F.halfH), F.w, F.h);
     p.f4('u_fin', post.vignette, post.grain, post.chroma * F.pxPerRef, (F.time * 7.31) % 1);
     p.f1('u_lens2', post.filmGrain || 0);
+    const hz = post.heat;                          // heat haze round one screen point (game/weapon.js)
+    p.f4('u_heat', hz ? hz[0] : 0, hz ? hz[1] : 0, hz ? hz[2] : 1, hz ? hz[3] : 0);
+    p.f1('u_heatT', F.time || 0);
     glx.drawFullscreen();
     return undefined;
   }

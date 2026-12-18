@@ -19,7 +19,7 @@
 import { Surface, mulberry32, mix, ramp, mat, parse } from '../pix.js';
 import { PAL, GLOSS, NEON } from '../palette.js';
 import { setRelief, RELIEF_SCALE } from '../spritedata.js';
-import { FONT_SMALL, FONT_TALL, layoutText, glyphOf, measureText } from '../font.js';
+import { FONT_SMALL, FONT_TALL, layoutText, glyphOf, measureText, vertChar } from '../font.js';
 import { parallax } from '../../constants.js';
 
 // ---------------------------------------------------------------------------------------------------------
@@ -376,6 +376,11 @@ export class Slab {
    */
   done(o = {}) {
     const p = { name: this.name, sprite: finish(this.s, o), w: this.w, h: this.h, ax: this.ax, ay: this.ay, casts: this.casts };
+    // the joint map of its walls (bond.js), on the piece and on its SpriteData
+    if (this.s.bonds && this.s.bonds.length) {
+      p.bonds = p.sprite.bonds = this.s.bonds;
+      p.bond = p.sprite.bond = this.s.bonds.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a));
+    }
     if (this.parts.length) p.parts = this.parts.slice().sort((a, b) => b.dz - a.dz);
     if (this.lights.length) p.lights = this.lights;
     if (this.fx.length) p.fx = this.fx;
@@ -621,7 +626,7 @@ export function textSize(str, font, o = {}) {
     let w = 0;
     let h = 0;
     for (const ch of Array.from(String(str))) {
-      const g = glyphOf(font, ch);
+      const g = glyphOf(font, vertChar(ch));
       if (g.w > w) w = g.w;
       h += font.cap + gap + (g.y0 < 0 ? -g.y0 : 0);
     }

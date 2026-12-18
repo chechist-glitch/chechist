@@ -28,9 +28,9 @@ export function installRain(engine, info, opts = {}) {
   for (const [X, w, h] of STALLS) {
     for (const k of [-0.5, -0.2, 0.15, 0.5]) drip(X + k * (w - 4), h - 30, -9, k === -0.5 || k === 0.5 ? 3.2 : 1.4);
   }
-  // bus shelter roof, festoon cables over the street
-  drip(1560, 96, 10, 2.5); drip(1640, 96, 10, 2.5);
-  for (const x of [80, 260, 540, 700, 960, 1180]) drip(x, 205 + (x % 5) * 3, 4, 0.8);
+  // the festoon cables over the street (wiresNear of the market, y 205 .. 220) and the edges of the shop canopies
+  for (const x of [80, 260, 540, 700, 960, 1180, 1380]) drip(x, 205 + (x % 5) * 3, 4, 0.8);
+  for (const sh of (info && info.shops) || []) drip(sh.x0 + 4, Math.min(sh.openH || 80, 88) + 4, 30, 1.6);
 
   function apply(on) {
     scene.rain.intensity = on ? LOOK.intensity : before.intensity;

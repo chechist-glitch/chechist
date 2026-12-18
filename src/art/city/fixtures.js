@@ -2,14 +2,78 @@
 // things that are bolted to walls (pipes, conduits, boxes, vents, cameras, lamps, posters). Everything here
 // draws into a Surface that already holds a wall; coordinates are surface px (top-left origin, +y down).
 
-import { Surface, mix } from '../pix.js';
+import { Surface, mix, hash2 } from '../pix.js';
 import { PAL, GLOSS } from '../palette.js';
-import { FONT_TINY } from '../font.js';
+import { FONT_TINY, toGlyphs } from '../font.js';
 import { M, LV, LIGHT, GLOWS, Rng, led, plate, revolve } from './core.js';
 
 // ---------------------------------------------------------------------------------------------------------
 // Weathering - colour only
 // ---------------------------------------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------------------------------------
+// Light on walls: emission ADDED (max) to the opaque texels, in a grain that thins out with the distance,
+// so the wall's own texture shows through it and nothing already glowing (a sign, a lit window) is dimmed
+// ---------------------------------------------------------------------------------------------------------
+
+const rgbOf = (hex) => { const c = parseInt(hex.slice(1), 16); return [(c >> 16) & 255, (c >> 8) & 255, c & 255]; };
+function addGlow(s, px, py, rgb, v) {
+  const i = py * s.w + px;
+  if (!s.albedo[i * 4 + 3] || hash2(px, py, 71) >= v * 2.6) return;           // a random grain, like light on a rough wall
+  const q = i * 3, E = s.emissive;
+  E[q] = Math.max(E[q], Math.round(rgb[0] * v)); E[q + 1] = Math.max(E[q + 1], Math.round(rgb[1] * v)); E[q + 2] = Math.max(E[q + 2], Math.round(rgb[2] * v));
+}
+
+/**
+ * The light of a lit window on the wall round it: a halo round the opening x, y, w, h, the light falling further
+ * under the sill. Never inside the opening.
+ * @param {Surface} s @param {number} x @param {number} y @param {number} w @param {number} h
+ * @param {string} hex  colour of the light (an entry of a GLOWS ramp) @param {{r?: number, k?: number}} [o]
+ *        r: reach in px (default 9); k: strength at the frame (default 0.3)
+ */
+export function windowSpill(s, x, y, w, h, hex, o = {}) {
+  const R = o.r || 9, K = o.k === undefined ? 0.3 : o.k, rgb = rgbOf(hex);
+  const x0 = Math.max(0, x - R), x1 = Math.min(s.w, x + w + R), y0 = Math.max(0, y - R), y1 = Math.min(s.h, y + h + Math.round(R * 2.2));
+  for (let py = y0; py < y1; py++) for (let px = x0; px < x1; px++) {
+    if (px >= x && px < x + w && py >= y && py < y + h) continue;
+    const dx = Math.max(x - px, 0, px - (x + w - 1)), dy = py < y ? (y - py) * 1.4 : py >= y + h ? (py - y - h + 1) / 2.2 : 0;
+    const f = 1 - Math.hypot(dx, dy) / R;
+    if (f > 0) addGlow(s, px, py, rgb, K * f * f);
+  }
+  return s;
+}
+
+/**
+ * A pool of light round (cx, cy), rx x ry, strongest at its centre: a lamp in a room seen through a window.
+ * @param {Surface} s @param {number} cx @param {number} cy @param {number} rx @param {number} ry @param {string} hex
+ * @param {number} k  strength at the centre @param {number[]} [clip]  [x, y, w, h]: only inside it
+ */
+export function poolGlow(s, cx, cy, rx, ry, hex, k, clip = null) {
+  const rgb = rgbOf(hex), c = clip || [0, 0, s.w, s.h];
+  const x0 = Math.max(0, c[0], Math.floor(cx - rx)), x1 = Math.min(s.w, c[0] + c[2], Math.ceil(cx + rx));
+  const y0 = Math.max(0, c[1], Math.floor(cy - ry)), y1 = Math.min(s.h, c[1] + c[3], Math.ceil(cy + ry));
+  for (let py = y0; py < y1; py++) for (let px = x0; px < x1; px++) {
+    const f = 1 - Math.hypot((px - cx) / Math.max(1, rx), (py - cy) / Math.max(1, ry));
+    if (f > 0) addGlow(s, px, py, rgb, k * f);
+  }
+  return s;
+}
+
+/**
+ * A wash of coloured light over a rectangle, strongest on the side it comes from ('left' | 'right' | 'up' |
+ * 'down' = from below), falling off with the square of the distance.
+ * @param {Surface} s @param {number} x @param {number} y @param {number} w @param {number} h
+ * @param {string} hex @param {number} k  strength on that side @param {string} [from]
+ */
+export function washGlow(s, x, y, w, h, hex, k, from = 'left') {
+  const rgb = rgbOf(hex), x0 = Math.max(0, x), x1 = Math.min(s.w, x + w), y0 = Math.max(0, y), y1 = Math.min(s.h, y + h);
+  for (let py = y0; py < y1; py++) for (let px = x0; px < x1; px++) {
+    const t = from === 'left' ? (px - x) / w : from === 'right' ? (x + w - 1 - px) / w : from === 'up' ? (py - y) / h : (y + h - 1 - py) / h;
+    const f = 1 - t;
+    if (f > 0) addGlow(s, px, py, rgb, k * f * f);
+  }
+  return s;
+}
 
 /**
  * Big soft patches of dirt and of slightly cleaner wall: calm clusters, never per-pixel noise.
@@ -79,7 +143,7 @@ export function brickPatch(s, cx, cy, rx, ry, seed, R, level = LV.wall - 1) {
   return s;
 }
 
-const POSTER_WORDS = ['SE BUSCA', 'HUELGA', 'CIRCO', 'VOTA', 'OFERTA', 'FIESTA', 'CLASES', 'SE VENDE', 'MUDANZAS', 'GATO PERDIDO', 'LUCHA', 'ALQUILO', 'BAILE', 'HOY', 'LIBRE', 'COMPRO', 'TARDE', 'VEN'];
+const POSTER_WORDS = [toGlyphs('SE BUSCA'), 'スト', toGlyphs('CIRCO'), toGlyphs('VOTA'), toGlyphs('OFERTA'), toGlyphs('FIESTA'), toGlyphs('CLASES'), 'ウリ', toGlyphs('MUDANZAS'), 'ネコ', toGlyphs('LUCHA'), 'カシ', toGlyphs('BAILE'), toGlyphs('HOY'), toGlyphs('LIBRE'), 'カイ', toGlyphs('TARDE'), toGlyphs('VEN')];
 
 /**
  * One pasted paper poster with a tiny layout (header, picture, text lines, tear-off tabs), wrinkles and a

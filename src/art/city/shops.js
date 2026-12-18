@@ -15,12 +15,13 @@
 
 import { mix } from '../pix.js';
 import { PAL, GLOSS } from '../palette.js';
-import { FONT_TINY, FONT_SMALL } from '../font.js';
+import { FONT_TINY, FONT_SMALL, toGlyphs } from '../font.js';
 import { M, LV, LIGHT, GLOWS, DZ_FLUSH, DZ_CLEAR, Rng, Slab, glow, dim, edges, led, neonText, tube } from './core.js';
 import { paintDoor, paintShutter } from './windows.js';
 import { poster, graffiti, numberPlate, intercom } from './fixtures.js';
 import { makeNeonSign, makeOpenNeon, makeLightbox, makeLedTicker, makePharmacyCross, makeSmallSign, makeArrowSign, makeBladeSign } from './signs.js';
 import { makeAwning, makeCanopy } from './attachments.js';
+import { makeInterior, INTERIOR_OF, INTERIOR_DZ } from './interiors.js';
 
 /** The shop kinds. */
 export const SHOP_TYPES = ['bar', 'food', 'pharmacy', 'repair', 'laundromat', 'pawn', 'noodle', 'hotel', 'arcade', 'grocer', 'locutorio', 'closed'];
@@ -289,7 +290,8 @@ const TRIMS = () => [M.paintGreen, M.paintRed, M.paintBlue, M.paintBlack, M.wood
  * @param {number} w  bay width px (70 .. 160; default 104) @param {number} h  storey height px (default 92)
  * @param {Rng} rnd
  * @param {{wall?: string[], trim?: string[], door?: 'left'|'right'|'centre'|'none', sign?: boolean, awning?: boolean,
- *          lit?: boolean, text?: string}} [o]  wall: ramp of the building; trim: ramp of the shopfront joinery;
+ *          lit?: boolean, text?: string, interior?: boolean}} [o]  wall: ramp of the building; trim: ramp of the shopfront joinery;
+ *          interior: false = keep the two painted cards even where a multiplane interior exists (interiors.js);
  *          lit: false = closed for the night (dark interior, sign off)
  * @returns {Slab}
  */
@@ -318,8 +320,14 @@ export function buildShop(type, w = 104, h = 92, rnd = new Rng(1), o = {}) {
   ctx.floorY = ch - MB;                           // card row of the ground line
   ctx.sillY = ch - MB - RISER;                    // card row of the window sill
   SHOPS[type](ctx);
-  if (ctx.card.used !== false) m.attach(ctx.card.done(), p.ox - MX, h + MB, CARD_DZ);
-  if (ctx.mid.used) m.attach(ctx.mid.done(), p.ox - MX, h + MB, MID_DZ);
+  // lit shops with a multiplane interior (interiors.js) get it instead of the two painted cards
+  const ik = o.interior === false || !ctx.lit ? null : INTERIOR_OF[type];
+  const inner = ik ? makeInterior(ik, rnd.fork('interior').int(1, 999999), { w: p.ow }) : null;
+  if (inner) m.attach(inner, p.ox, h, INTERIOR_DZ);
+  else {
+    if (ctx.card.used !== false) m.attach(ctx.card.done(), p.ox - MX, h + MB, CARD_DZ);
+    if (ctx.mid.used) m.attach(ctx.mid.done(), p.ox - MX, h + MB, MID_DZ);
+  }
   return m;
 }
 
@@ -332,6 +340,19 @@ function shopWindow(ctx, win, o = {}) {
   const gh = h - rh - gy - (rh ? 2 : 0);
   glaze(s, win.x, gy, win.w, gh, T, rnd, o);
   return { x: win.x, y: gy, w: win.w, h: gh };
+}
+
+/**
+ * An OPEN front instead of a glazed window: the bay is a hole down to the floor (the interior shows through, see
+ * interiors.js), the roller shutter rolled up in its box under the lintel, a worn threshold. Returns the rectangle.
+ */
+function openFront(ctx, win) {
+  const { m, s, h, p, rnd } = ctx;
+  const gy = p.oy + 1;
+  s.rect(win.x, gy, win.w, h - gy, { erase: true });
+  paintShutter(m, win.x, gy, win.w, h - gy, { rnd: rnd.fork('open'), open: 0.9, keep: true });
+  s.rect(win.x - 1, h - 2, win.w + 2, 2, { c: M.stone[2], h: LV.band, g: GLOSS.stone }).hline(win.x - 1, h - 1, win.w + 2, M.stone[0]);
+  return { x: win.x, y: gy, w: win.w, h: h - gy };
 }
 
 /** The shop door (glass with a hole by default) with its threshold. */
@@ -403,19 +424,20 @@ const SHOPS = {
       if (rnd.chance(0.5)) bust(ms, x, ctx.floorY - 19, dark(G, 0.22));
       else if (rnd.chance(0.5)) ms.rect(x - 1, ctop - 5, 3, 5, glow(PAL.winAmber[2], 0.8, 1));
     }
-    const win = shopWindow(ctx, p.wins[0], { transom: 11, riserStyle: rnd.pick(['tile', 'wood']) });
-    // café curtain on a brass rail, lettering on the glass
-    if (rnd.chance(0.55)) {
+    const deep = ctx.lit && ctx.o.interior !== false;
+    const win = deep ? openFront(ctx, p.wins[0]) : shopWindow(ctx, p.wins[0], { transom: 11, riserStyle: rnd.pick(['tile', 'wood']) });
+    // café curtain on a brass rail, lettering on the glass (only on the glazed front)
+    if (!deep && rnd.chance(0.55)) {
       const cy = win.y + Math.round(win.h * 0.56);
       s.hline(win.x + 2, cy - 1, win.w - 4, { c: M.brass[3], h: LV.leaf, g: GLOSS.metal, e: 0 });
       for (let x = win.x + 2; x < win.x + win.w - 2; x++) s.vline(x, cy, win.y + win.h - 2 - cy, { c: M.canvasCream[1 + ((x * 7) % 5 > 2 ? 1 : 0) + (x % 3 === 0 ? 1 : 0)], e: dim(GLOWS.warm[1], 0.35), h: LV.leaf, g: GLOSS.cloth });
     }
-    glassText(s, rnd.pick(['CAÑAS', 'TAPAS', 'VERMUT', 'CAFÉ']), win.x + Math.round(win.w / 2), win.y + 15);
+    if (!deep) glassText(s, rnd.pick(['生ビール', 'サケ', 'ワイン', toGlyphs('BAR')]), win.x + Math.round(win.w / 2), win.y + 15);
     shopDoor(ctx, { kind: 'glass', R: T });
     m.attach(makeOpenNeon(rnd.int(1, 9999), { icon: rnd.pick(['jarra', 'copa', 'nota']), size: 16, color: rnd.pick(['amber', 'magenta', 'cyan']) }), win.x + Math.round(win.w * 0.72), win.y + 36, 2);
-    const name = ctx.o.text || rnd.pick(['BAR NEBLINA', 'BAR EL GALLO', 'LA GOTERA', 'BAR ECLIPSE', 'EL FARO']);
+    const name = ctx.o.text || rnd.pick(['バー夜光', 'スナック月', '酒場 竜', 'バー星光', '酒 花']);
     hangSign(ctx, () => makeNeonSign(rnd.int(1, 9999), { text: name, icon: rnd.pick(['copa', 'jarra', null]), color: rnd.pick(['magenta', 'amber', 'red']), broken: rnd.chance(0.2) }),
-      () => makeNeonSign(rnd.int(1, 9999), { text: 'BAR', font: 'display', icon: 'copa' }));
+      () => makeNeonSign(rnd.int(1, 9999), { text: 'バー', font: 'display', icon: 'copa' }));
     shopLight(ctx, win, 'amber');
   },
 
@@ -452,9 +474,9 @@ const SHOPS = {
     s.rect(win.x + win.w - 20, h - RISER - 8, 12, 5, { c: M.paper[3], h: LV.sill }).hline(win.x + win.w - 19, h - RISER - 6, 10, M.paper[1]);
     shopDoor(ctx, { kind: 'service' });
     m.fxAt(win.x + win.w * 0.7, gy + 16, 'steam', 4);
-    const name = ctx.o.text || rnd.pick(['BOCATAS 24H', 'CHURROS', 'PLANCHA 24H', 'BOCADILLOS']);
+    const name = ctx.o.text || rnd.pick(['焼鳥 24H', 'ホットドッグ', '肉丼 24H', '食堂']);
     hangSign(ctx, () => makeLightbox(rnd.int(1, 9999), { text: name, glow: rnd.pick(['amber', 'warm', 'white']), inverse: false, icon: null, tired: false }));
-    if (ctx.o.awning !== false) m.attach(makeAwning(rnd.int(1, 9999), { w: win.w + 8, drop: 11, text: 'ABIERTO' }), win.x - 4, FASCIA + 1, DZ_FLUSH);
+    if (ctx.o.awning !== false) m.attach(makeAwning(rnd.int(1, 9999), { w: win.w + 8, drop: 11, text: 'オープン' }), win.x - 4, FASCIA + 1, DZ_FLUSH);
     shopLight(ctx, { x: win.x, y: gy, w: win.w, h: h - RISER - gy }, 'fluor', { intensity: 1.1 });
   },
 
@@ -477,11 +499,11 @@ const SHOPS = {
     person(card.s, Math.round(card.w * 0.68), fy - 6, 46, dark(G, 0.3), { c: M.paintWhite[2], e: dim(PAL.neonWhite[1], 0.42), h: 1 });
     const win = shopWindow(ctx, p.wins[0], { riserStyle: 'metal' });
     s.rect(win.x + 2, win.y + win.h - 12, win.w - 4, 3, { c: M.canvasGreen[2], h: LV.leaf, g: GLOSS.paint, e: 0 });
-    glassText(s, rnd.pick(['GUARDIA', 'ÓPTICA', 'DIETÉTICA']), win.x + Math.round(win.w / 2), win.y + win.h - 21, M.canvasGreen[4]);
+    glassText(s, rnd.pick(['24H', toGlyphs('OPTICA'), toGlyphs('VITA')]), win.x + Math.round(win.w / 2), win.y + win.h - 21, M.canvasGreen[4]);
     shopDoor(ctx, { kind: 'double' });
-    hangSign(ctx, () => makeLightbox(rnd.int(1, 9999), { text: ctx.o.text || 'FARMACIA', glow: 'green', icon: 'cruz', inverse: rnd.chance(0.4), tired: false }));
+    hangSign(ctx, () => makeLightbox(rnd.int(1, 9999), { text: ctx.o.text || '薬局', glow: 'green', icon: 'cruz', inverse: rnd.chance(0.4), tired: false }));
     m.attach(makePharmacyCross(rnd.int(1, 9999), { side: 'left', size: 7 }), ctx.w - 2, 20, DZ_CLEAR - 6);
-    if (ctx.w > 96) m.attach(makeLedTicker(rnd.int(1, 9999), { text: 'FARMACIA 24H   GUARDIA   ', color: 'green', w: Math.min(70, win.w - 6) }), win.x + Math.round(win.w / 2), win.y + 26, 2);
+    if (ctx.w > 96) m.attach(makeLedTicker(rnd.int(1, 9999), { text: 'クスリ 24H   ドラッグ   ', color: 'green', w: Math.min(70, win.w - 6) }), win.x + Math.round(win.w / 2), win.y + 26, 2);
     shopLight(ctx, win, 'fluor', { intensity: 1.1 });
   },
 
@@ -517,7 +539,7 @@ const SHOPS = {
       x += rnd.int(19, 30);
     }
     const win = shopWindow(ctx, p.wins[0], { riserStyle: rnd.pick(['metal', 'wood']) });
-    const notes = ['MÓVILES', 'TV', 'RADIOS', 'SE ARREGLA', 'PILAS', 'HOY NO'];
+    const notes = ['スマホ', toGlyphs('TV'), 'ラジオ', 'シュウリ', 'デンチ', toGlyphs('HOY NO')];
     for (let i = 0; i < 2; i++) {
       const t = rnd.pick(notes);
       const tw = s.measure(t, FONT_TINY).w + 4;
@@ -526,8 +548,8 @@ const SHOPS = {
       s.rect(nx, ny, tw, 9, { c: M.paper[3], h: LV.leaf, e: 0 }).text(t, nx + 2, ny + 2, { font: FONT_TINY, mat: PAL.iron[1] });
     }
     shopDoor(ctx, { kind: 'glass' });
-    hangSign(ctx, () => makeNeonSign(rnd.int(1, 9999), { text: ctx.o.text || rnd.pick(['RAYO', 'EL CHISPAS', 'TELE-RAYO']), sub: 'REPARACIONES', icon: 'rayo', color: 'cyan', color2: 'amber', font: 'tall', broken: rnd.chance(0.4) }),
-      () => makeLightbox(rnd.int(1, 9999), { text: 'REPARACIONES', font: 'small', tired: true }));
+    hangSign(ctx, () => makeNeonSign(rnd.int(1, 9999), { text: ctx.o.text || rnd.pick(['電気', 'ラジオ竜', 'テレビ光']), sub: 'シュウリ', icon: 'rayo', color: 'cyan', color2: 'amber', font: 'tall', broken: rnd.chance(0.4) }),
+      () => makeLightbox(rnd.int(1, 9999), { text: '電気修理', font: 'small', tired: true }));
     shopLight(ctx, win, 'tv', { intensity: 0.7, flicker: 'tv' });
   },
 
@@ -543,7 +565,7 @@ const SHOPS = {
     const n = Math.floor((card.w - 2 * MX - 6) / 18);
     for (let i = 0; i < n; i++) { washer(c, x0 + i * 18, fy - 40, rnd, GLOWS.white, true); washer(c, x0 + i * 18, fy - 20, rnd, GLOWS.white, false); }
     c.rect(x0, fy - 52, n * 18 - 1, 9, glow(PAL.neonCyan[1], 0.5, 0));
-    c.text('AUTOSERVICIO', x0 + 4, fy - 50, { font: FONT_TINY, mat: glow(PAL.neonWhite[3], 0.95, 0) });
+    c.text('セルフ', x0 + 4, fy - 50, { font: FONT_TINY, mat: glow(PAL.neonWhite[3], 0.95, 0) });
     c.circle(card.w - MX - 9, 14, 5, glow(PAL.neonWhite[2], 0.8, 0)).line(card.w - MX - 9, 14, card.w - MX - 9, 11, { c: IR[0], e: 0 }).line(card.w - MX - 9, 14, card.w - MX - 7, 15, { c: IR[0], e: 0 });
     // a bench and somebody waiting with a phone
     mid.used = true;
@@ -556,7 +578,7 @@ const SHOPS = {
     const win = shopWindow(ctx, p.wins[0], { riserStyle: 'tile' });
     for (let i = 0; i < 5; i++) { const r = rnd.int(2, 5); s.circle(win.x + rnd.int(8, win.w - 8), win.y + rnd.int(8, 30), r, { c: PAL.glass[4], h: LV.leaf, g: GLOSS.glass, e: 0 }, true); }
     shopDoor(ctx, { kind: 'glass', R: M.metalPale });
-    hangSign(ctx, () => makeLightbox(rnd.int(1, 9999), { text: ctx.o.text || rnd.pick(['LAVANDERÍA', 'BURBUJA', 'LAVA Y SECA']), glow: 'cyan', icon: 'camisa', inverse: false }));
+    hangSign(ctx, () => makeLightbox(rnd.int(1, 9999), { text: ctx.o.text || rnd.pick(['ランドリー', '洗', 'コイン洗']), glow: 'cyan', icon: 'camisa', inverse: false }));
     shopLight(ctx, win, 'cool', { intensity: 1.1 });
   },
 
@@ -585,7 +607,7 @@ const SHOPS = {
     c.rect(MX + 3, ctx.sillY - 11, card.w - 2 * MX - 6, 4, glow(PAL.winWarm[3], 0.6, 0));
     for (let x = MX + 5; x < card.w - MX - 4; x += 3) c.px(x, ctx.sillY - 9, { c: M.brass[4], e: PAL.neonAmber[rnd.chance(0.3) ? 3 : 2] });
     person(c, card.w - MX - 14, fy - 4, 46, dark(G, 0.3));
-    neonText(c, 'COMPRO ORO', MX + 6, 46, { font: FONT_SMALL, color: 'red', level: 1 });
+    neonText(c, 'ゴールド', MX + 6, 46, { font: FONT_SMALL, color: 'red', level: 1 });
     // security grille over the glass
     const win = shopWindow(ctx, p.wins[0], { riserStyle: 'metal', glare: false });
     const gm = { c: IR[3], h: LV.grille, g: GLOSS.iron, e: 0 };
@@ -594,8 +616,8 @@ const SHOPS = {
     });
     shopDoor(ctx, { kind: 'steel', glow: 'warm' });
     if (p.door) intercom(s, p.door.x < 20 ? 0 : ctx.w - 8, ctx.h - 52, rnd);
-    hangSign(ctx, () => makeNeonSign(rnd.int(1, 9999), { text: ctx.o.text || rnd.pick(['EMPEÑOS', 'COMPRO ORO', 'MONTE LUNA']), icon: 'gema', color: 'amber', color2: 'red' }),
-      () => makeLightbox(rnd.int(1, 9999), { text: 'EMPEÑOS', glow: 'amber', icon: 'gema' }));
+    hangSign(ctx, () => makeNeonSign(rnd.int(1, 9999), { text: ctx.o.text || rnd.pick(['質', '質屋', '金 両替']), icon: 'gema', color: 'amber', color2: 'red' }),
+      () => makeLightbox(rnd.int(1, 9999), { text: '質屋', glow: 'amber', icon: 'gema' }));
     m.attach(makeSmallSign(rnd.int(1, 9999), { kind: 'cambio' }), win.x + Math.round(win.w / 2), win.y + 24, 2);
     shopLight(ctx, win, 'amber', { intensity: 0.8 });
   },
@@ -625,8 +647,9 @@ const SHOPS = {
       stool(ms, x, ctx.floorY - 18, ctx.floorY, dark(G, 0.2));
       if (rnd.chance(0.55)) { bust(ms, x, ctx.floorY - 17, dark(G, 0.22)); ms.rect(x - 3, ctop - 3, 7, 3, { c: M.paintWhite[2], e: dim(G[2], 0.6), h: 1 }); }
     }
-    const win = shopWindow(ctx, p.wins[0], { riserStyle: 'wood', transom: 0 });
-    glassText(s, rnd.pick(['CALDO  FIDEOS  ARROZ', 'FIDEOS A MANO', 'SOPA DEL DÍA']).slice(0, Math.floor(win.w / 4.2)), win.x + Math.round(win.w / 2), win.y + win.h - 10, M.canvasCream[4]);
+    const deep = ctx.lit && ctx.o.interior !== false;
+    const win = deep ? openFront(ctx, p.wins[0]) : shopWindow(ctx, p.wins[0], { riserStyle: 'wood', transom: 0 });
+    if (!deep) glassText(s, rnd.pick([toGlyphs('CALDO  FIDEOS  ARROZ'), toGlyphs('FIDEOS A MANO'), toGlyphs('SOPA DEL DIA')]).slice(0, Math.floor(win.w / 4.2)), win.x + Math.round(win.w / 2), win.y + win.h - 10, M.canvasCream[4]);
     // open doorway with a short cloth curtain in three strips
     const d = shopDoor(ctx, { kind: 'open' });
     if (d) {
@@ -639,8 +662,8 @@ const SHOPS = {
       s.rect(d.x + 1, d.y + 1, d.w - 2, 2, { c: M.woodPale[2], h: LV.grille, g: GLOSS.wood });
     }
     m.fxAt(win.x + win.w * 0.5, win.y + 8, 'steam', 6);
-    hangSign(ctx, () => makeNeonSign(rnd.int(1, 9999), { text: ctx.o.text || rnd.pick(['FIDEOS', 'CALDOS', 'EL CUENCO', 'SOPA Y FIDEO']), icon: 'cuenco', color: rnd.pick(['red', 'amber']), color2: 'amber', font: 'display' }),
-      () => makeNeonSign(rnd.int(1, 9999), { text: 'FIDEOS', icon: null, font: 'tall', color: 'red' }));
+    hangSign(ctx, () => makeNeonSign(rnd.int(1, 9999), { text: ctx.o.text || rnd.pick(['ラーメン', '中華', 'ラーメン竜', '肉丼 食堂']), icon: 'cuenco', color: rnd.pick(['red', 'amber']), color2: 'amber', font: 'display' }),
+      () => makeNeonSign(rnd.int(1, 9999), { text: 'ラーメン', icon: null, font: 'tall', color: 'red' }));
     shopLight(ctx, win, 'amber');
   },
 
@@ -680,11 +703,11 @@ const SHOPS = {
       m.attach(makeCanopy(rnd.int(1, 9999), { w: d.w + 22, text: null, R: rnd.pick([M.paintBlack, M.paintRed, M.paintGreen]) }), d.x - 11, FASCIA - 12, DZ_FLUSH);
       m.light(d.x + d.w / 2, d.y + d.h * 0.5, { color: LIGHT.warm, intensity: 0.9, radius: 110, dz: -14, tag: 'shop' });
     }
-    const name = ctx.o.text || rnd.pick(['HOTEL ALBA', 'PENSIÓN LUCERO', 'HOSTAL NIEBLA', 'HOTEL ÓRBITA']);
+    const name = ctx.o.text || rnd.pick(['ホテル星', '宿 月光', 'カプセル宿', 'ホテル光']);
     if (ctx.o.sign !== false) {
       const sign = makeNeonSign(rnd.int(1, 9999), { text: name, icon: rnd.pick(['luna', 'estrella', 'cama']), color: rnd.pick(['cyan', 'violet', 'magenta']), border: true, broken: rnd.chance(0.3) });
       if (sign.w <= w + 6) m.attach(sign, Math.round(w / 2), 11, DZ_FLUSH - 2);
-      else m.attach(makeBladeSign(rnd.int(1, 9999), { text: 'HOTEL', side: 'left' }), w - 3, 30, DZ_CLEAR - 4);
+      else m.attach(makeBladeSign(rnd.int(1, 9999), { text: 'ホテル', side: 'left' }), w - 3, 30, DZ_CLEAR - 4);
     }
   },
 
@@ -705,11 +728,11 @@ const SHOPS = {
     mid.s.rect(cmx + 2, ctx.floorY - 31, 7, 5, glow(PAL.neonAmber[2], 0.85, 1)).rect(cmx + 3, ctx.floorY - 20, 5, 2, { c: IR[0], e: 0, h: 1 });
     for (const win of p.wins) {
       const r = shopWindow(ctx, win, { riserStyle: 'metal' });
-      if (r.w > 26) glassText(s, rnd.pick(['PINBALL', 'BILLAR', 'MARCIANOS', 'FUTBOLÍN']), r.x + Math.round(r.w / 2), r.y + r.h - 10, PAL.neonCyanOff[2]);
+      if (r.w > 26) glassText(s, rnd.pick([toGlyphs('PINBALL'), 'ゲーム', toGlyphs('UFO'), 'パズル']), r.x + Math.round(r.w / 2), r.y + r.h - 10, PAL.neonCyanOff[2]);
     }
     shopDoor(ctx, { kind: 'open' });
-    hangSign(ctx, () => makeNeonSign(rnd.int(1, 9999), { text: ctx.o.text || 'RECREATIVOS', icon: 'estrella', color: 'magenta', color2: 'cyan', border: true, broken: false }),
-      () => makeNeonSign(rnd.int(1, 9999), { text: 'JUEGOS', icon: 'estrella', color: 'magenta', color2: 'cyan', border: false, font: 'tall' }));
+    hangSign(ctx, () => makeNeonSign(rnd.int(1, 9999), { text: ctx.o.text || 'ゲームセンター', icon: 'estrella', color: 'magenta', color2: 'cyan', border: true, broken: false }),
+      () => makeNeonSign(rnd.int(1, 9999), { text: 'ゲーム', icon: 'estrella', color: 'magenta', color2: 'cyan', border: false, font: 'tall' }));
     shopLight(ctx, { x: p.ox, y: p.oy, w: p.ow, h: p.oh }, 'violet', { intensity: 0.8, flicker: 'tv' });
   },
 
@@ -730,7 +753,7 @@ const SHOPS = {
     }
     person(c, card.w - MX - 16, fy - 6, 44, dark(G, 0.3));
     const win = shopWindow(ctx, p.wins[0], { riserStyle: rnd.pick(['tile', 'wood']) });
-    glassText(s, rnd.pick(['FRUTA', 'PAN', 'HIELO', 'LECHE']), win.x + Math.round(win.w / 2), win.y + 10);
+    glassText(s, rnd.pick(['フルーツ', 'パン', 'コオリ', 'ミルク']), win.x + Math.round(win.w / 2), win.y + 10);
     shopDoor(ctx, { kind: 'glass' });
     // fruit stand on the pavement in front of the window
     const sw = Math.min(win.w + 4, 70);
@@ -749,8 +772,8 @@ const SHOPS = {
     st.s.rect(1, 23, 2, 7, { c: M.wood[1], h: 1 }).rect(sw - 3, 23, 2, 7, { c: M.wood[1], h: 1 }).rect(0, 22, sw, 2, { c: M.wood[2], h: 6 });
     edges(st.s);
     m.attach(st.done(), win.x - 2, h, DZ_CLEAR);
-    if (ctx.o.awning !== false) m.attach(makeAwning(rnd.int(1, 9999), { w: win.w + 10, drop: 13, text: rnd.pick(['FRUTAS', 'ULTRAMARINOS', 'DESDE 1962']) }), win.x - 5, FASCIA + 1, DZ_FLUSH);
-    hangSign(ctx, () => makeLightbox(rnd.int(1, 9999), { text: ctx.o.text || rnd.pick(['ULTRAMARINOS', 'FRUTAS LOLA', 'COLMADO', 'LA DESPENSA']), glow: rnd.pick(['warm', 'white', 'green']), inverse: false }));
+    if (ctx.o.awning !== false) m.attach(makeAwning(rnd.int(1, 9999), { w: win.w + 10, drop: 13, text: rnd.pick(['フルーツ', 'ショクヒン', toGlyphs('DESDE') + ' 1962']) }), win.x - 5, FASCIA + 1, DZ_FLUSH);
+    hangSign(ctx, () => makeLightbox(rnd.int(1, 9999), { text: ctx.o.text || rnd.pick(['食品', 'フルーツ花', 'スーパー', '食品 24H']), glow: rnd.pick(['warm', 'white', 'green']), inverse: false }));
     shopLight(ctx, win, 'warm', { intensity: 1 });
   },
 
@@ -774,10 +797,10 @@ const SHOPS = {
     for (let x = MX + 12; x < card.w - MX - 8; x += 21 * rnd.int(1, 2)) if (rnd.chance(0.7)) bust(mid.s, x, ctx.floorY - 10, dark(G, 0.26));
     const win = shopWindow(ctx, p.wins[0], { riserStyle: 'metal' });
     for (let i = 0; i < 2; i++) poster(s, win.x + 4 + i * 20, win.y + win.h - 24 - i * 3, 15, 19, rnd, LV.leaf);
-    glassText(s, 'LLAMADAS  RED  FAX', win.x + Math.round(win.w / 2), win.y + 5, PAL.neonCyanOff[2]);
+    glassText(s, toGlyphs('LLAMADAS  RED  FAX'), win.x + Math.round(win.w / 2), win.y + 5, PAL.neonCyanOff[2]);
     shopDoor(ctx, { kind: 'glass' });
-    hangSign(ctx, () => makeLightbox(rnd.int(1, 9999), { text: ctx.o.text || 'LOCUTORIO', glow: rnd.pick(['cyan', 'blue', 'white']), inverse: true, tired: rnd.chance(0.3) }));
-    if (ctx.w > 96) m.attach(makeLedTicker(rnd.int(1, 9999), { text: 'LLAMADAS 0,10  ENVÍOS  RECARGAS  ', color: 'cyan', w: Math.min(76, win.w - 4) }), win.x + Math.round(win.w / 2), win.y + 30, 2);
+    hangSign(ctx, () => makeLightbox(rnd.int(1, 9999), { text: ctx.o.text || 'テレフォン', glow: rnd.pick(['cyan', 'blue', 'white']), inverse: true, tired: rnd.chance(0.3) }));
+    if (ctx.w > 96) m.attach(makeLedTicker(rnd.int(1, 9999), { text: 'コール ¥10  チャージ  スマホ  ', color: 'cyan', w: Math.min(76, win.w - 4) }), win.x + Math.round(win.w / 2), win.y + 30, 2);
     shopLight(ctx, win, 'cool', { intensity: 0.9 });
   },
 
@@ -792,7 +815,7 @@ const SHOPS = {
       if (rnd.chance(0.6)) {
         const nx = win.x + Math.round(win.w / 2) - 19;
         s.rect(nx, y + 10, 38, 15, { c: M.paintYellow[3], h: LV.grille, g: GLOSS.matte }).frame(nx, y + 10, 38, 15, PAL.iron[1]);
-        s.text('SE ALQUILA', nx + 2, y + 12, { font: FONT_TINY, mat: PAL.iron[0] }).text(String(rnd.int(600, 699)) + ' ' + rnd.int(10, 99) + ' ' + rnd.int(10, 99), nx + 3, y + 19, { font: FONT_TINY, mat: PAL.burgundy[1] });
+        s.text('テナント', nx + 2, y + 12, { font: FONT_TINY, mat: PAL.iron[0] }).text(String(rnd.int(600, 699)) + ' ' + rnd.int(10, 99) + ' ' + rnd.int(10, 99), nx + 3, y + 19, { font: FONT_TINY, mat: PAL.burgundy[1] });
       }
     }
     if (p.door) {
@@ -802,7 +825,7 @@ const SHOPS = {
       numberPlate(s, d.x + d.w + 2 > ctx.w - 16 ? d.x - 14 : d.x + d.w + 3, y + 8, String(rnd.int(1, 98)));
     }
     if (ctx.o.sign !== false && rnd.chance(0.7)) {
-      const sign = makeLightbox(rnd.int(1, 9999), { text: ctx.o.text || rnd.pick(['BAZAR', 'MERCERÍA', 'VIDEOCLUB', 'ZAPATERÍA', 'TELAS']), off: true, icon: null });
+      const sign = makeLightbox(rnd.int(1, 9999), { text: ctx.o.text || rnd.pick(['ザッカ', 'ヌノ', 'ビデオ', 'クツ', '古本']), off: true, icon: null });
       if (sign.w <= ctx.w - 4) m.attach(sign, Math.round(ctx.w / 2), FASCIA - 3, DZ_FLUSH - 2);
     }
   },

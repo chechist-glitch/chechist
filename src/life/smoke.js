@@ -49,9 +49,13 @@ export function installSmoke(engine, info, opts = {}, systems = {}) {
     const big = e.size[1] >= 28;
     e.enabled = false;
     taken.push(e);
+    // cooking is the show of the market: tall, thick, rolling plumes over the stalls (a second, wider and slower
+    // plume around the first gives them body)
     add({ ...(smoke ? SMOKE : STEAM), x: e.x, y: e.y, z: e.z,
-      w: big ? 20 : (smoke ? 15 : 12), h: big ? 260 : (smoke ? 190 : 150), rise: (smoke ? 22 : 16) + (k % 3) * 2,
-      density: big ? 0.6 : (smoke ? 0.7 : 0.8) });
+      w: big ? 20 : (smoke ? 18 : 15), h: big ? 260 : (smoke ? 250 : 210), rise: (smoke ? 22 : 16) + (k % 3) * 2,
+      density: big ? 0.6 : (smoke ? 0.8 : 0.85), sheets: 2 });
+    if (!big) add({ ...(smoke ? SMOKE : STEAM), x: e.x + (k % 2 ? 6 : -6), y: e.y + 10, z: e.z + 4, w: smoke ? 30 : 26, h: smoke ? 320 : 260,
+      rise: smoke ? 15 : 11, density: smoke ? 0.45 : 0.5, spread: 4.6, sheets: 1 });
     // sparks and embers over a grill
     if (smoke) {
       scene.addEmitter({ x: e.x, y: e.y + 2, z: e.z - 1, rate: 7, life: [0.5, 1.3], vel: [0, 34], spread: 0.6, gravity: -6, drag: 0.8,
@@ -61,17 +65,26 @@ export function installSmoke(engine, info, opts = {}, systems = {}) {
   }
   if (taken.length && engine.particles) engine.particles.clear();
 
-  // street furniture: manholes on the road (the steam of a 90s film: it pours out thick, rolls and lies down with
-  // the wind, and a creeping sheet of it crawls over the wet asphalt), a kerb grate, the alley vent base
-  const zRoad = -40, zSide = -24;
-  [[355, zRoad, 1.0], [1010, zRoad + 6, 0.8], [1540, zRoad - 4, 0.9], [640, zRoad - 2, 0.85]].forEach(([x, z, s]) => {
-    add({ ...STEAM, x, y: -6, z, w: 26 * s, h: 170 * s, rise: 15, density: 0.75, spread: 2.8, sheets: 3, depth: 16, lean: 1.8, color: [0.86, 0.9, 0.96] });
-    add({ ...STEAM, x, y: -7, z: z - 3, w: 60 * s, h: 34 * s, rise: 5, density: 0.5, spread: 3.2, sheets: 1, lean: 4.5, color: [0.8, 0.85, 0.92] });
+  // street furniture: manholes between the two lanes of the road (the steam of a 90s film: it pours out thick, rolls
+  // and lies down with the wind, the traffic drives through it, and a creeping sheet of it crawls over the wet
+  // asphalt), a kerb grate, the alley vent base
+  const zRoad = ((info && info.lanes && info.lanes.road.z) || -72) - 16, zSide = -24;
+  const yRoad = (info && info.lanes && info.lanes.road.y !== undefined) ? info.lanes.road.y : -6;
+  [[355, zRoad, 1.0], [1010, zRoad + 4, 0.8], [1540, zRoad - 4, 0.9], [640, zRoad - 2, 0.85]].forEach(([x, z, s]) => {
+    add({ ...STEAM, x, y: yRoad, z, w: 26 * s, h: 170 * s, rise: 15, density: 0.75, spread: 2.8, sheets: 3, depth: 16, lean: 1.8, color: [0.86, 0.9, 0.96] });
+    add({ ...STEAM, x, y: yRoad - 1, z: z - 3, w: 60 * s, h: 34 * s, rise: 5, density: 0.5, spread: 3.2, sheets: 1, lean: 4.5, color: [0.8, 0.85, 0.92] });
   });
   add({ ...STEAM, x: 790, y: 0, z: zSide, w: 12, h: 90, rise: 10, density: 0.35, spread: 3 });
-  // the noodle bar under the FIDEOS sign breathes steam out of its door and its extractor
-  add({ ...STEAM, x: 826, y: 40, z: 24, w: 16, h: 170, rise: 13, density: 0.6, spread: 3.6, wind: wind + 0.05, sheets: 2 });
-  add({ ...STEAM, x: 868, y: 96, z: 30, w: 8, h: 130, rise: 24, density: 0.5, spread: 4.0, wind: wind + 0.3, sheets: 1 });
+  // the shops that cook (info.shops of the street) breathe steam out of their door and up the facade from their
+  // extractor: the noodle bar a lot, the bar and the food kiosk a little
+  const FAC = LAYER_Z.facade;
+  for (const sh of (info && info.shops) || []) {
+    const k = sh.kind === 'fideos' ? 1 : sh.kind === 'bar' || sh.kind === 'kiosco' ? 0.55 : 0;
+    if (!k) continue;
+    const door = sh.doorX + (sh.doorW || 36) / 2, top = Math.min(sh.openH || 80, 88);
+    add({ ...STEAM, x: door, y: top * 0.55, z: FAC - 12, w: 16 * k, h: 190 * k, rise: 13, density: 0.6 * k + 0.1, spread: 3.6, wind: wind + 0.05, sheets: 2 });
+    add({ ...STEAM, x: sh.x1 - 12, y: top + 10, z: FAC - 4, w: 10 * k, h: 260 * k, rise: 24, density: 0.5, spread: 4.0, wind: wind + 0.3, sheets: 1 });
+  }
   if (info && info.anchors && info.anchors.alley) {
     const [ax] = info.anchors.alley;
     add({ ...STEAM, x: ax - 10, y: 0, z: 210, w: 30, h: 320, rise: 14, density: 0.6, spread: 2.4, sheets: 3, depth: 30 });

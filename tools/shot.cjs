@@ -21,6 +21,9 @@
  *   --timeout <ms>        ready timeout                        (default 180000)
  *   --allow-errors        do not fail on console errors / page errors
  *   --quiet               do not echo console.log lines from the page
+ *   --gpu                 render on the real GPU (ANGLE / D3D11, as tools/bench.cjs) instead of SwiftShader:
+ *                         many times faster, and the same limits as a real browser (SwiftShader only has 6 draw
+ *                         buffers, a real GPU usually 8)
  *
  * READY PROTOCOL: the page must set  window.__ready = true  (or a Promise that resolves) once it has
  * rendered something worth capturing.
@@ -34,6 +37,14 @@ const { buildHtml, parseArgs, ROOT } = require('./build.cjs');
 
 const CHROMIUM_ARGS = [
   '--enable-unsafe-swiftshader',
+  '--ignore-gpu-blocklist',
+  '--enable-webgl',
+  '--autoplay-policy=no-user-gesture-required',
+  '--allow-file-access-from-files',
+];
+const GPU_ARGS = [
+  '--use-angle=d3d11',
+  '--enable-gpu',
   '--ignore-gpu-blocklist',
   '--enable-webgl',
   '--autoplay-policy=no-user-gesture-required',
@@ -76,7 +87,7 @@ async function run(args) {
     shots.push({ name: 'shot', query: String(args.query || ''), file: path.resolve(args.out) });
   }
 
-  const browser = await chromium.launch({ args: CHROMIUM_ARGS });
+  const browser = await chromium.launch({ args: args.gpu ? GPU_ARGS : CHROMIUM_ARGS });
   let failures = 0;
   try {
     const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: dpr });

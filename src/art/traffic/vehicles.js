@@ -11,15 +11,18 @@
 // with a streak, lamps are emissive. Wheels are their own frames so that the scene can turn them.
 
 import { createSpriteData } from '../spritedata.js';
-import { FONT_TINY, layoutText } from '../font.js';
+import { FONT_TINY, layoutText, measureText } from '../font.js';
+import { lifeText, lifeFont } from '../../life/texts.js';
 
-function canvas(w, h) {
+/** k: raster scale of the layout (a vehicle drawn natively smaller than its layout, e.g. the motorbike) */
+function canvas(w0, h0, k = 1) {
+  const w = k === 1 ? w0 : Math.ceil(w0 * k) + 1, h = k === 1 ? h0 : Math.ceil(h0 * k) + 1;
   const alb = new Uint8ClampedArray(w * h * 4), emi = new Uint8ClampedArray(w * h * 4), gl = new Uint8Array(w * h);
   const c = {
     w, h, alb, emi, gl,
     // y = height above the road (0 = bottom row)
     px(x, y, col, e, g = 60) {
-      x = Math.round(x); y = Math.round(y);
+      x = Math.round(x * k); y = Math.round(y * k);
       if (x < 0 || y < 0 || x >= w || y >= h) return;
       const i = ((h - 1 - y) * w + x) * 4;
       alb[i] = col[0]; alb[i + 1] = col[1]; alb[i + 2] = col[2]; alb[i + 3] = 255;
@@ -43,8 +46,10 @@ function canvas(w, h) {
     },
     disc(cx, cy, r, col, e, g) { for (let y = Math.floor(cy - r); y <= cy + r; y++) for (let x = Math.floor(cx - r); x <= cx + r; x++) if ((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 <= r * r) c.px(x, y, col, e, g); },
     hline(x0, x1, y, col, e, g) { for (let x = Math.round(x0); x <= x1; x++) c.px(x, y, col, e, g); },
-    text(str, x, y, col, e) {
-      layoutText(str, FONT_TINY, 0, 0, {}, (gq, gx, gy) => {
+    /** text with its cap line at height y (left at x; centred on x when centre) */
+    text(str, x, y, col, e, font = FONT_TINY, centre = false) {
+      if (centre) x -= Math.round(measureText(str, font).w / 2);
+      layoutText(str, font, 0, 0, {}, (gq, gx, gy) => {
         for (let yy = 0; yy < gq.rows.length; yy++) for (let xx = 0; xx < gq.w; xx++) if ((gq.rows[yy] >> xx) & 1) c.px(x + gx + xx, y - (gy + gq.y0 + yy), col, e, 80);
       });
     },
@@ -121,8 +126,15 @@ function truck() {
   c.rect(0, 14, 236, 18, PAINT_D);
   for (let x = 0; x < 236; x += 24) c.rect(x, 18, x + 1, 122, PAINT_D, null, 60);
   c.rect(2, 120, 234, 122, PAINT_L);
-  c.text('FRESCOS DEL SUR', 72, 82, [40, 60, 90]);
-  c.text('REPARTO 24H', 90, 70, [140, 40, 40]);
+  // the livery: a coloured band with a round logo (a fish over waves) and the lettering, big enough to read on the road
+  const [l1, l2] = lifeText('truck');
+  c.rect(0, 40, 236, 104, [40, 150, 140], null, 90);
+  c.rect(0, 100, 236, 104, [250, 190, 60], null, 100); c.rect(0, 40, 236, 43, [250, 190, 60], null, 100);
+  c.disc(34, 72, 22, [245, 245, 240], null, 100); c.disc(34, 72, 18, [40, 150, 140], null, 100);
+  c.poly([20, 74, 30, 82, 44, 78, 50, 84, 50, 66, 44, 70, 30, 64], [250, 190, 60], null, 110);
+  for (let x = 18; x < 51; x++) c.px(x, 60 + Math.round(Math.sin(x * 0.6) * 1.5), [245, 245, 240]);
+  c.text(l1, 146, 90, [245, 245, 240], null, lifeFont('big'), true);
+  c.text(l2, 146, 66, [250, 190, 60], null, lifeFont('bold'), true);
   c.poly([240, 12, 240, 92, 276, 92, 300, 60, 310, 56, 310, 12], [190, 190, 196], null, 110);  // the cab (own colour)
   c.poly([262, 60, 262, 86, 276, 86, 294, 60], GLASS, null, 220);
   c.rect(238, 12, 241, 100, DARK);
@@ -137,7 +149,7 @@ function ambulance() {
   c.poly([2, 10, 2, 100, 176, 100, 186, 92, 212, 58, 232, 50, 234, 10], [235, 235, 238], null, 120);
   c.rect(2, 36, 232, 44, [230, 60, 40], null, 120);                          // stripe
   for (let x = 2; x < 232; x += 12) c.rect(x, 46, x + 6, 50, [255, 200, 40], null, 120);   // chequer band
-  c.text('URGENCIAS', 40, 66, [200, 40, 40]);
+  c.text(lifeText('ambulance'), 92, 74, [200, 40, 40], null, lifeFont('bold'), true);
   c.poly([190, 62, 190, 88, 186, 92, 194, 92, 212, 62], GLASS, null, 230);
   c.rect(150, 56, 176, 88, GLASS, null, 230);
   c.rect(226, 24, 233, 32, HEAD, HEAD, 240);
@@ -149,7 +161,8 @@ function ambulance() {
     beacons: [[80, 105, [255, 40, 40]], [150, 105, [60, 120, 255]], [228, 96, [255, 40, 40]]] };
 }
 function moto() {
-  const L = 96, c = canvas(L, 84);
+  // the rider and the bike at the size of the people of the street (57 px = 1.75 m): the layout below is for 74
+  const k = 0.74, L = 96, c = canvas(L, 84, k);
   c.poly([18, 16, 30, 32, 66, 34, 78, 26, 84, 16, 60, 14, 40, 22], PAINT, null, 150);     // tank + fairing
   c.poly([62, 34, 74, 46, 80, 44, 72, 32], PAINT_D, null, 140);              // fairing nose
   c.rect(20, 30, 48, 34, DARK);                                              // seat
@@ -163,15 +176,22 @@ function moto() {
   c.rect(54, 69, 60, 72, [80, 240, 255], [60, 220, 255], 240);               // visor
   c.rect(78, 38, 82, 42, HEAD, HEAD, 240);
   c.rect(14, 24, 18, 27, TAIL, TAIL);
-  return { c, wheels: [[24, 11, 11], [76, 11, 11]], wheel: 'chrome', head: [81, 40], tail: [15, 25] };
+  const r = Math.round(11 * k);
+  return { c, wheels: [[24 * k, r, r], [76 * k, r, r]], wheel: 'chrome', head: [81 * k, 40 * k], tail: [15 * k, 25 * k] };
 }
 function flyer() {
   const L = 160, c = canvas(L, 40);
   c.poly([2, 14, 10, 24, 50, 32, 104, 32, 150, 22, 158, 16, 150, 10, 20, 8], PAINT, null, 160);
+  for (let x = 52; x < 104; x++) c.px(x, 31, PAINT_L, null, 200);              // sheen along the roof
   c.poly([56, 24, 64, 31, 102, 31, 124, 23], GLASS, null, 230);
+  // the cabin is lit from inside (warm), with the driver's head against it: it reads against the dark towers
+  c.poly([60, 24, 66, 30, 100, 30, 118, 24], [110, 80, 60], [150, 95, 55], 200);
+  c.rect(84, 24, 89, 28, [26, 22, 28]); c.disc(86.5, 28.5, 2.2, [26, 22, 28]);
+  for (let x = 14; x < 148; x++) c.px(x, 15, [70, 235, 255], [60, 220, 255], 220);          // neon strip on the flank
   for (let x = 14; x < 150; x++) c.px(x, 8, [120, 80, 255], [110, 60, 255], 200);           // underglow line
   for (let x = 20; x < 140; x++) c.px(x, 7, [70, 40, 160], [70, 30, 200]);
-  c.rect(0, 12, 6, 20, [255, 120, 40], [255, 110, 30], 200);                 // thruster
+  c.rect(0, 11, 7, 21, [255, 150, 60], [255, 130, 40], 200);                 // thruster
+  c.rect(0, 13, 3, 19, [255, 230, 180], [255, 220, 160], 220);
   c.rect(152, 15, 158, 19, HEAD, HEAD, 240);
   c.px(40, 30, [255, 40, 40], [255, 40, 40]); c.px(118, 30, [40, 255, 90], [40, 255, 90]);
   return { c, wheels: [], head: [156, 17], tail: [2, 16], flyer: true };
@@ -183,8 +203,10 @@ function hauler() {
   for (let x = 24; x < 228; x += 22) c.rect(x, 18, x + 18, 52, [100, 104, 112]);
   c.poly([236, 40, 244, 58, 262, 52, 270, 40], GLASS, null, 230);
   for (let x = 6; x < 270; x += 8) c.px(x, 12, [255, 170, 40], [255, 150, 30]);
+  for (let x = 28; x < 226; x += 22) c.rect(x, 56, x + 10, 60, [255, 215, 150], [255, 190, 110]);    // lit portholes of the crew deck
+  for (let x = 2; x < 268; x++) c.px(x, 62, [255, 60, 200], [255, 40, 190], 200);           // a magenta band under the roof
   c.rect(0, 22, 8, 40, [255, 120, 40], [255, 100, 30]);
-  c.text('CARGA', 100, 42, [200, 200, 210], [120, 120, 130]);
+  c.text(lifeText('hauler'), 120, 44, [200, 200, 210], [120, 120, 130], lifeFont('bold'), true);
   return { c, wheels: [], head: [276, 32], tail: [2, 30], flyer: true, beacons: [[140, 67, [255, 40, 40]]] };
 }
 

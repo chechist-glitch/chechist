@@ -42,6 +42,11 @@ const drawsBefore = (a, b) => {
   if (pa !== pb) return pa;            // planes before layers of equal depth
   return a._id < b._id;
 };
+/** the look of the light (atmos.js POST_DEFAULTS: lightReach / spotReach / lightFalloff / lightGain); a light with
+ *  lookFree (the player's fill, the flash of a shot) keeps its own reach, falloff and intensity */
+export const lookReach = (L, post) => (L.lookFree ? 1 : (L.type === 'spot' ? post.spotReach : post.lightReach) || 1);
+export const lookFalloff = (L, post) => (L.lookFree ? 1 : post.lightFalloff || 1);
+
 function sortDrawables(arr) {          // insertion sort: one comparison per element when already sorted
   for (let i = 1; i < arr.length; i++) {
     const v = arr[i];
@@ -251,7 +256,7 @@ export function createRenderer(engine) {
 
   // compiled on first use (the debug / count variants cost nothing until their view is opened)
   const programs = {};
-  const SPRITE_SAMPLERS = { u_albedo: 0, u_normal: 1, u_emissive: 2, u_relief: 3 };
+  const SPRITE_SAMPLERS = { u_albedo: 0, u_normal: 1, u_emissive: 2, u_relief: 3, u_inst: 7 };   // u_inst: spritelist.js INST_UNIT
   const G_SAMPLERS = { u_g0: 0, u_g1: 1, u_g2: 2, u_g3: 3, u_mask: 4, u_scene: 5 };
   const VARIANT = [null, 'DEBUG_LONCHAS', 'COUNT'];
   function prog(key) {
@@ -340,11 +345,25 @@ export function createRenderer(engine) {
    * @param {number} ndcY       ndc per reference px, y
    * @param {number} pxPerRef   target px per reference px
    */
+  // the textures and samplers of units 0..3 as drawList left them (a batch binds only what changed: most of the GL
+  // calls of a frame are these binds); unknown at the start of every drawList (other passes bind freely)
+  const boundTex = [null, null, null, null], boundSamp = [null, null, null, null];
+  let activeUnit = -1;
+  const bindU = (unit, tex, samp) => {
+    if (boundTex[unit] === tex && boundSamp[unit] === samp) return;
+    if (activeUnit !== unit) { gl.activeTexture(gl.TEXTURE0 + unit); activeUnit = unit; }
+    if (boundTex[unit] !== tex) { gl.bindTexture(gl.TEXTURE_2D, tex); boundTex[unit] = tex; }
+    if (boundSamp[unit] !== samp) { gl.bindSampler(unit, samp); boundSamp[unit] = samp; }
+  };
+  const forgetBinds = () => { for (let u = 0; u < 4; u++) { boundTex[u] = undefined; boundSamp[u] = undefined; } activeUnit = -1; };
+
   r.drawList = (list, mask, ndcX, ndcY, pxPerRef) => {
     const scene = engine.scene;
     const variant = mask ? 0 : F.variant;
     const vols = engine.volumes;
     let cur = null, curLayer = null, planeReady = false;
+    list.bindInstances();
+    forgetBinds();
     for (let i = 0; i < list.items; i++) {
       const kind = list.kind[i];
       const tex = list.tex[i];
@@ -356,6 +375,7 @@ export function createRenderer(engine) {
           p.f4('u_proj', ndcX, ndcY, pxPerRef, F.shiftY);
           const t = vols.sideTint;
           p.f4('u_side', t[0], t[1], t[2], vols.sideGlow);
+          p.f1('u_cut', mask ? 0 : engine.post.cut || 0);      // the cut edge of flat cards (atmos.js POST_DEFAULTS)
           curLayer = null;
         }
         const layer = list.ref[i];
@@ -364,9 +384,9 @@ export function createRenderer(engine) {
           const pl = CAM_D / (CAM_D + layer.z);
           p.f4('u_layer', F.camX * pl, F.camY * pl, layer.z, layer.lit ? 1 : 0);
         }
-        glx.bindTex(0, tex.albedo);
-        if (!mask) { glx.bindTex(1, tex.normal); glx.bindTex(2, tex.emissive); }
-        if (vol) glx.bindTex(3, tex.reliefMap);
+        bindU(0, tex.albedo, null);
+        if (!mask) { bindU(1, tex.normal, null); bindU(2, tex.emissive, null); }
+        if (vol) bindU(3, tex.reliefMap, null);
         list.drawBatch(i);
         glx.drawCalls++;
       } else {
@@ -376,7 +396,7 @@ export function createRenderer(engine) {
           cur = p; p.use();
           if (!planeReady) { r.setFrameUniforms(p); planeReady = true; }
         }
-        tex.ensureMips();
+        if (!tex._mips) { tex.ensureMips(); forgetBinds(); }         // (it binds the maps to make their mipmaps)
         const sx = tex.w / g.tileW;
         if (kind === KIND_GROUND) {
           p.f3('u_origin', g.x0, g.y, g.z0);
@@ -400,9 +420,9 @@ export function createRenderer(engine) {
           p.f2('u_ripple', 0, 7);
         }
         p.v3('u_tint', g.tint);
-        glx.bindTex(0, tex.albedo, r.tileSampler);
-        glx.bindTex(1, tex.normal, r.tileSampler);
-        glx.bindTex(2, tex.emissive, r.tileSampler);
+        bindU(0, tex.albedo, r.tileSampler);
+        bindU(1, tex.normal, r.tileSampler);
+        bindU(2, tex.emissive, r.tileSampler);
         gl.bindVertexArray(r.planeVao);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         glx.drawCalls++;
@@ -471,7 +491,7 @@ export function createRenderer(engine) {
       if (!L.enabled || !(L.radius > 0)) continue;
       const k = L.driver ? L.intensity * L.driver.value : L.intensity;
       if (!(k > 0)) continue;
-      let cx = L.x, cy = L.y, cz = L.z, R = L.radius;
+      let cx = L.x, cy = L.y, cz = L.z, R = L.radius * lookReach(L, engine.post);
       if (L.type === 'tube') {
         const dx = L.x2 - L.x, dy = L.y2 - L.y, dz = L.z2 - L.z;
         cx += dx * 0.5; cy += dy * 0.5; cz += dz * 0.5;
@@ -490,9 +510,29 @@ export function createRenderer(engine) {
       rects[n * 4] = x0; rects[n * 4 + 1] = y0; rects[n * 4 + 2] = x1 - x0; rects[n * 4 + 3] = y1 - y0;
       n++;
     }
+    // the light budget of the quality preset (quality.maxLights, 0 = none): over it the frame keeps its most important
+    // lights - intensity x brightest channel x the pixels they light; lookFree ones (the player's, a shot's) always stay
+    const max = engine.quality.maxLights | 0;
+    if (max > 0 && n > max) {
+      const sc = lightScore;
+      for (let i = 0; i < n; i++) {
+        const L = vis[i], c = L.color, k = L.driver ? L.intensity * L.driver.value : L.intensity;
+        sc[i] = L.lookFree ? Infinity : k * Math.max(c[0], c[1], c[2]) * rects[i * 4 + 2] * rects[i * 4 + 3];
+      }
+      const cut = sc.slice(0, n).sort((a, b) => b - a)[max - 1];
+      let m = 0;
+      for (let i = 0; i < n && m < max; i++) {
+        if (sc[i] < cut) continue;
+        vis[m] = vis[i];
+        for (let j = 0; j < 4; j++) rects[m * 4 + j] = rects[i * 4 + j];
+        m++;
+      }
+      n = m;
+    }
     vis.length = n;
     engine.stats.lights = n;
   }
+  const lightScore = [];
 
   /** Step 6: ambient + emissive + sky, then every visible light, into sceneHDR. */
   function passLighting() {
@@ -508,8 +548,10 @@ export function createRenderer(engine) {
     const b = prog('base').use();
     r.setFrameUniforms(b);
     r.setSkyUniforms(b);
-    b.v3('u_ambSky', scene.ambient.sky);
-    b.v3('u_ambGround', scene.ambient.ground);
+    // (engine.post.ambient: the look 3 of the light in atmos.js, POST_DEFAULTS)
+    const ak = engine.post.ambient === undefined ? 1 : engine.post.ambient, as = scene.ambient.sky, ag = scene.ambient.ground;
+    b.f3('u_ambSky', as[0] * ak, as[1] * ak, as[2] * ak);
+    b.f3('u_ambGround', ag[0] * ak, ag[1] * ak, ag[2] * ak);
     b.f1('u_lightOnly', F.lightOnly);
     glx.drawFullscreen();
 
@@ -523,6 +565,7 @@ export function createRenderer(engine) {
     const shadows = q.shadows !== false;
     const cSteps = shadows && q.contactShadows !== false ? Math.min(32, Math.max(0, q.contactSteps | 0)) : 0;
     lp.f4('u_contact', cSteps, q.contactLength || 24, q.contactThickness || 12, q.contactStrength === undefined ? 0.8 : q.contactStrength);
+    lp.f1('u_trace', q.name === 'high' && (post.tracedShadows === undefined || post.tracedShadows > 0) ? 1 : 0);   // ssr.js / lighting.js
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE);
@@ -530,17 +573,18 @@ export function createRenderer(engine) {
     const rects = r.lightRects;
     for (let i = 0; i < vis.length; i++) {
       const L = vis[i];
-      const k = L.driver ? L.intensity * L.driver.value : L.intensity;
+      const k = (L.driver ? L.intensity * L.driver.value : L.intensity) * (L.lookFree ? 1 : post.lightGain || 1);
       const type = L.type === 'spot' ? 1 : (L.type === 'tube' ? 2 : 0);
-      lp.f4('u_lpos', L.x, L.y, L.z, L.radius);
+      const reach = lookReach(L, post);
+      lp.f4('u_lpos', L.x, L.y, L.z, L.radius * reach);
       lp.f4('u_lpos2', L.x2, L.y2, L.z2, type);
       lp.f4('u_lcolor', L.color[0] * k, L.color[1] * k, L.color[2] * k, Math.max(L.size, 0.01));
       const dl = Math.sqrt(L.dirX * L.dirX + L.dirY * L.dirY + L.dirZ * L.dirZ) || 1;
-      lp.f4('u_ldir', L.dirX / dl, L.dirY / dl, L.dirZ / dl, Math.max(L.size, L.falloff * L.radius, 1));
+      lp.f4('u_ldir', L.dirX / dl, L.dirY / dl, L.dirZ / dl, Math.max(L.size, L.falloff * lookFalloff(L, post) * L.radius * reach, 1));
       const outer = Math.cos(Math.min(L.angle, 3.1));
       const inner = Math.cos(Math.min(L.angle, 3.1) * (1 - Math.min(Math.max(L.softness, 0.02), 1)));
       lp.f4('u_lcone', outer, Math.max(inner, outer + 1e-4), L.castShadow && shadows ? 1 : 0, L.rim * post.rim);
-      lp.f4('u_lmisc', L.specular * post.specular, F.lightOnly, post.specModel || 0, 0);   // specModel: atmos.js POST_DEFAULTS
+      lp.f4('u_lmisc', L.specular * post.specular, F.lightOnly, post.specModel || 0, post.glints || 0);   // specModel, glints: atmos.js POST_DEFAULTS
       gl.scissor(rects[i * 4], rects[i * 4 + 1], rects[i * 4 + 2], rects[i * 4 + 3]);
       glx.drawFullscreen();
     }
