@@ -104,6 +104,9 @@ export function createGame(engine, o = {}) {
     cameraHit({ shake = 0, zoom = 0, flash: fl = 0, slow = 0, slowTime = 0.25 } = {}) {
       director.hit(shake, zoom);
       if (Math.abs(fl) > Math.abs(flash)) flash = fl;
+      // the strength of the slow motion (director.tune.slowMo: 0 = none, 1 = as asked, more = slower)
+      const sm = director.tune.slowMo === undefined ? 1 : director.tune.slowMo;
+      if (slow > 0 && slow < 1) slow = sm > 0 ? Math.max(0.05, 1 - (1 - slow) * sm) : 1;
       if (slow > 0 && slow < 1) { slowScale = Math.min(slowLeft > 0 ? slowScale : 1, slow); slowLeft = Math.max(slowLeft, slowTime); loop.timeScale = Math.min(loop.timeScale, slowScale); }
     },
     /** simulation time */
