@@ -107,17 +107,16 @@ export function createGame(engine, o = {}) {
         grounded: player.grounded, running: player.running, still: player.aim < 0.8 ? 0 : player.still, aiming: player.aim < player.tune.aimHold, z: rooms.z });
       director.pose(pose1);
       feel.update(dt, player, rooms.z, rooms.phase === 'street' && engine.scene.rain && engine.scene.rain.intensity > 0);
-      occluders.update(dt, player, rooms.z, pose1);
+      occluders.update(dt, player, rooms.z, pose1, rooms.opening);
       engine.update(t, dt);
     },
     /** Draw the frame. alpha (0..1, default 1): where between the last two simulation steps it is shown. */
     draw(alpha = 1) {
       director.write(pose0, pose1, alpha);
-      if (flash) {                         // the exposure flash of a camera hit, per drawn frame (not game time)
-        engine.post.exposure = baseExposure * Math.max(0.35, 1 + flash);
-        flash = Math.abs(flash) < 0.01 ? 0 : flash * 0.72;
-        if (!flash) engine.post.exposure = baseExposure;
-      }
+      // exposure: the street's, x the eye adapting inside a shop (rooms.exposure), x the flash of a camera hit (it
+      // dies per drawn frame, not game time)
+      engine.post.exposure = baseExposure * rooms.exposure * Math.max(0.35, 1 + flash);
+      if (flash) flash = Math.abs(flash) < 0.01 ? 0 : flash * 0.72;
       avatar.place(alpha);
       engine.draw(loop.t - (1 - alpha) * loop.step);
     },

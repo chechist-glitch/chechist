@@ -26,6 +26,8 @@ export function createAvatar(engine, o = {}) {
   const cur = { x: 0, y: 0, z: o.z || 0 }, prev = { ...cur };
   const av = {
     fill,
+    /** where the fill light sits: depth in front of the puppet's plane (world px; rooms.js brings it closer inside) */
+    fillDz: -46,
     sheet, layer, sprites,
     /** current clip and frame (for the muzzle / head points) */
     clip: 'idle', frame: 0, aim: false,
@@ -65,7 +67,7 @@ export function createAvatar(engine, o = {}) {
       const z = prev.z + (cur.z - prev.z) * alpha;
       layer.z = z;
       const pz = CAM_D / (CAM_D + z);
-      fill.x = x - (cur.facing || 1) * 26; fill.y = y + 58; fill.z = z - 46;
+      fill.x = x - (cur.facing || 1) * 26; fill.y = y + 58; fill.z = z + av.fillDz;
       for (const s of sprites) { s.x = x * pz; s.y = y * pz; s.scale = av.scale * pz; }   // world px of its plane
     },
     /** World point of the muzzle (plane coordinates) for the current frame. */
