@@ -571,5 +571,11 @@ export function installLens(engine) {
     mark(null);
   }
 
-  return { lens, update, setCoc, run, LENS_DEFAULTS };
+  /** u_pbk of the particles: bokeh of the additive ones in front of the focus (the same as the lights of the layers) */
+  function setPointBokeh(p) {
+    const capRef = lens.on ? (+post.nearBokehMax || 0.075) * VIEW_H / Math.max(F.zoom, 1e-4) : 0;
+    p.f2('u_pbk', lens.on ? Math.max(0, +post.nearBokeh || 0) : 0, capRef);
+  }
+
+  return { lens, update, setCoc, setPointBokeh, run, LENS_DEFAULTS };
 }
