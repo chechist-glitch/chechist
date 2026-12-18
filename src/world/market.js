@@ -36,7 +36,9 @@ import { makeNewsBox, makeVendingBox, makeBikeRack, makeCardboard, makeLitter } 
 import { makeBuilding, GROUND_H, FLOOR_H } from '../art/city/buildings.js';
 import { flattenPiece, pieceFx, LIGHT, M, Rng } from '../art/city/core.js';
 import { makeShaft, makeSkybridge, makeGlowDot } from '../art/city/towers.js';
-import { makeSkyline, makeTower, makeMegablock, makeGiantAd } from '../art/city/skyline.js';
+import { makeMegablock, makeGiantAd } from '../art/city/skyline.js';
+import { makeFarStrip, makeFarTower } from '../art/city/farcity.js';
+import { createSpriteData } from '../art/spritedata.js';
 import { makeAdPanel } from '../art/city/signs.js';
 import { makeCableSpan, makeLaundryLine, makeGallery, makeMetalStair, makeBalcony, makeACUnit, makeFireEscape, makeRailing } from '../art/city/attachments.js';
 import { makeDeckEdge, makeFountain, makeMotorwaySpan, makePier } from '../art/city/plaza.js';
@@ -113,17 +115,22 @@ const FRONT = [
 const FRONT_U0 = -250;
 const LEFT_CLOSER = { seed: 777, style: 'plaster', w: 300, floors: 4, tower: { x0: 20, x1: 270, floors: 14, dz: 12, styles: ['panel', 'curtain'] } };
 
-/** The second row across the cross street (u = layer px at z 340): kit building + a shaft, baked. */
+/**
+ * The second row across the cross street (u = layer px at z 340): kit buildings, each with its own shape, baked.
+ * shape: tower (a shaft on the plinth, default) | stepped (three set-back segments) | slim (a narrow tall shaft) |
+ * low (an old block of a few storeys and no shaft: the far city shows over it); styles: the shaft's segments;
+ * roof: 'billboard' (a roof billboard on the shaft); bridge: a skybridge to the next tower on the right.
+ */
 const BACK = [
-  { seed: 620, style: 'workshop', u: -700, floors: 10 },
-  { seed: 553, style: 'plaster', u: -380, floors: 11 },
-  { seed: 502, style: 'tenement', u: -40, floors: 9 },
-  { seed: 469, style: 'glass', u: 330, floors: 12 },
-  { seed: 418, style: 'tile', u: 690, floors: 10 },
-  { seed: 486, style: 'galeria', u: 1040, floors: 11 },
-  { seed: 435, style: 'workshop', u: 1410, floors: 12 },
-  { seed: 611, style: 'tile', u: -1060, floors: 12 },
-  { seed: 644, style: 'plaster', u: 1780, floors: 10 },
+  { seed: 611, style: 'tile', u: -1060, floors: 12, roof: 'billboard', bridge: true },
+  { seed: 620, style: 'workshop', u: -700, floors: 0, shape: 'low' },
+  { seed: 553, style: 'plaster', u: -380, floors: 13, shape: 'stepped', styles: ['loggia', 'panel', 'tile'] },
+  { seed: 502, style: 'tenement', u: -40, floors: 9, bridge: true },
+  { seed: 469, style: 'glass', u: 330, floors: 11, shape: 'slim', styles: ['curtain', 'ribbon'] },
+  { seed: 418, style: 'tile', u: 690, floors: 10, roof: 'billboard' },
+  { seed: 486, style: 'galeria', u: 1040, floors: 12, shape: 'stepped', styles: ['panel', 'loggia', 'curtain'], bridge: true },
+  { seed: 435, style: 'workshop', u: 1410, floors: 11, styles: ['ribbon', 'tile'] },
+  { seed: 644, style: 'plaster', u: 1780, floors: 0, shape: 'low' },
 ];
 const Z_ROW2 = 340;
 
@@ -244,25 +251,52 @@ export function* marketSteps(engine) {
   const fg2 = L('fg2', LAYER_Z.fg2);
   const pF = P(LAYER_Z.facade), pR = P(Z_ROW2);
 
-  // ---- far city: three unlit rows, each baked into a few cards (one atlas per layer), hazed and blued by
-  //      distance; blinking beacons (bigger dots, three drivers per row, so they batch)
+  // ---- far city: unlit rows, each baked into a few cards (one atlas per layer), hazed and blued by distance;
+  //      the strips and landmarks of farcity.js (every shape of building, windows in every state); blinking
+  //      beacons (bigger dots, three drivers per row, so they batch); a few windows that flicker (a TV, a failing
+  //      tube, a light switched on and off): a small card laid on the window, three shared drivers per row
+  const flickCard = new Map();
   const farRow = (layer, items, hz, seed) => {
     const dot = makeGlowDot([255, 70, 56], layer.z < 1500 ? 3 : 2);
     const drivers = [0, 1, 2].map((k) => scene.flicker({ type: 'blink', speed: 0.27 + 0.11 * k, depth: 0.92, seed: seed + k }));
-    let nb = 0;
+    const winDrivers = [scene.flicker({ type: 'tv', speed: 0.6, depth: 0.75, seed: seed + 5 }), scene.flicker({ type: 'neon', speed: 1, depth: 1, seed: seed + 6 }),
+      scene.flicker({ type: 'blink', speed: 0.045, depth: 0.85, seed: seed + 7 })];
+    let nb = 0, nf = 0;
     for (const it of items) {
       const card = bakePiece(it.piece, { levels: false });
       haze(card.sprite, hz.rgb, hz.k, hz.kb, hz.e);
       A.add(layer, card.sprite, { x: it.u, y: it.v || 0, ax: card.ax, ay: card.ay });
-      pieceFx(it.piece).filter((f) => f.kind === 'beacon').forEach((f) => {
+      const fxs = pieceFx(it.piece);
+      fxs.filter((f) => f.kind === 'beacon').forEach((f) => {
         if (nb++ % 2) return;
         A.add(layer, dot, { x: it.u + f.dx, y: (it.v || 0) + f.dy, emissive: hz.beacon, driver: drivers[nb % 3], order: 1 });
       });
+      // the flickering windows: one in three, at most 14 a row
+      fxs.filter((f) => f.kind === 'flicker').forEach((f, k) => {
+        if ((k + seed) % 3 || nf >= 14) return;
+        const key = layer.name + ':' + f.w + 'x' + f.h + f.rgb;
+        if (!flickCard.has(key)) {
+          const sd = createSpriteData(f.w, f.h), rgb = [1, 3, 5].map((i) => parseInt(f.rgb.slice(i, i + 2), 16));
+          for (let i = 0; i < f.w * f.h; i++) for (let c = 0; c < 3; c++) { sd.albedo[i * 4 + c] = rgb[c] >> 2; sd.emissive[i * 4 + c] = rgb[c]; }
+          for (let i = 0; i < f.w * f.h; i++) sd.albedo[i * 4 + 3] = 255;
+          sd.frames = [{ x: 0, y: 0, w: f.w, h: f.h, ax: 0, ay: 0 }];
+          flickCard.set(key, haze(sd, hz.rgb, hz.k, hz.kb, hz.e));
+        }
+        A.add(layer, flickCard.get(key), { x: it.u + f.dx, y: (it.v || 0) + f.dy, ax: 0, ay: 0, driver: winDrivers[nf++ % 3], order: 1 });
+      });
     }
   };
+  // tall towers rising far over the second row: from up high (climbing, the plaza) the far city still closes the sky
+  const tall = (seed, depth, us, h0, h1) => us.map((u, k) => {
+    const r = new Rng(seed + k);
+    const w = depth === 'far' ? r.int(50, 120) : depth === 'mid' ? r.int(90, 190) : r.int(120, 220);
+    return { piece: makeFarTower(seed + k, { depth, kind: r.pick(['slab', 'setback', 'cantilever', 'round', 'slant', 'screen', 'twin', 'stack', 'podium']), w, h: r.int(h0, h1) }), u };
+  });
   // the far wall (z 5000): megablocks shoulder to shoulder, two narrow notches of sky, giant adverts on them
   yield [at('far'), 'far'];
   farRow(wall, [
+    ...tall(1200, 'far', [-1250, -900, -550, -150, 250, 650, 1050, 1400], 900, 1180),
+    { piece: makeFarStrip(30, { depth: 'far', w: 1020, h: 600, kinds: ['mega', 'setback', 'podium', 'slab', 'slant', 'needle', 'round'] }), u: -2396 },
     { piece: makeMegablock(31, { depth: 'far', w: 430, h: 640 }), u: -540 },
     { piece: makeMegablock(32, { depth: 'far', w: 380, h: 700 }), u: -120 },
     { piece: makeMegablock(33, { depth: 'far', w: 420, h: 660 }), u: 296 },
@@ -270,61 +304,66 @@ export function* marketSteps(engine) {
     { piece: makeGiantAd(35, { depth: 'far', w: 64, h: 90 }), u: -300, v: 420 },
     { piece: makeGiantAd(36, { depth: 'far', w: 52, h: 120 }), u: 520, v: 380 },
     { piece: makeMegablock(37, { depth: 'far', w: 420, h: 650 }), u: -980 },
-    { piece: makeMegablock(38, { depth: 'far', w: 440, h: 700 }), u: -1420 },
+    { piece: makeFarTower(38, { depth: 'far', kind: 'mega', w: 440, h: 700 }), u: -1420 },
     { piece: makeMegablock(39, { depth: 'far', w: 400, h: 680 }), u: 1112 },
-    { piece: makeMegablock(40, { depth: 'far', w: 420, h: 640 }), u: 1512 },
+    { piece: makeFarTower(40, { depth: 'far', kind: 'mega', w: 420, h: 640 }), u: 1512 },
   ], { rgb: [40, 52, 82], k: 0.36, kb: 0.62, e: 0.85, beacon: 4.5 }, 11);
-  // the row at z 3400: far skyline, megablocks
+  // the row at z 3400: far skyline, a megablock
   farRow(row35, [
-    { piece: makeSkyline(141, { depth: 'far', w: 1024, h: 520, density: 0.95, wrap: false }), u: -1800 },
-    { piece: makeSkyline(142, { depth: 'far', w: 1024, h: 540, density: 0.95, wrap: false }), u: -776 },
-    { piece: makeSkyline(143, { depth: 'far', w: 1024, h: 500, density: 0.95, wrap: false }), u: 248 },
-    { piece: makeSkyline(144, { depth: 'far', w: 1024, h: 530, density: 0.95, wrap: false }), u: 1272 },
+    ...tall(1300, 'far', [-1500, -1150, -800, -450, -100, 250, 600, 950, 1300, 1650], 950, 1250),
+    { piece: makeFarStrip(141, { depth: 'far', w: 1020, h: 520 }), u: -1800 },
+    { piece: makeFarStrip(142, { depth: 'far', w: 1020, h: 540 }), u: -780 },
+    { piece: makeFarStrip(143, { depth: 'far', w: 1020, h: 500 }), u: 240 },
+    { piece: makeFarStrip(144, { depth: 'far', w: 1020, h: 530 }), u: 1260 },
     { piece: makeMegablock(145, { depth: 'far', w: 340, h: 600 }), u: -300 },
     { piece: makeGiantAd(146, { depth: 'far', w: 60, h: 100 }), u: 900, v: 330 },
   ], { rgb: [43, 56, 87], k: 0.31, kb: 0.56, e: 0.88, beacon: 4.2 }, 41);
-  // fourth row (z 2200): two skyline strips of mid towers + a megablock and adverts
+  // fourth row (z 2200): strips of mid towers, a megastructure, a needle and an advert
   yield [at('far', 0.3), 'far'];
   farRow(row4, [
-    { piece: makeSkyline(41, { depth: 'mid', w: 1024, h: 600, density: 0.9, wrap: false }), u: -780 },
-    { piece: makeSkyline(42, { depth: 'mid', w: 1024, h: 620, density: 0.9, wrap: false }), u: 200 },
-    { piece: makeMegablock(43, { depth: 'mid', w: 300, h: 560 }), u: -180 },
-    { piece: makeTower(44, { depth: 'mid', kind: 'needle', h: 640 }), u: 640 },
+    ...tall(1400, 'mid', [-1400, -1050, -700, -350, 0, 350, 700, 1050, 1400, 1750], 1000, 1320),
+    { piece: makeFarStrip(41, { depth: 'mid', w: 1020, h: 600 }), u: -784 },
+    { piece: makeFarStrip(42, { depth: 'mid', w: 1020, h: 620 }), u: 192 },
+    { piece: makeFarTower(43, { depth: 'mid', kind: 'mega', w: 300, h: 560 }), u: -180 },
+    { piece: makeFarTower(44, { depth: 'mid', kind: 'needle', h: 640 }), u: 640 },
     { piece: makeGiantAd(45, { depth: 'mid', w: 70, h: 110 }), u: 330, v: 300 },
-    { piece: makeSkyline(46, { depth: 'mid', w: 1024, h: 610, density: 0.9, wrap: false }), u: -1804 },
-    { piece: makeSkyline(47, { depth: 'mid', w: 1024, h: 590, density: 0.9, wrap: false }), u: 1224 },
+    { piece: makeFarStrip(46, { depth: 'mid', w: 1020, h: 610 }), u: -1804 },
+    { piece: makeFarStrip(47, { depth: 'mid', w: 1020, h: 590 }), u: 1212 },
   ], { rgb: [46, 60, 92], k: 0.26, kb: 0.5, e: 0.9, beacon: 4 }, 21);
-  // the row at z 1400: mid towers, a needle, adverts
+  // the row at z 1400: mid towers, a round tower, a cantilever, adverts
   farRow(row14, [
-    { piece: makeSkyline(151, { depth: 'mid', w: 1024, h: 640, density: 0.85, wrap: false }), u: -1820 },
-    { piece: makeSkyline(152, { depth: 'mid', w: 1024, h: 660, density: 0.85, wrap: false }), u: -796 },
-    { piece: makeSkyline(153, { depth: 'mid', w: 1024, h: 620, density: 0.85, wrap: false }), u: 228 },
-    { piece: makeSkyline(154, { depth: 'mid', w: 1024, h: 650, density: 0.85, wrap: false }), u: 1252 },
-    { piece: makeTower(155, { depth: 'mid', kind: 'twin', w: 150, h: 700 }), u: -120 },
-    { piece: makeTower(156, { depth: 'mid', kind: 'stepped', w: 140, h: 720 }), u: 900 },
+    ...tall(1500, 'mid', [-1600, -1250, -900, -550, -200, 150, 500, 850, 1200, 1550, 1900], 1000, 1320),
+    { piece: makeFarStrip(151, { depth: 'mid', w: 1020, h: 640, density: 0.8 }), u: -1820 },
+    { piece: makeFarStrip(152, { depth: 'mid', w: 1020, h: 660, density: 0.8 }), u: -800 },
+    { piece: makeFarStrip(153, { depth: 'mid', w: 1020, h: 620, density: 0.8 }), u: 220 },
+    { piece: makeFarStrip(154, { depth: 'mid', w: 1020, h: 650, density: 0.8 }), u: 1240 },
+    { piece: makeFarTower(155, { depth: 'mid', kind: 'round', w: 120, h: 700 }), u: -120 },
+    { piece: makeFarTower(156, { depth: 'mid', kind: 'cantilever', w: 150, h: 720 }), u: 900 },
     { piece: makeGiantAd(157, { depth: 'mid', w: 90, h: 130 }), u: 420, v: 320 },
   ], { rgb: [50, 64, 95], k: 0.21, kb: 0.45, e: 0.95, beacon: 3.8 }, 51);
   // third row (z 900): near-class towers, tall and close together
   yield [at('far', 0.56), 'far'];
   farRow(row3, [
-    { piece: makeSkyline(51, { depth: 'near', w: 1024, h: 560, density: 0.85, wrap: false, cranes: false }), u: -760 },
-    { piece: makeSkyline(52, { depth: 'near', w: 1024, h: 580, density: 0.85, wrap: false, cranes: false }), u: 240 },
-    { piece: makeTower(53, { depth: 'near', kind: 'stepped', w: 150, h: 700 }), u: -420 },
-    { piece: makeTower(54, { depth: 'near', kind: 'slab', w: 170, h: 720 }), u: 120 },
-    { piece: makeTower(55, { depth: 'near', kind: 'twin', w: 160, h: 690 }), u: 620 },
-    { piece: makeTower(56, { depth: 'near', kind: 'frame', w: 120, h: 660 }), u: 1060 },
+    ...tall(1600, 'near', [-1300, -900, -500, -100, 300, 700, 1100, 1500, 1900], 1050, 1290),
+    { piece: makeFarStrip(51, { depth: 'near', w: 1020, h: 560, density: 0.85 }), u: -764 },
+    { piece: makeFarStrip(52, { depth: 'near', w: 1020, h: 580, density: 0.85 }), u: 232 },
+    { piece: makeFarTower(53, { depth: 'near', kind: 'setback', w: 170, h: 700 }), u: -420 },
+    { piece: makeFarTower(54, { depth: 'near', kind: 'screen', w: 150, h: 720 }), u: 120 },
+    { piece: makeFarTower(55, { depth: 'near', kind: 'twin', w: 180, h: 690 }), u: 620 },
+    { piece: makeFarTower(56, { depth: 'near', kind: 'skeleton', w: 120, h: 660 }), u: 1060 },
     { piece: makeGiantAd(57, { depth: 'near', w: 120, h: 150 }), u: -110, v: 250 },
-    { piece: makeSkyline(58, { depth: 'near', w: 1024, h: 570, density: 0.85, wrap: false, cranes: false }), u: -1784 },
-    { piece: makeSkyline(59, { depth: 'near', w: 1024, h: 560, density: 0.85, wrap: false, cranes: false }), u: 1264 },
+    { piece: makeFarStrip(58, { depth: 'near', w: 1020, h: 570, density: 0.85 }), u: -1784 },
+    { piece: makeFarStrip(59, { depth: 'near', w: 1020, h: 560, density: 0.85 }), u: 1252 },
   ], { rgb: [52, 68, 98], k: 0.16, kb: 0.4, e: 1.0, beacon: 3.5 }, 31);
   // the row at z 560: near towers close behind the second row, tall enough to show over it
   farRow(row56, [
-    { piece: makeSkyline(161, { depth: 'near', w: 1024, h: 640, density: 0.8, wrap: false, cranes: false }), u: -1800 },
-    { piece: makeSkyline(162, { depth: 'near', w: 1024, h: 660, density: 0.8, wrap: false, cranes: false }), u: -776 },
-    { piece: makeSkyline(163, { depth: 'near', w: 1024, h: 650, density: 0.8, wrap: false, cranes: false }), u: 248 },
-    { piece: makeSkyline(164, { depth: 'near', w: 1024, h: 640, density: 0.8, wrap: false, cranes: false }), u: 1272 },
-    { piece: makeTower(165, { depth: 'near', kind: 'frame', w: 130, h: 760 }), u: 560 },
-    { piece: makeTower(166, { depth: 'near', kind: 'slab', w: 160, h: 740 }), u: -520 },
+    ...tall(1700, 'near', [-1500, -1100, -700, -300, 100, 500, 900, 1300, 1700, 2100], 1050, 1290),
+    { piece: makeFarStrip(161, { depth: 'near', w: 1020, h: 640, density: 0.8 }), u: -1800 },
+    { piece: makeFarStrip(162, { depth: 'near', w: 1020, h: 660, density: 0.8 }), u: -780 },
+    { piece: makeFarStrip(163, { depth: 'near', w: 1020, h: 650, density: 0.8 }), u: 240 },
+    { piece: makeFarStrip(164, { depth: 'near', w: 1020, h: 640, density: 0.8 }), u: 1260 },
+    { piece: makeFarTower(165, { depth: 'near', kind: 'stack', w: 170, h: 760 }), u: 560 },
+    { piece: makeFarTower(166, { depth: 'near', kind: 'cantilever', w: 170, h: 740 }), u: -520 },
   ], { rgb: [56, 72, 102], k: 0.1, kb: 0.32, e: 1.0, beacon: 3.2 }, 61);
   // dark "city floor" under the far layers
   const asphalt = makeGroundTile('asphalt', 4, { w: 128, d: 128 });
@@ -334,17 +373,27 @@ export function* marketSteps(engine) {
   const blink = [0, 1, 2].map((k) => scene.flicker({ type: 'blink', speed: 0.33 + 0.08 * k, depth: 0.95, seed: 60 + k }));
   const beaconDot = makeGlowDot([255, 64, 48], 2);
 
-  // ---- second row: kit buildings with shafts, each baked into ONE pixel-volume card, a few sign lights
+  // ---- second row: kit buildings, each with its shape (BACK), baked into ONE pixel-volume card, a few sign lights
+  const shafts = [];            // where each tower stands, for the skybridges
   for (const [i, d] of BACK.entries()) {
     yield [at('back', i / BACK.length), 'back'];
-    const b = makeBuilding(d.seed, { style: d.style, roof: false, billboard: false, usedText });
-    const sh = makeShaft(d.seed + 5, { w: Math.round(b.w * (0.72 + 0.04 * (i % 3))), floors: d.floors, signs: 1, ads: 0.7, usedText, gap: 0.6 });
-    const inset = Math.round((b.w - sh.info.w) * (i % 2 ? 0.25 : 0.7));
-    b.parts.push({ piece: sh, dx: inset, dy: b.h - 6, dz: 10 });
+    const low = d.shape === 'low';
+    const b = makeBuilding(d.seed, { style: d.style, roof: low, billboard: low && i % 2 === 0, floors: low ? 5 + (i % 2) : undefined, lit: 0.5, usedText });
+    if (!low) {
+      const k = d.shape === 'slim' ? 0.5 : 0.72 + 0.04 * (i % 3);
+      const sh = makeShaft(d.seed + 5, { w: Math.round(b.w * k), floors: d.floors, segments: d.shape === 'stepped' ? 3 : undefined, styles: d.styles, lit: 0.66, signs: 1, ads: 0.7, usedText, gap: 0.6 });
+      const inset = Math.round((b.w - sh.info.w) * (i % 2 ? 0.25 : 0.7));
+      b.parts.push({ piece: sh, dx: inset, dy: b.h - 6, dz: 10 });
+      // the clutter of its roof: tanks, masts, a shack, now and then a billboard
+      const top = sh.info.segments[sh.info.segments.length - 1];
+      const roof = makeRoofSet(d.seed + 9, { w: Math.max(80, top.x1 - top.x0 - 16), density: 0.85, billboard: d.roof === 'billboard' });
+      b.parts.push({ piece: roof, dx: inset + top.x0 + 8, dy: b.h - 6 + top.y1 - 6, dz: 10 + top.dz + ROOF_DZ });
+      shafts.push({ x0: d.u + inset, x1: d.u + inset + sh.info.w, top: b.h - 6 + sh.info.segments[0].y1, bridge: d.bridge });
+    }
     b.parts.sort((p, q) => q.dz - p.dz);
     yield [at('back', (i + 0.9) / BACK.length), 'back'];
     const card = bakePiece(b, { maxLevel: 20 });
-    A.add(row2, card.sprite, { x: d.u, y: 0, ax: card.ax, ay: card.ay, tint: [0.62, 0.70, 0.92], emissive: 0.85, step: 2 });
+    A.add(row2, card.sprite, { x: d.u, y: 0, ax: card.ax, ay: card.ay, tint: [0.62, 0.70, 0.92], emissive: 0.92, step: 2 });
     pieceFx(b).filter((f) => f.kind === 'beacon').forEach((f, k) => A.add(row2, beaconDot, { x: d.u + f.dx, y: f.dy, dz: -4, emissive: 3.2, driver: blink[(i + k) % 3] }));
     if (i % 2 === 0) continue;
     const keep = strongest(b, 1, (l) => l.tag === 'sign');
@@ -352,6 +401,14 @@ export function* marketSteps(engine) {
       if (!keep(l)) continue;
       scene.addLight({ x: (d.u + n.x + l.dx) / pR, y: (n.y + l.dy) / pR, z: Z_ROW2 - 20, color: l.color, intensity: 1.3, radius: 280, size: 12, castShadow: false });
     }
+  }
+  // enclosed skybridges between neighbouring towers of the row, baked like them
+  shafts.sort((a, c) => a.x0 - c.x0);
+  for (let k = 0; k + 1 < shafts.length; k++) {
+    const a = shafts[k], c = shafts[k + 1], len = c.x0 - a.x1;
+    if (!a.bridge || len < 30 || len > 420) continue;
+    const card = bakePiece(makeSkybridge(700 + k, { w: len + 8, color: ['cyan', 'warm', 'magenta'][k % 3] }), { maxLevel: 8 });
+    A.add(row2, card.sprite, { x: a.x1 - 4, y: Math.round(Math.min(a.top, c.top) * (0.55 + 0.1 * (k % 3))), ax: card.ax, ay: card.ay, dz: -2, tint: [0.62, 0.70, 0.92], emissive: 0.92, step: 2 });
   }
   // big ad panels on the cross street, each washing its wall with its colour
   const adPanel = (seed, brand, u, v, col, w = 136, h = 80, pulse = null) => {
