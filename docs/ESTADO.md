@@ -225,6 +225,9 @@ arriba y forma del bokeh, y fuerza de los golpes de cámara y de la cámara lent
   mate ≤ 0,3), pactado con Vida sin canal nuevo;
 - presets: low apagado; medium con reflejos de 8 pasos; high con 14 pasos más las sombras (~0,8 + 0,4–1 ms).
 
+**Movimiento, segunda y última pasada en marcha:** rediseño como viajero del tiempo con plástico por encima, aparatos y
+electricidad, y una animación procedural con física (investigada en la web: ragdoll activo, IK de pies, inercia,
+anticipación, aplastar y estirar, verlet en el plástico y los cables).
 **Movimiento: personaje en VOLUMEN unido (e05aca6): 22 lonchas de piezas redondeadas, unos 19 px de fondo, casco con cresta, visor, hombreras, rodilleras, guantes, botas, cinturón, colgante, cable, antena y cápsula de mensajero con la flor de azahar; abrigo marfil con acentos naranja. Antes (5acd1a2 y a079dd1):**
 - personaje laminado como la ciudad: cada parte es una pila de cartas planas con un nivel entero por elemento y aire
   entre cartas;
