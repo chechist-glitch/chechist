@@ -12,6 +12,7 @@
 import { makePeopleAtlas, POSES, OUTFITS, HAIR } from '../art/people/generator.js';
 import { P as parallax } from '../world/layout.js';
 import { scanMarket } from './scan.js';
+import { readWeather } from './weather.js';
 
 const SKIN = [[1.0, 0.86, 0.75], [0.93, 0.74, 0.6], [0.8, 0.6, 0.45], [0.62, 0.43, 0.31], [0.45, 0.31, 0.22], [0.98, 0.8, 0.7]];
 const HAIRC = [[0.22, 0.16, 0.13], [0.12, 0.1, 0.1], [0.45, 0.3, 0.18], [0.75, 0.62, 0.42], [0.8, 0.8, 0.82], [0.9, 0.25, 0.55], [0.3, 0.75, 0.8], [0.55, 0.12, 0.1]];
@@ -76,7 +77,7 @@ export function installPeople(engine, info, opts = {}) {
     const per = {
       layer, X: o.X, dir: o.dir || (r() < 0.5 ? -1 : 1), speed: o.speed || r.range(34, 52) * (kid ? 0.85 : 1),
       mode: o.mode || 'walk', x0: o.x0 === undefined ? -400 : o.x0, x1: o.x1 === undefined ? 2000 : o.x1,
-      dist: r() * 400, phase: r() * 10, rate: r.range(0.8, 1.3), s, p, outfit, parts: [], lod: !!o.lod, umbrella: !!o.umbrella,
+      dist: r() * 400, phase: r() * 10, rate: r.range(0.8, 1.3), s, p, outfit, parts: [], lod: !!o.lod, umbrella: false, hasUmb: !!o.umbrella, umbAt: o.umbrella === true ? 0.02 : 0.04 + r() * 0.4, breathT: r() * 4,
       pause: 0, nextStop: r.range(6, 30), seedR: r, smokeT: r() * 3, Y: o.Y || 0, cut: o.cut === true ? 37 : (o.cut || 0),
     };
     const dz0 = o.dz0 || 0;
@@ -101,7 +102,7 @@ export function installPeople(engine, info, opts = {}) {
       if (r() < 0.12) per.visor = add('acc', [1, 1, 1], -1.4, { frame: atlas.acc(r() < 0.6 ? 'visorCyan' : 'visorRed'), emissive: 0.8 });
       else if (r() < 0.12) per.implant = add('acc', [1, 1, 1], -1.4, { frame: atlas.acc('implant'), emissive: 0.7 });
       if (r() < 0.25) per.bag = add('acc', r.pick(DARK).map((c) => c * 1.4), -1.0, { frame: atlas.acc(r() < 0.5 ? 'bag' : (r() < 0.5 ? 'backpack' : 'pack')), emissive: 0.6 });
-      if (per.umbrella) {
+      if (per.hasUmb) {
         const led = r();
         per.umb = add('acc', r.pick(DARK).map((c) => c * 1.3), -1.6, { frame: atlas.acc(led < 0.35 ? 'umbPlain' : led < 0.6 ? 'umbCyan' : led < 0.8 ? 'umbMagenta' : 'umbAmber'), emissive: 0.9 });
       }
@@ -131,7 +132,7 @@ export function installPeople(engine, info, opts = {}) {
       case 'serve': return ['serve', ((t * 0.3 + per.phase) % 1) < 0.3 ? 1 : 0];
       case 'idleF': return ['idleF', Math.floor(t * 0.6 + per.phase) & 1];
       case 'play': return ['phone', ((t * 1.7 + per.phase) % 1) < 0.5 ? 1 : 0];
-      case 'umbIdle': return ['umbIdle', Math.floor(t * 0.6 + per.phase) & 1];
+      case 'umbIdle': return [per.umbrella ? 'umbIdle' : 'idle', Math.floor(t * 0.6 + per.phase) & 1];
       default: return ['idle', Math.floor(t * 0.6 + per.phase) & 1];
     }
   }
@@ -167,6 +168,7 @@ export function installPeople(engine, info, opts = {}) {
       if (frame !== undefined) sp.frame = frame;
       sp.x = x + (fl ? -q[0] : q[0]) * sc; sp.y = y + q[1] * sc; sp.flipX = fl;
     };
+    per.headW = [(x + (fl ? -1 : 1) * (an.head[0] + (view === 'side' ? 4.5 : 0)) * sc) / p, (y + (an.head[1] - 3) * sc) / p, per.layer.z + (per.parts[0].dz || 0) - 2];
     if (per.hair) { at(per.hair, an.head, per.hairF[view]); per.hair.rot = view === 'side' ? (fl ? an.tilt : -an.tilt) * 0.9 : 0; }
     if (per.visor) { at(per.visor, an.eye); per.visor.visible = view === 'side'; }
     if (per.implant) { at(per.implant, [an.head[0] - 1.2, an.head[1] + 0.4]); per.implant.visible = view === 'side'; }
@@ -188,7 +190,16 @@ export function installPeople(engine, info, opts = {}) {
 
   function update(t, dt) {
     const c0 = performance.now();
+    const W = readWeather(engine);
     for (const per of people) {
+      // the weather (Clima): umbrellas open when it rains enough for this person; breath in the cold
+      per.umbrella = per.hasUmb && W.rain > per.umbAt;
+      if (W.cold > 0.3 && !per.lod && per.layer.z < 30 && t - per.breathT > 2.6 + per.rate * 1.5) {
+        per.breathT = t;
+        const head = per.headW;
+        if (head) scene.spawn({ x: head[0], y: head[1], z: head[2], vx: (per.dir || 1) * (6 + 4 * per.rate), vy: 3, life: 1.3 + W.cold, size: [1.2, 5 + 4 * W.cold],
+          color: [0.85, 0.88, 0.92], alpha: [0.22 * W.cold + 0.06, 0], shape: 'soft', lit: true, blend: 'alpha', drag: 1.2, turbulence: 3 });
+      }
       if (per.mode === 'walk') {
         if (per.pause > 0) { per.pause -= dt; if (per.pause <= 0) per.nextStop = per.seedR.range(10, 35); }
         else {
@@ -212,7 +223,7 @@ export function installPeople(engine, info, opts = {}) {
   function buildStreet() {
   // facade side, behind the stalls (z 9): walkers and people at the shop doors
   const back = band('ppl_back', 9);
-  for (let i = 0; i < N(16); i++) addPerson({ layer: back, X: -300 + rnd() * 2200, dz0: -(i % 7) * 1.7, umbrella: rnd() < 0.15 });
+  for (let i = 0; i < N(16); i++) addPerson({ layer: back, X: -300 + rnd() * 2200, dz0: -(i % 7) * 1.7, umbrella: rnd() < 0.4 });
   [[255, 'phone'], [372, 'idle'], [598, 'smoke'], [612, 'talk'], [985, 'talk'], [1000, 'talk'], [1225, 'phone'], [1340, 'smoke']].forEach(([X, mode], i) =>
     addPerson({ layer: back, X, mode, dir: i % 2 ? -1 : 1, dz0: -2 - (i % 4) * 1.6 }));
   // stall keepers behind the counters (front view) and their customers
@@ -227,7 +238,7 @@ export function installPeople(engine, info, opts = {}) {
   });
   // the sidewalk in front of the stalls (z -9): the main crowd, customers, groups
   const front = band('ppl_front', -9);
-  for (let i = 0; i < N(22); i++) addPerson({ layer: front, X: -300 + rnd() * 2200, dz0: -(i % 9) * 1.7, umbrella: rnd() < (scene.rain.intensity > 0 ? 0.45 : 0.05) });
+  for (let i = 0; i < N(22); i++) addPerson({ layer: front, X: -300 + rnd() * 2200, dz0: -(i % 9) * 1.7, umbrella: rnd() < 0.6 });
   const groups = [];
   M.stalls.forEach(({ X, kind }, i) => {
     if (kind !== 'fruit') groups.push([X - 22, 'eat', 1], [X + 26, 'eat', -1]);
@@ -241,7 +252,7 @@ export function installPeople(engine, info, opts = {}) {
   M.stools.forEach((X, k) => [[-12, 1], [12, -1]].forEach(([dx, dir], j) => addPerson({ layer: seats, X: X + dx, mode: 'sit', dir, dz0: -(k * 2 + j) * 1.7 })));
   // the road edge (z -56): a few crossing under umbrellas
   const road = band('ppl_road', -56);
-  for (let i = 0; i < N(5); i++) addPerson({ layer: road, X: -300 + rnd() * 2200, dz0: -i * 1.7, umbrella: scene.rain.intensity > 0, speed: 55 });
+  for (let i = 0; i < N(5); i++) addPerson({ layer: road, X: -300 + rnd() * 2200, dz0: -i * 1.7, umbrella: true, speed: 55 });
   // far: the alley and the sidewalk of the second row, as silhouettes
   const alley = info && info.anchors && info.anchors.alley;
   if (alley) {

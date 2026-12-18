@@ -6,8 +6,13 @@
 //   drips         water running off the stall canopies, the bus shelter and the festoon cables (particles)
 //
 //   installRain(engine, info, opts) -> { set(on), stats() }
+//
+// HANDED OVER: the rain, the wet and the wind belong to the "Clima" session now. This stays as a stand-in (and as
+// material for Clima: the engine options post.splashes / rainCurtains and scene.rain.ripples are ready to use):
+// it switches itself off for good as soon as a weather state is published (engine.weather / scene.weather).
 
 import { scanMarket } from './scan.js';
+import { readWeather } from './weather.js';
 
 export function installRain(engine, info, opts = {}) {
   const scene = engine.scene, post = engine.post;
@@ -35,5 +40,11 @@ export function installRain(engine, info, opts = {}) {
     for (const e of emitters) e.enabled = on;
   }
   apply(true);
+  let handed = false;
+  scene.onUpdate(() => {
+    if (handed || !readWeather(engine).published) return;
+    handed = true;
+    for (const e of emitters) e.enabled = false;      // Clima drives the rain from now on; leave its values alone
+  });
   return { set: apply, look: LOOK, stats: () => ({ intensity: scene.rain.intensity, splashes: Math.round(scene.rain.intensity * post.splashes), drips: emitters.length }) };
 }

@@ -16,6 +16,7 @@ import { createSpriteData } from '../art/spritedata.js';
 import { FONT_TINY, layoutText } from '../art/font.js';
 import { P as parallax, LAYER_Z } from '../world/layout.js';
 import { scanMarket } from './scan.js';
+import { readWeather } from './weather.js';
 
 // --------------------------------------------------------------------------------------- a tiny sheet builder
 function makeSheet() {
@@ -272,8 +273,12 @@ export function installAmbient(engine, info, opts = {}) {
   // ----------------------------------------------------------------------------------------- sway
   const swayL = ['wiresFar', 'wiresMid', 'wiresNear', 'alley'].map((n) => scene.layer && scene.layer(n)).filter(Boolean);
   const swaying = [];
+  let swayOff = false;
   for (const L of swayL) for (const s of L.sprites) swaying.push({ s, y0: s.y, rot0: s.rot, ph: hashf(swaying.length + 11) * 6.28, a: L.name === 'alley' ? 0.8 : 0.5 });
+  // (HANDED OVER to the Clima session, which sways signs, cables, trees, awnings and laundry with its wind: this
+  //  stand-in stops as soon as a weather state is published)
   updates.push((t) => {
+    if (readWeather(engine).published) { if (!swayOff) { swayOff = true; for (const q of swaying) q.s.y = q.y0; } return; }
     const wind = 0.6 + 0.4 * Math.sin(t * 0.21);
     for (const q of swaying) q.s.y = q.y0 + q.a * wind * Math.sin(t * 1.1 + q.ph);
   });

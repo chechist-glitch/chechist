@@ -4,15 +4,15 @@
 //
 //   installSmoke(engine, info, opts, systems) -> { plumes, set(on), stats() }
 //
-// WIND: every plume leans with one shared wind, read every frame from scene.wind (world px of drift per px of
-// height, + = to the right; a weather system only has to change that number), else scene.rain.wind, plus slow
-// gusts. DISTURBANCE: the camera (the player), the traffic and the walkers push the plumes they pass: the column
+// WIND: every plume leans with one shared wind, read every frame from the weather (weather.js: engine.weather /
+// scene.weather.wind of the Clima session; else scene.wind, else scene.rain.wind), plus slow gusts. DISTURBANCE: the camera (the player), the traffic and the walkers push the plumes they pass: the column
 // is dragged along in their direction and slowly settles back (an impulse that decays).
 //
 // The market (src/world/market.js) adds one soft particle emitter per 'steam' / 'smoke' fx point; they are taken
 // over here (disabled, their plume added at the same spot). Deterministic: no Math.random.
 
 import { LAYER_Z } from '../world/layout.js';
+import { readWeather } from './weather.js';
 
 const STEAM = { kind: 'steam', color: [0.82, 0.86, 0.92], rise: 17, density: 0.55, spread: 3.4, sheets: 2, depth: 10 };
 const SMOKE = { kind: 'smoke', color: [0.58, 0.57, 0.58], rise: 21, density: 0.5, spread: 3.8, sheets: 2, depth: 10 };
@@ -83,7 +83,7 @@ export function installSmoke(engine, info, opts = {}, systems = {}) {
   scene.onUpdate((t, dt) => {
     if (!enabled) return;
     dt = Math.max(dt || 1 / 30, 1e-3);
-    const base = scene.wind !== undefined ? scene.wind : (scene.rain.wind || 0.1);
+    const base = readWeather(engine).wind;      // the wind of the weather (Clima), defaults while there is none
     const gust = 0.12 * Math.sin(t * 0.23) + 0.07 * Math.sin(t * 0.71 + 1.3) + 0.04 * Math.sin(t * 1.9);
     const W = base + gust * (0.4 + Math.abs(base) * 3);
     // what moves near the plumes: the camera (the player), the vehicles, the walkers of the near bands
