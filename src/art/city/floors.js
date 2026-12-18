@@ -341,7 +341,7 @@ export function makeFloorRoom(kind, slot, seed = 1) {
   const Y0 = slot.y0, H = Math.max(50, Math.round(slot.y1 - slot.y0));
   const D = Math.max(80, Math.min(260, Math.round(slot.depth || 150)));
   const { pieces, spots } = cardsFor(kind, W, H, ((seed % 3) + 3) % 3);
-  const zs = [D, Math.round(D * D_MD), Math.max(40, Math.round(D * D_FR))];   // the front card behind the wall leaves (structure.js WALL_DZ)
+  const zs = [D, Math.round(D * D_MD), Math.max(52, Math.round(D * D_FR))];   // the front card behind the wall leaves (structure.js WALL_DZ)
   const [, ft, ftint, , lname] = LOOK[kind];
   const zF = slot.zFacade === undefined ? 38.4 : slot.zFacade;
   return {

@@ -1216,7 +1216,9 @@ const KINDS = {
     st.r(Math.round((cx0 + cx1) / 2) + 2, 64, 13, 3, lit(PAL.coat[1], 0.08, 2));
     out.push(st);
     const ct = new Card('super-caja', w, 16, { ceil: top });
-    ct.r(cx0, 0, cx1 - cx0, 40, lit(white, 0.14, 3, GLOSS.plastic)).r(cx0 - 2, 40, cx1 - cx0 + 4, 3, lit(M.metal[3], 0.25, 4, GLOSS.metal)).r(cx0, 0, cx1 - cx0, 4, lit(PAL.coat[1], 0.08, 3));
+    // the till counter: a grey-blue front (not a white wall in front of the walking plane), a pale top edge
+    ct.r(cx0, 0, cx1 - cx0, 40, lit(mix(white, PAL.coat[1], 0.5), 0.07, 3, GLOSS.plastic)).hl(cx0, 39, cx1 - cx0, lit(white, 0.16, 3)).r(cx0 - 2, 40, cx1 - cx0 + 4, 3, lit(M.metal[3], 0.25, 4, GLOSS.metal)).r(cx0, 0, cx1 - cx0, 4, lit(PAL.coat[1], 0.08, 3));
+    for (let x = cx0 + 10; x < cx1 - 6; x += 22) ct.vl(x, 5, 32, lit(PAL.coat[0], 0.05, 3));
     ct.r(cx0 + 4, 43, 24, 12, lit(mix(PAL.glass[2], PAL.winWarm[1], 0.4), 0.35, 4, GLOSS.glass));
     for (let x = cx0 + 6; x < cx0 + 26; x += 5) ct.r(x, 45, 4, 3, lit(PAL.albero[2], 0.4, 5));
     ct.r(cx1 - 18, 43, 10, 9, lit(PAL.coat[1], 0.1, 5)).r(cx1 - 17, 44, 8, 6, { c: PAL.winCool[1], e: PAL.winCool[2], h: 6 });
