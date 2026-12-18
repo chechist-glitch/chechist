@@ -481,3 +481,14 @@ en calidad `medium` a 1920×804:
   - las ventanas de las torres son bloques de color;
   - las salas provisionales son simples.
 - Después: medir en GPU real, hacer el HTML jugable único y el artefacto final.
+
+## Sonido (tras la tanda 2, 18-12-2026): HECHO y unido (41068b0, 085dd00 y 96fb30d)
+
+- Motor de sonido de cine en `src/audio/*`: espacio 3D según x y la profundidad de la capa, tres reverberaciones (cañón
+  de calle, sala y pasillo), ducking en las explosiones grandes, la cámara lenta ralentiza el sonido, y límite de voces.
+- Todo sintetizado (sin grabaciones ni créditos de Magnific):
+  - el ambiente por capas: lluvia sobre chapa, cristal y charcos, ciudad, viento, tráfico, neones, aires
+    acondicionados, gente en las puertas y los locales detrás de las paredes;
+  - los efectos de armas, poderes, destrucción por material, explosiones y fuego.
+- Volumen por grupos en el menú de opciones. `tools/sound.cjs` remezcla vídeos sin volver a rodarlos.
+- Falta: sonido en la pantalla de carga, y comprobar la cámara lenta de la rueda en vivo, porque en el vídeo no sale.
