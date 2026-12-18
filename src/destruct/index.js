@@ -35,6 +35,7 @@ import { createAtlas, SMALL_CELLS } from './atlas.js';
 import { createPhysics } from './physics.js';
 import { createFx } from './fx.js';
 import { createHeaps } from './heaps.js';
+import { createSmoke } from './smoke.js';
 import { MATERIAL_LIST, MATERIALS } from './materials.js';
 import { placePiece, flattenPiece } from '../art/city/core.js';
 import { createSpriteData } from '../art/spritedata.js';
@@ -81,6 +82,8 @@ export function createDestruct(engine, opts = {}) {
   sys.fx = createFx(sys, { maxLights: opts.maxLights });
   const atlas = sys.atlas, phys = sys.phys, fx = sys.fx;
   sys.heaps = createHeaps(sys);
+  // the voxel fluid of the smoke (GPU); null where the engine cannot (then the voxel puffs carry the smoke)
+  sys.smoke = opts.smoke === false ? null : createSmoke(engine, sys, { quality: opts.smokeQuality });
   const queue = [];          // pieces waiting to be spawned: { t, cells, vx, vy, vz, va, cavity, big } -> { cap, ... }
   const enqueue = (q) => {
     const cap = capture(q.t, q.cells, q.cavity, q.big);
@@ -821,6 +824,45 @@ export function createDestruct(engine, opts = {}) {
   }
   const jobs = [];
 
+  // ---- FIRE THAT SPREADS: every fire licks the things round it (upwards most), and what burns there (awnings, wood,
+  // cardboard, plastic, signs, cars) catches - a new, smaller fire a cell further on, for a few seconds. Where it
+  // burns, it chars. A few generations at most and at most SPREAD_CAP fires at once, then it dies out.
+  const SPREAD_CAP = 9, SPREAD_GEN = 4;
+  function burnableAt(X, Y, Z) {
+    for (const t of sys.targets) {
+      if (!t.ready || Z < t.zFront - 16 || Z > t.zBase + 16 || X < t.X0 || X > t.X1 || Y < t.Y0 || Y > t.Y1) continue;
+      t.worldToTexel(X, Y, tmp2);
+      const tx = Math.floor(tmp2.x), ty = Math.floor(tmp2.y);
+      if (tx < 0 || ty < 0 || tx >= t.fw || ty >= t.fh) continue;
+      const c = t.cellOf[ty * t.fw + tx];
+      if (c >= 0 && MATERIAL_LIST[t.cMat[c]].burns) return t;
+    }
+    return null;
+  }
+  function spreadFires(dt) {
+    const fires = fx.fireList;
+    for (let i = 0; i < fires.length; i++) {
+      const f = fires[i];
+      if ((f.lick = (f.lick === undefined ? 0.8 : f.lick) - dt) > 0) continue;
+      f.lick = 0.7 + 0.6 * rnd();
+      const gen = f.gen || 0;
+      // char what it stands on / in front of
+      for (const t of sys.targets) {
+        if (!t.ready || f.z < t.zFront - 16 || f.z > t.zBase + 16 || f.x < t.X0 - 20 || f.x > t.X1 + 20 || f.y + 30 < t.Y0 || f.y > t.Y1) continue;
+        t.worldToTexel(f.x, f.y + 6 * f.size, tmp2);
+        t.scorch(tmp2.x, tmp2.y, 12 * f.size * t.p / t.k, 0.22);
+      }
+      if (gen >= SPREAD_GEN || fires.length >= SPREAD_CAP || f.t > f.life - 1.5) continue;
+      // a lick of flame: catches what burns there
+      const X = f.x + (rnd() - 0.5) * 50 * f.size, Y = f.y + 2 + rnd() * 36 * f.size;
+      let near = false;
+      for (const g of fires) if (Math.abs(g.x - X) < 16 && Math.abs(g.y - Y) < 16 && Math.abs(g.z - f.z) < 24) { near = true; break; }
+      if (near || !burnableAt(X, Y, f.z)) continue;
+      const g = fx.fire(X, Y, f.z, 3 + 4 * rnd(), Math.max(0.45, f.size * (0.75 + 0.2 * rnd())));
+      if (g) { g.gen = gen + 1; emit('ignite', { x: X, y: Y, z: f.z }); }
+    }
+  }
+
   /**
    * An explosion at a world point.
    * @param {{x: number, y: number, z: number, radius?: number, energy?: number, chain?: boolean, quiet?: boolean}} e
@@ -830,7 +872,16 @@ export function createDestruct(engine, opts = {}) {
     const t0 = performance.now();
     const X = e.x, Y = e.y, Z = e.z, R = e.radius || 60, E = e.energy === undefined ? 100 : e.energy;
     sys.stats.explosions++;
-    if (!e.quiet) { fx.explosion(X, Y, Z, R, E); voxelSmoke(X, Y, Z, R, E); bounceLight(X, Y, Z, R, E); flashCasters(X, Z, R, 0.6); }
+    if (!e.quiet) {
+      fx.explosion(X, Y, Z, R, E); voxelSmoke(X, Y, Z, R, E); bounceLight(X, Y, Z, R, E); flashCasters(X, Z, R, 0.6);
+      if (sys.smoke) {
+        // the fireball (fuel burning into heat: it rolls up into a mushroom) and the big smoke that climbs and stays
+        const k = Math.min(2.5, E / 100);
+        sys.smoke.emit({ x: X, y: Y + 6, z: Z, r: R * 0.55, fuel: 16 * k, heat: 30 * k, soot: 4 * k, push: R * 1.6, up: 60, dur: 0.2 });
+        sys.smoke.emit({ x: X, y: Y + 12, z: Z - 4, r: R * 0.75, soot: 9 * k, heat: 8 * k, up: 30, dur: 1.3 });
+      }
+      fx.shockDust(X, sys.groundAt(X, Z), Z, R, E);
+    }
     phys.blast(X, Y, Z, R * 1.8, E * 4);
     // the flash, the push and the shake are now; the slabs break over the next update(s) within the time budget
     hitAll(sys.targets, X, Y, Z, R, E, false, null, opts.immediate !== true);
@@ -1229,6 +1280,8 @@ export function createDestruct(engine, opts = {}) {
     const tp = performance.now();
     phys.update(dt);
     fx.update(dt);
+    spreadFires(dt);
+    if (sys.smoke) sys.smoke.update(dt);
     const tf = performance.now();
     // holes: at most uploadBudget texels a frame (the rest shows a frame later), always one target at least
     let area = 0;
