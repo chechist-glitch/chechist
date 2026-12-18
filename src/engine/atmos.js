@@ -658,6 +658,8 @@ export function installAtmosphere(engine) {
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nSplash);
       glx.drawCalls++;
     }
+    // weather (src/weather/render.js): rain curtains and fog sheets, water on the glass ... into hdrB
+    for (const h of hooks.forward) h(api);
     gl.bindVertexArray(null);
     gl.disable(gl.BLEND);
   }
@@ -849,6 +851,8 @@ export function installAtmosphere(engine) {
     const fgTex = stageForeground();
     if (view === 'fg') return show(fgTex || T.vol.tex[0], ex, false);
     stageLens(fgTex);
+    // weather: drops right in front of the lens, over the blurred foreground (into hdrA, before the bloom)
+    if (hooks.lens.length) { for (const h of hooks.lens) h(api); gl.bindVertexArray(null); gl.disable(gl.BLEND); }
 
     const levels = Math.min(bloomPyr.length, Math.max(2, engine.quality.bloomLevels | 0 || 6));
     const bloomNorm = post.bloom > 0
@@ -888,6 +892,17 @@ export function installAtmosphere(engine) {
     glx.drawFullscreen();
     return undefined;
   }
+
+  // ------------------------------------------------------------------------------------------- weather hooks
+  // Other stages (src/weather/render.js) draw inside the chain through these hooks: forward = into hdrB after the
+  // forward sprites, particles, rain and splashes (alpha of hdrB = optical depth: keep it); lens = into hdrA after
+  // the lens blur and the foreground. Each hook gets this api and sets its own GL state.
+  const hooks = { forward: [], lens: [] };
+  const api = {
+    gl, glx, r, T, F, post, scene, hooks, setFog, setDof, setPLights,
+    glowTex: () => glowPyr[0].tex[0], glowNorm: () => glowNormFrame,
+  };
+  engine.atmos = api;
 
   // the plain resolve of stage E1 stays for its own debug views and for post.enabled = false
   const resolve = r.passes.find((p) => p.name === 'resolve');
