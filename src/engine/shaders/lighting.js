@@ -162,7 +162,7 @@ void main() {
     uint h2 = h ^ (uint(strike) * 0x27D4EB2Du);
     vec3 Nm = normalize(N + (vec3(glintHash(h2, 3u), glintHash(h2, 4u), glintHash(h2, 5u)) - 0.5) * 0.55);
     float g = pow(max(dot(Nm, H), 0.0), 2400.0) * smoothstep(0.45, 0.9, gloss) * step(0.0, ndl) * g0.a;
-    spec += g * u_lmisc.w * 90.0;
+    spec += g * u_lmisc.w * u_lmisc.x * 90.0;        // x the light's own specular: a flash with specular 2 glints twice as hard
   }
 
   float sh = 1.0, cs = 1.0;
