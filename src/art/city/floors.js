@@ -4,15 +4,15 @@
 //   - three cards (back, middle, front) and one floor plane per room; no dynamic light: the cards glow with their
 //     own emission (placeFloorRoom adds one small light, without shadow, only when asked);
 //   - the cards of a kind at a given size are cached and SHARED by every storey that uses them (three variants per
-//     kind and size), so the rooms of a tower share textures and batch together (src/destruct copies a texture
+//     kind and size; the rooms are cut on a 16 px grid so that sizes repeat), so the rooms of a tower share textures and batch together (src/destruct copies a texture
 //     before cutting into it, so sharing is safe);
 //   - nothing is built at load time: floorSlots() only describes the storeys, placeFloorRoom() builds one on demand.
 // ZONES: every storey of a stretch is split its own way into rooms of different sizes - small rooms (44 .. 70 px),
 // rooms (80 .. 140), large rooms (150 .. 250), now and then one open floor - each of its own kind, and some are
 // HALLS two or three storeys high with a mezzanine (a deck on posts, its railing and a stair up from the hall
-// floor; on it a room of another kind). Between two rooms a partition (a doorway through it), at the ends of the
-// stretch the party wall (none); behind the back wall a corridor and a fill of concrete, so a hole never shows
-// the far rows. The core (stairs / lift) goes up every storey of the stretch.
+// floor; on it a room of another kind). Between two rooms a partition painted on the cards (a doorway through it),
+// at the ends of the stretch the party wall (brick strips of its own); behind the back wall a corridor (a hall: a
+// fill of concrete), so a hole never shows the far rows. The core (stairs / lift) goes up every storey.
 // Inside a room a wide kind is split into units (flats, hotel rooms ...) by partition walls painted on its cards.
 // Every card is named 'sala-<kind>-...': src/destruct/materials.js reads 'sala' as part of the building.
 //
@@ -330,8 +330,8 @@ function mezzDeck(C, m, w) {
  * The three cards of a kind for a room w x h (cached: variant = seed % 3). plan: a hall, { key, mezz: [{ a, b, y,
  * kind }] } in card units (a mezzanine at height y over a .. b, a room of its kind on it).
  */
-function cardsFor(kind, w, h, variant, plan = null) {
-  const key = kind + ':' + w + ':' + h + ':' + variant + (plan ? ':' + plan.key : '');
+function cardsFor(kind, w, h, variant, plan = null, wallL = false) {
+  const key = kind + ':' + w + ':' + h + ':' + variant + (plan ? ':' + plan.key : '') + (wallL ? ':t' : '');
   if (cache.has(key)) return cache.get(key);
   const [wallC, , , unitW] = LOOK[kind];
   const rnd = new Rng(hashStr(key));
@@ -372,6 +372,13 @@ function cardsFor(kind, w, h, variant, plan = null) {
       C.md.r(x - 3, 0, 6, h, part).vl(x + 2, 0, h, { sh: -0.8, atop: true });
       C.fr.r(x - 3, 0, 7, h, part).vl(x - 3, 0, h, { sh: 0.6, atop: true });
       C.md.r(x - 3, 0, 6, 62, { erase: true }); C.fr.r(x - 3, 0, 7, 62, { erase: true });     // a doorway in every partition
+    }
+    // the partition with the room on the left (floor.ends[0] 'tabique'), on all three cards, a doorway through it
+    if (wallL) {
+      C.bk.r(0, 0, 3, h, lit(mix(wallC, PAL.coat[0], 0.5), 0.08, 1));
+      C.md.r(0, 0, 5, h, part).vl(4, 0, h, { sh: -0.8, atop: true });
+      C.fr.r(0, 0, 6, h, part).vl(0, 0, h, { sh: 0.6, atop: true });
+      C.md.r(0, 0, 5, 62, { erase: true }); C.fr.r(0, 0, 6, 62, { erase: true });
     }
     // a beam under the ceiling at the front: the cut slab of the storey above
     C.fr.r(0, h - 4, w, 4, lit(mix(wallC, PAL.coat[0], 0.55), 0.06, 3)).hl(0, h - 4, w, { sh: -0.6, atop: true });
@@ -441,39 +448,34 @@ function fill(w, h) {
  */
 export function makeFloorRoom(kind, slot, seed = 1) {
   if (!LOOK[kind]) kind = 'vivienda';
-  const X0 = Math.round(slot.x0), W = Math.max(30, Math.round(slot.x1) - X0);
+  const X0 = Math.round(slot.x0), W = Math.max(30, Math.round(slot.x1 - slot.x0));       // the width from the span: equal spans, equal cards
   const Y0 = slot.y0, H = Math.max(50, Math.round(slot.y1 - slot.y0));
   const D = Math.max(80, Math.min(260, Math.round(slot.depth || 150)));
   const mz = (slot.mezz || []).map((m) => ({ a: Math.round(m.x0) - X0, b: Math.round(m.x1) - X0, y: Math.round(m.y - Y0), kind: LOOK[m.kind] ? m.kind : 'oficina' }));
   const plan = mz.length ? { key: mz.map((m) => m.a + '-' + m.b + '-' + m.y + '-' + m.kind).join('|'), mezz: mz } : null;
-  const { pieces, spots, stairs, loose: things } = cardsFor(kind, W, H, ((seed % 3) + 3) % 3, plan);
+  const [left, right] = slot.ends || [null, null];
+  const { pieces, spots, stairs, loose: things } = cardsFor(kind, W, H, ((seed % 3) + 3) % 3, plan, left === 'tabique');
   const zs = [D, Math.round(D * D_MD), Math.max(52, Math.round(D * D_FR))];   // the front card behind the wall leaves (structure.js WALL_DZ)
   const [, ft, ftint, , lname] = LOOK[kind];
   const zF = slot.zFacade === undefined ? 38.4 : slot.zFacade;
   const mat = FLOOR_WALL[kind] || 'yeso', v = ((seed % 3) + 3) % 3;
-  // the walls between rooms, running in depth: strips at four depths; a partition has a doorway at the walking
-  // depth (only its lintel there), the party wall at the ends of the stretch is solid brick
+  // the walls at the ends of the stretch: the party wall, solid brick, two strips running in depth (front and back) of
+  // its own; a partition between two rooms is painted on the right room's cards (a doorway through it), no sprites
   const walls = [];
-  const [left, right] = slot.ends || [null, null];
   for (const [end, x] of [[left, X0], [right, X0 + W]]) {
-    if (!end) continue;
-    const solid = end === 'medianera', wk = solid ? 'ladrillo' : 'bloque', nm = 'sala-' + (solid ? 'ladrillo-medianera' : 'bloque-tabique');
-    for (const [z, door] of [[zs[2] - 2, false], [Math.round(D * 0.42), !solid], [zs[1] + 2, !solid], [D - 3, false]]) {
-      const piece = strip(wk, nm, door ? H - 62 : H, v);
-      walls.push({ piece, x: x - 4, y: Y0 + (door ? 62 : 0), zRel: z });
-    }
+    if (end !== 'medianera') continue;
+    for (const z of [zs[2] - 2, D - 3]) walls.push({ piece: strip('ladrillo', 'sala-ladrillo-medianera', H, v), x: x - 4, y: Y0, zRel: z });
   }
-  // behind the back wall: the corridor of the storey and a fill of concrete, so a hole in the back never shows the far
-  // rows (a hall: no corridor, the fill only)
-  const back = [{ piece: corridor(mat, kind, W, H, v, !plan), x: X0, y: Y0, zRel: D + 26 }, { piece: fill(W, H), x: X0, y: Y0, zRel: D + 60 }];
-  if (plan) back.shift();
+  // behind the back wall one opaque piece more, so a hole in the back never shows the far rows: the corridor of the
+  // storey (doors along it), or for a hall the fill of cast concrete
+  const back = [{ piece: plan ? fill(W, H) : corridor(mat, kind, W, H, v, true), x: X0, y: Y0, zRel: D + 26 }];
   const decks = mz.map((m) => ({ x0: X0 + m.a, x1: X0 + m.b, y: Y0 + m.y }));
   return {
     layers: [...pieces.map((piece, i) => ({ piece, x: X0, y: Y0, zRel: zs[i] })), ...walls, ...back,
       ...things.map((q) => ({ piece: q.piece, x: X0 + q.x, y: Y0 + q.y, zRel: Math.max(1, zs[q.ci] - 2 * q.dd), loose: q.piece.loose }))],
     lights: [{ type: 'point', x: X0 + W / 2, y: Y0 + H - 12, zRel: Math.round(D * 0.4), color: LIGHT[lname] || LIGHT.warm, intensity: 0.7,
       radius: Math.max(80, W * 0.6), castShadow: false, tag: 'lamp' }],
-    planes: { grounds: [{ x0: X0, x1: X0 + W, z0: zF + 2, z1: zF + D + (plan ? 0 : 26), y: Y0, tex: tileTex(ft, 3), tileW: 32, tileD: 32, gloss: 0.5, puddles: 0, seed: 9, tint: ftint.map((q) => q * 0.85), lit: false, reflective: false },
+    planes: { grounds: [{ x0: X0, x1: X0 + W, z0: zF + 2, z1: zF + D + 26, y: Y0, tex: tileTex(ft, 3), tileW: 32, tileD: 32, gloss: 0.5, puddles: 0, seed: 9, tint: ftint.map((q) => q * 0.85), lit: false, reflective: false },
       ...decks.map((d, i) => ({ x0: d.x0, x1: d.x1, z0: zF + zs[2], z1: zF + D, y: d.y, tex: tileTex(LOOK[mz[i].kind][1], 3), tileW: 32, tileD: 32, gloss: 0.4, puddles: 0, seed: 10 + i, tint: LOOK[mz[i].kind][2].map((q) => q * 0.8), lit: false, reflective: false }))], walls: [] },
     spots: spots.map((s) => ({ x: Math.round(X0 + s.x), y: Y0 + (s.y || 0), zRel: Math.round(D * (s.d || D_MD)), pose: s.pose })),
     // walk: the hall floor; levels: the decks of the mezzanines; stairs: from the hall floor up to each deck
@@ -546,6 +548,7 @@ export function floorSlots(o) {
   const cx0 = +(o.x0 + (o.x1 - o.x0) * 0.68).toFixed(1), coreX = [cx0, +(cx0 + (core === 'ascensor' ? 26 : 44)).toFixed(1)];
   const kindAt = (floor) => (typeof o.kinds === 'function' ? o.kinds(floor, rnd) : pick(rnd, o.kinds));
   const claimed = [];                                  // per storey: the x ranges a hall from below takes up
+  const byWidth = new Map();                           // the kind of a room of each width in this stretch (repeated units)
   // the free spans of a storey: the stretch minus what is something else there (a double-height shop, a hall)
   const free = (k) => {
     let spans = [[o.x0, o.x1]];
@@ -567,11 +570,14 @@ export function floorSlots(o) {
         storeys = w >= 150 && k + 2 < o.floors && rnd.chance(0.4) && fits(k + 2, x0, x1) ? 3 : 2;
         for (let j = 1; j < storeys; j++) (claimed[k + j] = claimed[k + j] || []).push([x0, x1]);
       }
-      const kind = storeys > 1 ? pick(rnd, HALL_KINDS) : w < 72 && rnd.chance(0.6) ? pick(rnd, SMALL_KINDS) : i && rnd.chance(0.45) ? kindAt(floor + i) : base;
+      const wk = Math.round(w);
+      let kind = storeys > 1 ? pick(rnd, HALL_KINDS) : byWidth.get(wk);
+      if (!kind) byWidth.set(wk, kind = w < 72 && rnd.chance(0.6) ? pick(rnd, SMALL_KINDS) : i && rnd.chance(0.45) ? kindAt(floor + i) : base);
       const rec = {
         id: `${o.id}-p${floor}${zones.length > 1 ? String.fromCharCode(97 + i) : ''}`, building: o.building, floor, storeys,
         x0: +x0.toFixed(1), x1: +x1.toFixed(1), y0, y1: +(y0 + storeys * o.floorH).toFixed(1), zFacade: o.zFacade, depth: o.depth || 150, kind,
-        size: storeys > 1 ? 'nave' : w < 72 ? 'chica' : w < 145 ? 'media' : 'grande', seed: rnd.int(1, 999999),
+        // the seed picks one of two card variants per width (seed % 3): rooms of a size share their cards
+        size: storeys > 1 ? 'nave' : w < 72 ? 'chica' : w < 145 ? 'media' : 'grande', seed: rnd.int(1, 333333) * 3 + ((wk + rnd.int(0, 1)) % 3),
         core: hasCore ? core : null, coreX: hasCore ? coreX : null,
         // the walls at its ends: a partition on the left between rooms, the party wall at the ends of the stretch
         ends: [x0 - o.x0 < 0.5 ? 'medianera' : 'tabique', o.x1 - x1 < 0.5 ? 'medianera' : null],
@@ -581,7 +587,7 @@ export function floorSlots(o) {
       if (storeys > 1) {
         rec.mezz = [];
         for (let j = 1; j < storeys; j++) {
-          const mw = Math.round(w * rnd.range(0.42, storeys > 2 ? 0.48 : 0.62)), onLeft = (j + rec.seed) % 2 === 0;
+          const mw = Math.round((w * rnd.range(0.42, storeys > 2 ? 0.48 : 0.62)) / 8) * 8, onLeft = (j + rec.seed) % 2 === 0;
           rec.mezz.push({ x0: +(onLeft ? x0 : x1 - mw).toFixed(1), x1: +(onLeft ? x0 + mw : x1).toFixed(1), y: +(y0 + j * o.floorH).toFixed(1), kind: pick(rnd, MEZZ_KINDS) });
         }
       }
@@ -592,22 +598,26 @@ export function floorSlots(o) {
   return out;
 }
 
-// the sizes of the rooms a storey is split into (world px): small rooms, rooms, large rooms
-const ZONE_W = { s: [44, 70], m: [80, 140], l: [150, 250] };
+// the sizes of the rooms a storey is split into (world px, on the grid): small rooms, rooms, large rooms
+const ZONE_W = { s: [48, 64], m: [96, 112, 128], l: [160, 192, 240] };
 // the kinds of a hall (two or three storeys high), of a small room, of the room on a mezzanine
 const HALL_KINDS = ['almacen', 'taller', 'gimnasio', 'oficina', 'karaoke', 'servidores'];
 const SMALL_KINDS = ['escalera', 'capsulas', 'servidores', 'almacen', 'consulta', 'vivienda', 'cocina'];
 const MEZZ_KINDS = ['oficina', 'vivienda', 'almacen', 'consulta', 'karaoke', 'abarrotada'];
 
-/** Split a free span s .. e of a storey into rooms of mixed sizes; never a cut through the core. */
+/**
+ * Split a free span s .. e of a storey into rooms of mixed sizes; never a cut through the core. The cuts fall on a
+ * 16 px grid from s, so that rooms of a stretch share sizes and the cards of a size are shared (cardsFor's cache).
+ */
+const GRID = 16;
 function zonesOf(s, e, rnd, core) {
   if (e - s < 110 || rnd.chance(0.12)) return [[s, e]];                  // narrow, or one open floor
   const out = [];
   for (let x = s; e - x > 0.5;) {
     if (e - x < 120) { out.push([x, e]); break; }
-    const r = rnd.range(0, 1), [lo, hi] = ZONE_W[r < 0.3 ? 's' : r < 0.75 ? 'm' : 'l'];
-    let cut = x + rnd.int(lo, hi);
-    if (cut > core[0] - 6 && cut < core[1] + 6) cut = core[1] + 6;
+    const r = rnd.range(0, 1);
+    let cut = s + Math.max(1, Math.round((x + pick(rnd, ZONE_W[r < 0.3 ? 's' : r < 0.75 ? 'm' : 'l']) - s) / GRID)) * GRID;
+    if (cut > core[0] - 6 && cut < core[1] + 6) cut = s + Math.ceil((core[1] + 6 - s) / GRID) * GRID;
     if (e - cut < 44) cut = e;
     out.push([x, cut]);
     x = cut;

@@ -1465,13 +1465,11 @@ export function makeRoom(kind, slot, seed = 1) {
     delete piece.lights;
     layers.push({ piece, x: X0, y: 0, zRel });
   }
-  // HIDDEN until the room opens (placeRoomHidden): the walls between this shop and the next, running in depth (strips
-  // of brick at three depths, pieces that break; the side planes stay, for the light) and a fill of concrete behind
-  // the back wall, so a hole never shows the far rows. Behind the facade and the back card they are never seen whole,
-  // and at load they would only cost draws.
-  const hidden = [];
-  for (const x of [X0, X1]) for (const z of [Math.round(D * 0.3), Math.round(D * 0.62), D - 3]) hidden.push({ piece: partyWall(H), x: x - 4, y: 0, zRel: z });
-  hidden.push({ piece: backFill(W, H), x: X0, y: 0, zRel: D + 30 });
+  // the walls between this shop and the next, running in depth: strips of brick at three depths (pieces that break;
+  // the side planes stay, for the light), and a fill of concrete behind the back wall, so a hole never shows the
+  // far rows (a few draws at load: measured +2 in the street, +5 in the far view)
+  for (const x of [X0, X1]) for (const z of [Math.round(D * 0.3), Math.round(D * 0.62), D - 3]) layers.push({ piece: partyWall(H), x: x - 4, y: 0, zRel: z });
+  layers.push({ piece: backFill(W, H), x: X0, y: 0, zRel: D + 30 });
   layers.push(...looseLayers);
   // the light of the room falling out onto the pavement
   const main = outLights[0];
@@ -1496,7 +1494,7 @@ export function makeRoom(kind, slot, seed = 1) {
   const fx = ctx.fx.map((f) => ({ type: f.type, x: Math.round(X0 + f.x * W), y: f.y, zRel: zOf(f.d) }));
   for (const [type, x, y, d] of FX[kind] || []) fx.push({ type, x: Math.round(X0 + x * W), y, zRel: zOf(d) });
   return {
-    layers, hidden, lights: outLights, planes, spots, fx,
+    layers, lights: outLights, planes, spots, fx,
     walk: { zRel: walkZ, x0: X0 + 6, x1: X1 - 6, floorY: 0 },
     frame: { zRel: frame.z },
     levels, stairs: ctx.stairs.map((s) => ({ x0: X0 + s.x0, x1: X0 + s.x1, fromY: s.fromY, toY: s.toY, zRel: zOf(s.d) })),
@@ -1565,22 +1563,6 @@ export function placeRoom(scene, layer, room, o = {}) {
     out.lights.push(light);
   }
   return out;
-}
-
-/**
- * Put the HIDDEN pieces of a room (room.hidden: its party walls and the fill behind its back wall) in the scene, on
- * demand, when the room opens (a blast, a hole in its back wall). Same layer and conventions as placeRoom.
- * @param {Object} layer  the facade layer @param {Object} room  makeRoom() @param {{tags?: Object}} [o]
- * @returns {{sprites: Object[], remove: Function}}
- */
-export function placeRoomHidden(layer, room, o = {}) {
-  const p = parallax(layer.z), sprites = [];
-  for (const L of room.hidden || []) {
-    const r = placePiece(layer, L.piece, L.x * p, L.y * p, { dz: L.zRel - (layer.z - 38.4), scale: p, lights: false, sprite: o.tags ? { tags: o.tags } : undefined });
-    if (L.piece.bonds) for (const s of r.sprites) { s.kitBonds = L.piece.bonds; s.kitTrim = { x: 0, y: 0 }; }
-    sprites.push(...r.sprites);
-  }
-  return { sprites, remove() { for (const s of sprites) if (s.layer) s.layer.remove(s); sprites.length = 0; } };
 }
 
 /**

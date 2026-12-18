@@ -266,8 +266,10 @@ Everything that stands proud of a wall is its own slab at its own depth, with ai
   storey, over the plinth's top one).
 
 ## 15. Rooms by zones, halls, walls between rooms, depth signs and doors at height (floors.js, interiors.js, market.js)
-- ZONES: `floorSlots()` splits every storey of a stretch its own way: small rooms (44 .. 70 px, `size: 'chica'`),
-  rooms (80 .. 140, `'media'`), large rooms (150 .. 250, `'grande'`), now and then one open floor. Every room is its
+- ZONES: `floorSlots()` splits every storey of a stretch its own way: small rooms (48 .. 64 px, `size: 'chica'`),
+  rooms (96 .. 128, `'media'`), large rooms (160 .. 240, `'grande'`), now and then one open floor. The cuts fall on
+  a 16 px grid and, in a stretch, a width keeps its kind and one of two card variants, so cards are shared (a test
+  of 60 rooms: 41 card sets). Every room is its
   own record (id `<stretch>-p<floor><a, b, c ...>`) with its own kind (small rooms often a stairwell, capsules,
   servers, a store room, a surgery). The core (`core`, `coreX`) is on the room it crosses, at the same x on every
   storey; no cut goes through it.
@@ -279,17 +281,18 @@ Everything that stands proud of a wall is its own slab at its own depth, with ai
   and `stairs: [{ x0, x1, y0, y1, zRel }]`; its `planes.grounds` add a floor plane per deck. `linkSupports` hangs the
   storey above a hall on the hall's columns (it keys records by their top storey).
 - WALLS BETWEEN ROOMS: `floor.ends = [left, right]`: 'tabique' between two rooms of a storey, 'medianera' at the
-  ends of the stretch (the right end only on the last room). Each wall is four strips 8 px wide running in depth
-  (front card, walking depth, middle card, back): `sala-bloque-tabique` (the two in the middle only above a 62 px
-  doorway: rooms open into each other) or `sala-ladrillo-medianera` (solid). They carry their bond (`kitBonds`).
-- DENSITY BEHIND: behind the back card of every storey room a corridor (`sala-<material>-pasillo-<kind>`, depth
-  D + 26, doors along it; a hall has none) and a fill of cast concrete (`sala-hormigon-relleno`, D + 60). A hole
-  through the back wall shows the corridor, a hole through that the concrete, never the far rows. The floor plane
-  runs under the corridor.
-- SHOP ROOMS: `makeRoom().hidden` = the party walls on both sides (`sala-ladrillo-medianera`, three depths) and the
-  fill behind the back wall (`sala-hormigon-relleno`, D + 30). Not placed at load (behind the facade they would
-  only cost draws): `placeRoomHidden(layer, room, { tags })` (interiors.js) puts them in when the room opens and
-  returns `{ sprites, remove() }`.
+  ends of the stretch (the right end only on the last room). A partition is painted on the right room's three cards
+  (a 62 px doorway through it: rooms open into each other); the party wall is two strips of its own, 8 px wide,
+  solid brick (`sala-ladrillo-medianera`, front and back, with their bond, `kitBonds`).
+- DENSITY BEHIND: behind the back card of every storey room one more opaque piece at D + 26: the corridor
+  (`sala-<material>-pasillo-<kind>`, doors along it), for a hall the fill of cast concrete (`sala-hormigon-relleno`).
+  A hole through the back wall shows it, never the far rows. The floor plane runs under it.
+- COST of an opened storey: about 2.4 rooms instead of one, so about 2.5 times the sprites (dev page with every
+  storey of three towers built: 268 -> 711 draws without structure, 295 -> 660 with it). The optional services of
+  the structure (gas pipe, duct, junction boxes, loose rebar) thin out with the room's width.
+- SHOP ROOMS: `makeRoom().layers` add the party walls on both sides (`sala-ladrillo-medianera`, three depths) and
+  the fill behind the back wall (`sala-hormigon-relleno`, D + 30): placed with the room and registered by
+  src/destruct like its cards (+2 draws in the street, +5 in the far view).
 - VERTICALITY of the street (all in `climb` / `platforms`):
   - galleries on posts at three heights (`pasarela`): b0, b3, b5 at y 104; b1, b4 at 178; b6, b2 at 252, each with
     its stair from the pavement (`fireEscape`) and two doors at height on its deck;

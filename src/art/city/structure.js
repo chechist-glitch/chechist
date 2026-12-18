@@ -354,19 +354,21 @@ export function makeFloorStructure(slot, o = {}) {
   // the columns between them
   const ph = H - 12;
   for (const c of slot.pillars || pillarsOf({ ...slot, x1: X0 + W })) add(makePillar(ph, v), c.x, Y0 + 3, 'pilar', { extra: { id: c.id } });
-  // services under the ceiling: pipes, a duct, the cable tray and its loose bundle, junction boxes
+  // services under the ceiling: pipes, a duct, the cable tray and its loose bundle, junction boxes (a narrow room, one
+  // of several in a storey (floors.js zones), has fewer of the optional ones: about as many per storey as before)
+  const wk = Math.min(1, W / 240);
   const pw = Math.round(W * rnd.range(0.55, 0.9)), px = X0 + rnd.int(0, W - pw);
   add(makePipe(pw, 'agua', v), px, Y0 + H - 22, 'tubo');
-  if (rnd.chance(0.6)) { const gw = Math.round(W * rnd.range(0.35, 0.7)); add(makePipe(gw, 'gas', v), X0 + rnd.int(0, W - gw), Y0 + H - 28, 'tubo'); }
-  if (rnd.chance(0.5)) { const dw = Math.round(W * rnd.range(0.3, 0.6)); add(makeDuct(dw, v), X0 + rnd.int(0, W - dw), Y0 + H - 25, 'conducto'); }
+  if (rnd.chance(0.6 * wk)) { const gw = Math.round(W * rnd.range(0.35, 0.7)); add(makePipe(gw, 'gas', v), X0 + rnd.int(0, W - gw), Y0 + H - 28, 'tubo'); }
+  if (rnd.chance(0.5 * wk)) { const dw = Math.round(W * rnd.range(0.3, 0.6)); add(makeDuct(dw, v), X0 + rnd.int(0, W - dw), Y0 + H - 25, 'conducto'); }
   const tw = Math.round(W * rnd.range(0.5, 0.85)), tx = X0 + rnd.int(0, W - tw);
   add(makeCableTray(tw, v), tx, Y0 + H - 15, 'cable', { dz: 'bandeja' });
   const bw = Math.min(60, Math.round(tw * 0.5));
   add(makeCableBundle(bw, v), tx + rnd.int(0, tw - bw), Y0 + H - 15 - 26, 'cable', { extra: { loose: true } });
   const cols = parts.filter((p) => p.kind === 'pilar');
-  for (const c of cols) if (rnd.chance(0.35)) add(makeJunctionBox(rnd.int(0, 2)), c.x - 5, Y0 + rnd.int(20, 40), 'cable', { dz: 'caja' });
+  for (const c of cols) if (rnd.chance(0.35 * wk)) add(makeJunctionBox(rnd.int(0, 2)), c.x - 5, Y0 + rnd.int(20, 40), 'cable', { dz: 'caja' });
   // loose rebar at the slab edge
-  for (let k = rnd.int(1, 3); k > 0; k--) add(makeLooseRebar(rnd.int(0, 3)), X0 + rnd.int(0, Math.max(0, W - 30)), Y0 - 2, 'ferralla', { extra: { loose: true } });
+  for (let k = W < 120 ? 1 : rnd.int(1, 3); k > 0; k--) add(makeLooseRebar(rnd.int(0, 3)), X0 + rnd.int(0, Math.max(0, W - 30)), Y0 - 2, 'ferralla', { extra: { loose: true } });
   // a piece of the stair core or of the lift shaft, the same on every storey of the stretch
   if (slot.core) {
     const cw = slot.core === 'ascensor' ? 26 : 44, cx = slot.coreX ? Math.round(slot.coreX[0]) : X0 + Math.round(W * 0.68);

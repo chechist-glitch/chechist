@@ -139,7 +139,7 @@ agujero en esa planta). El kit está en `src/art/city/floors.js`.
   bloque o baldosa.
 - Aparejos según el edificio: ladrillo visto, bloque de hormigón, azulejo, chapa ondulada, panel prefabricado,
   cristal con montantes, papel pintado y enfoscado. El detalle está en `docs/kit_api.md`, sección 10.
-
+
 ## Objetos sueltos, materiales y edificios conectados
 
 - Todo lo que puede caer o romperse por su cuenta es una pieza suelta en las capas de la sala, con
@@ -163,11 +163,10 @@ agujero en esa planta). El kit está en `src/art/city/floors.js`.
   en `floors` y su tipo. A veces la planta entera es una sola sala.
 - Las naves (`size: 'nave'`) ocupan dos o tres plantas (`storeys`), con un altillo por planta (`floor.mezz`), su
   barandilla y una escalera desde el suelo. `walk.levels` y `walk.stairs` dicen por dónde se anda arriba.
-- Entre dos salas hay un tabique con puerta (`sala-bloque-tabique`); en los extremos del tramo, una medianera de
-  ladrillo maciza (`sala-ladrillo-medianera`). Llevan su mapa de juntas.
-- Detrás de cada sala de planta hay un pasillo (`sala-<material>-pasillo-<tipo>`) y un relleno de hormigón
-  (`sala-hormigon-relleno`), así que un agujero en el fondo nunca enseña las filas lejanas.
-- Las tiendas de la calle guardan sus medianeras y su relleno en `room.hidden`. No se ponen al cargar; Destrucción
-  los pone con `placeRoomHidden(layer, room, { tags })` cuando abre el local.
+- Entre dos salas hay un tabique con puerta, pintado en las cartas de la sala de la derecha. En los extremos del
+  tramo hay una medianera de ladrillo maciza, que es pieza propia (`sala-ladrillo-medianera`, con su mapa de juntas).
+- Detrás de cada sala de planta hay una pieza opaca más: un pasillo (`sala-<material>-pasillo-<tipo>`), o un relleno
+  de hormigón en las naves (`sala-hormigon-relleno`). Así un agujero en el fondo nunca enseña las filas lejanas.
+- Las tiendas de la calle llevan sus medianeras y su relleno en `room.layers`, igual que sus cartas.
 - Puertas en altura: `buildMarket(engine).entrances`, cada una con la sala a la que da (`floor`). El detalle está en
   `docs/kit_api.md`, sección 15.
