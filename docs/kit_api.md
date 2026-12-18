@@ -290,9 +290,12 @@ Everything that stands proud of a wall is its own slab at its own depth, with ai
 - COST of an opened storey: about 2.4 rooms instead of one, so about 2.5 times the sprites (dev page with every
   storey of three towers built: 268 -> 711 draws without structure, 295 -> 660 with it). The optional services of
   the structure (gas pipe, duct, junction boxes, loose rebar) thin out with the room's width.
-- SHOP ROOMS: `makeRoom().layers` add the party walls on both sides (`sala-ladrillo-medianera`, three depths) and
-  the fill behind the back wall (`sala-hormigon-relleno`, D + 30): placed with the room and registered by
-  src/destruct like its cards (+2 draws in the street, +5 in the far view).
+- SHOP ROOMS: `makeRoom().layers` add the party walls (`sala-ladrillo-medianera`: one piece w + 8 wide with a brick
+  strip at each side and their bonds, at the card depth nearest mid depth) and the fill behind the back wall
+  (`sala-hormigon-relleno`, D + 30): placed with the room and registered by src/destruct like its cards. Cost: the
+  game moves a room's cards to a layer per depth, where every sprite is a draw: +2 a room (playable page +24).
+- DRAWS of the whole batch (GPU, 1280 x 536): market x800 351 -> 355, x2000 325 -> 331, far view 371 -> 383,
+  playable page 758 -> 789.
 - VERTICALITY of the street (all in `climb` / `platforms`):
   - galleries on posts at three heights (`pasarela`): b0, b3, b5 at y 104; b1, b4 at 178; b6, b2 at 252, each with
     its stair from the pavement (`fireEscape`) and two doors at height on its deck;

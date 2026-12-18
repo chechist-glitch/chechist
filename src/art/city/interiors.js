@@ -30,7 +30,7 @@ import { FONT_TINY, FONT_SMALL, FONT_TALL, toGlyphs } from '../font.js';
 import { M, LIGHT, GLOWS, Rng, Slab, dim, revolve, ball, neonText, placePiece } from './core.js';
 import { makeGroundTile } from './ground.js';
 import { parallax } from '../../constants.js';
-import { makeWallLeaf } from './structure.js';
+import { recordBond } from './bond.js';
 
 /** The interior kinds. */
 export const INTERIOR_KINDS = ['bar', 'fideos', 'taller', 'recreativos', 'lavanderia', 'farmacia'];
@@ -1465,10 +1465,13 @@ export function makeRoom(kind, slot, seed = 1) {
     delete piece.lights;
     layers.push({ piece, x: X0, y: 0, zRel });
   }
-  // the walls between this shop and the next, running in depth: strips of brick at three depths (pieces that break;
-  // the side planes stay, for the light), and a fill of concrete behind the back wall, so a hole never shows the
-  // far rows (a few draws at load: measured +2 in the street, +5 in the far view)
-  for (const x of [X0, X1]) for (const z of [Math.round(D * 0.3), Math.round(D * 0.62), D - 3]) layers.push({ piece: partyWall(H), x: x - 4, y: 0, zRel: z });
+  // the walls between this shop and the next, running in depth: strips of brick at mid depth, both sides on one
+  // piece (pieces that break; the side planes stay, for the light), and a fill of concrete behind the back wall, so a
+  // hole never shows the far rows. The strips stand at depths the cards already use: the game moves a room's cards
+  // to one layer per depth, where every sprite is a draw (one piece per depth: +1 draw a room, not +2)
+  const cardZ = [...new Set(layers.map((l) => l.zRel))].filter((z) => z >= zF);
+  const wallZ = [...new Set([D * 0.5].map((t) => cardZ.reduce((a, b) => (Math.abs(b - t) < Math.abs(a - t) ? b : a), cardZ[0])))];
+  for (const z of wallZ) layers.push({ piece: partyWalls(W, H), x: X0 - 4, y: 0, zRel: z });
   layers.push({ piece: backFill(W, H), x: X0, y: 0, zRel: D + 30 });
   layers.push(...looseLayers);
   // the light of the room falling out onto the pavement
@@ -1504,13 +1507,20 @@ export function makeRoom(kind, slot, seed = 1) {
 }
 
 const WALLS = new Map();
-/** A party wall strip, brick, 8 x h ('sala-ladrillo-medianera'). Cached. */
-function partyWall(h) {
-  if (!WALLS.has('m' + h)) {
-    const src = makeWallLeaf('ladrillo', 8, h, 1);
-    WALLS.set('m' + h, Object.assign(Object.create(Object.getPrototypeOf(src)), src, { name: 'sala-ladrillo-medianera' }));
+/** The party walls of a room w x h: two brick strips 8 px wide at x 0 and w, on one piece w + 8 wide, with their
+ *  bonds ('sala-ladrillo-medianera'). Cached. */
+function partyWalls(w, h) {
+  const key = 'm' + w + ':' + h;
+  if (!WALLS.has(key)) {
+    const b = new Slab('sala-ladrillo-medianera', w + 8, h), s = b.s, B = PAL.brick;
+    for (const x of [0, w]) {
+      s.rect(x, 0, 8, h, { c: mix(B[0], PAL.concrete[1], 0.6), h: 4, g: GLOSS.concrete, e: 0 });          // one level: one loncha, one draw
+      s.bricks(x, 0, 8, h, 8, 4, (cx, cy, cw, ch, col, row, r) => s.rect(cx, cy, Math.max(1, cw - 1), Math.max(1, ch - 1), { c: B[r > 0.82 ? 3 : r < 0.18 ? 1 : 2], h: 4, g: GLOSS.concrete, e: 0 }), { seed: w + x, offset: 0.5 });
+      recordBond(s, { kind: 'ladrillo', x, y: 0, w: 8, h, bw: 8, bh: 4, offset: 4 });
+    }
+    WALLS.set(key, b.done());
   }
-  return WALLS.get('m' + h);
+  return WALLS.get(key);
 }
 /** The fill behind a room's back wall: dark cast concrete, w x h ('sala-hormigon-relleno'). Cached. */
 function backFill(w, h) {
