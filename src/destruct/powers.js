@@ -1,0 +1,487 @@
+// AZAHAR destruction - POWERS: six over-the-top powers for the game, made only of the destruction system (cells,
+// whole pieces, debris, fx) and the engine (lights, particles, sprites). Everything that breaks stays in lonchas.
+//
+//   const bridge = attachDestruction(engine, game);
+//   const powers = attachPowers(engine, game, bridge);   // { list, active, select(i), use(i), hud }
+//
+// CONTROLS: 1..6 pick a power, 0 (or the same key again) gives the carbine back; the trigger (J, X, mouse) unleashes
+// the power instead of shooting. Gamepad: LB / RB cycle. powers.use(i) does it from scripts (captures).
+//
+//   1 震 PISOTÓN    ground pound: a shock ring runs along the street both ways, lifts cars, stalls and debris,
+//                   every pane in reach bursts
+//   2 隕 METEORITO  a burning rock falls from the sky ahead of the player, tears through awnings and cables on the
+//                   way down and blows a crater (asphalt flies, fires stay)
+//   3 断 RAYO       a cutting beam sweeps up from the hand: it slices whatever it crosses, facades included; what is
+//                   cut loose comes down whole
+//   4 雷 TORMENTA   lightning jumps from neon to neon, bursts every sign it touches and puts the lights out
+//   5 縮 IMPLOSIÓN  a point ahead swallows debris, signs, stalls and cars, then bursts
+//   6 突 EMBESTIDA  the player shoots off like a projectile and smashes through everything in the way
+//
+// CAMERA: every power kicks the director (trauma, zoom punch), flashes the exposure, and the big ones slow the game
+// down for an instant (the game loop runs slower: game.loop.advance is wrapped).
+// BUDGET: the destruction keeps its own (cell work, pieces, chunks, lights per frame); above ~1000 bodies or ~2200
+// particles the powers stop adding extras (thrown pieces, particles).
+
+import { createSpriteData } from '../art/spritedata.js';
+import { parallax } from '../constants.js';
+import { MATERIALS } from './materials.js';
+
+const DEG = Math.PI / 180;
+const smooth = (t) => t * t * (3 - 2 * t);
+
+/**
+ * @param {Object} engine @param {Object} game  createGame(...) @param {Object} bridge  attachDestruction(...)
+ * @param {{keys?: boolean, hud?: boolean}} [o]  keys: false = no keyboard / gamepad (scripts only); hud: false = no HUD
+ */
+export function attachPowers(engine, game, bridge, o = {}) {
+  const D = bridge.destruct, sys = D._sys, fx = sys.fx, phys = sys.phys, rnd = sys.rnd, scene = engine.scene;
+  const later = (t, fn) => sys.later(t, fn);
+  const busy = () => D.stats.bodies > 1000 || (engine.particles && engine.particles.count > 2200);
+
+  // ---------------------------------------------------------------------------------------------- camera kicks
+  let flash = 0, slowUntil = -1, timeScale = 1;
+  const baseExposure = engine.post.exposure;
+  /** shake: trauma 0..1.5, punch: zoom kick (1 = a jump), flash: exposure added (negative darkens), slow: time scale
+   *  for `slowFor` seconds of game time */
+  function kick(k) {
+    if (k.shake) game.director.shake(Math.min(1, k.shake));
+    if (k.punch) game.director.punch('jump', k.punch);
+    if (k.flash && Math.abs(k.flash) > Math.abs(flash)) flash = k.flash;
+    // the slow motion starts just after the flash (a slowed flash would be a long white frame)
+    if (k.slow) later(0.1, () => { timeScale = k.slow; slowUntil = game.time + (k.slowFor || 0.3) * k.slow; });
+  }
+  const apply = game.director.apply.bind(game.director);
+  game.director.apply = () => {
+    apply();
+    // the flash dies over a few drawn frames (not game time: a slow-motion moment must not stretch it)
+    engine.post.exposure = baseExposure * Math.max(0.35, 1 + flash);
+    flash = Math.abs(flash) < 0.01 ? 0 : flash * 0.72;
+  };
+  const loop = game.loop, advance = loop.advance.bind(loop);
+  loop.advance = (s) => {
+    if (timeScale !== 1 && game.time >= slowUntil) timeScale = 1;
+    return advance(s * timeScale);
+  };
+
+  // ---------------------------------------------------------------------------------------------- beam sprites
+  // a bright bar (white core, cyan rim, soft ends) drawn additive on a forward layer: beams and lightning
+  const bar = createSpriteData(32, 7);
+  for (let y = 0; y < 7; y++) for (let x = 0; x < 32; x++) {
+    const r = Math.abs(y - 3) / 3.5, e = Math.min(1, (Math.min(x, 31 - x) + 0.5) / 1.5);
+    const core = Math.max(0, 1 - r * 1.6), rim = Math.max(0, 1 - r) * 0.8;
+    const a = Math.min(1, (core + rim) * e), i = (y * 32 + x) * 4;
+    if (a < 0.03) continue;
+    const c = [180 + 75 * core, 220 + 35 * core, 255];
+    bar.albedo[i] = c[0] * a; bar.albedo[i + 1] = c[1] * a; bar.albedo[i + 2] = c[2] * a; bar.albedo[i + 3] = 255 * a;
+    bar.emissive[i] = c[0] * a; bar.emissive[i + 1] = c[1] * a; bar.emissive[i + 2] = c[2] * a;
+  }
+  bar.frames = [{ x: 0, y: 0, w: 32, h: 7, ax: 0, ay: 3.5 }];
+  const barTex = engine.createTexture(bar);
+  // (on the walk plane: in focus with the player - a forward layer would be blurred into bokeh)
+  const fxLayer = scene.addLayer({ name: 'poderes', z: 0, lit: false }), pF = parallax(fxLayer.z);
+  const bars = [];
+  for (let i = 0; i < 160; i++) bars.push(fxLayer.add(barTex, { blend: 'add', visible: false, emissive: 3, dz: 0 }));
+  let barN = 0;
+  /** a straight beam for this frame: bar segments laid end to end (a sprite scales uniformly: a long beam is many
+   *  segments of 32 x k world px), thickness k */
+  function beam(x0, y0, x1, y1, k = 1, tint, glow = 3) {
+    const L = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.ceil(L / (24 * k))), rot = Math.atan2(y1 - y0, x1 - x0);
+    for (let i = 0; i < n; i++) {
+      const s = bars[barN++ % bars.length], a = i / n;
+      s.visible = true; s.x = (x0 + (x1 - x0) * a) * pF; s.y = (y0 + (y1 - y0) * a) * pF; s.rot = rot; s.flipX = false;
+      s.scale = pF * k; s.tint = tint || [1, 1, 1]; s.emissive = glow;
+    }
+  }
+  /** a jagged bolt between two points */
+  function bolt(x0, y0, x1, y1, tint) {
+    let px = x0, py = y0;
+    const n = 9, nx = -(y1 - y0), ny = x1 - x0, nl = Math.hypot(nx, ny) || 1;
+    for (let i = 1; i <= n; i++) {
+      const a = i / n, j = i === n ? 0 : (rnd() - 0.5) * 0.35 * Math.hypot(x1 - x0, y1 - y0) / n * 2;
+      const qx = x0 + (x1 - x0) * a + nx / nl * j, qy = y0 + (y1 - y0) * a + ny / nl * j;
+      beam(px, py, qx, qy, 0.55, tint, 3.2);
+      px = qx; py = qy;
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------------- meteor rock
+  // a lumpy rock of 2 x 2 blocks with heights (a stack of lonchas), dark basalt with glowing cracks
+  const rockSD = createSpriteData(40, 40);
+  {
+    let seed = 77;
+    const r2 = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    for (let i = 3; i < rockSD.normal.length; i += 4) rockSD.normal[i] = 0;
+    for (let by = 0; by < 40; by += 2) for (let bx = 0; bx < 40; bx += 2) {
+      const dx = bx + 1 - 20, dy = by + 1 - 20, d = Math.hypot(dx, dy), R = 17 + 2.5 * Math.sin(Math.atan2(dy, dx) * 4) + r2() * 1.5;
+      if (d > R) continue;
+      const h = Math.max(1, Math.round(6 * (1 - d / R) + r2()));
+      const crack = Math.abs(Math.sin(bx * 0.45 + by * 0.31) * Math.cos(by * 0.27 - bx * 0.12)) < 0.08;
+      const v = 40 + 40 * (-(dx + dy) / 34 + 0.5) + 14 * r2();
+      for (let yy = 0; yy < 2; yy++) for (let xx = 0; xx < 2; xx++) {
+        const k = ((by + yy) * 40 + bx + xx) * 4;
+        rockSD.albedo[k] = crack ? 255 : v; rockSD.albedo[k + 1] = crack ? 120 : v * 0.9; rockSD.albedo[k + 2] = crack ? 30 : v * 0.85; rockSD.albedo[k + 3] = 255;
+        rockSD.normal[k] = 128; rockSD.normal[k + 1] = 128; rockSD.normal[k + 2] = 30; rockSD.normal[k + 3] = 4 * h;
+        if (crack) { rockSD.emissive[k] = 255; rockSD.emissive[k + 1] = 110; rockSD.emissive[k + 2] = 20; }
+      }
+    }
+    rockSD.frames = [{ x: 0, y: 0, w: 40, h: 40, ax: 20, ay: 20 }];
+    rockSD.relief = { scale: 0.25, max: 6 };
+  }
+  const rockTex = engine.createTexture(rockSD);
+  const rockLayer = scene.addLayer({ name: 'meteorito', z: 0, lit: true }), pR = parallax(rockLayer.z);
+
+  // ---------------------------------------------------------------------------------------------- helpers
+  const effects = [];               // { update(dt) -> false when done }
+  const throws = [];                // slabs to tear off and throw: a few per step (each one copies its pixels)
+  const toss = (t, v, delay = 0) => throws.push({ t, v, at: game.time + delay });
+  const center = (t) => [(t.X0 + t.X1) / 2, (t.Y0 + t.Y1) / 2, (t.zFront + t.zBase) / 2];
+  const LIFT = { vehicle: 1, prop: 1, explosive: 1, cloth: 1 };
+  // (what lies flat on the ground - the kerb, litter - stays put)
+  const liftable = (t) => t.fw < 300 && t.Y1 - t.Y0 > 14 && !/bordillo|basura|litter|suelo/.test(t.name);
+  const ASPHALT = [[38, 38, 42], [30, 30, 34], [52, 50, 52], [24, 24, 28]];
+  /** n pieces of asphalt and kerb flying out of a crater at (X, Z) */
+  function crater(X, Z, n, speed) {
+    for (let k = 0; k < n; k++) {
+      const w = 4 + Math.floor(rnd() * 6), h = 3 + Math.floor(rnd() * 4), px = new Uint8Array(w * h * 12);
+      const c = ASPHALT[k % ASPHALT.length];
+      for (let i = 0; i < w * h; i++) {
+        if ((i % w === 0 || i % w === w - 1) && rnd() < 0.4) continue;
+        const o = i * 12, j = 0.8 + 0.4 * rnd();
+        px[o] = c[0] * j; px[o + 1] = c[1] * j; px[o + 2] = c[2] * j; px[o + 3] = 255;
+        px[o + 4] = 128; px[o + 5] = 128; px[o + 6] = 40; px[o + 7] = 4 * (2 + (rnd() < 0.5 ? 1 : 0));
+      }
+      const a = rnd() * Math.PI * 2, sp = speed * (0.4 + 0.8 * rnd());
+      sys.queuePiece({ w, h, px, mat: MATERIALS.asfalto.id, x: X + Math.cos(a) * 12, y: 4, z: Z + Math.sin(a) * 8, tw: 1 },
+        Math.cos(a) * sp, sp * (0.8 + rnd()), Math.sin(a) * sp * 0.5, (rnd() - 0.5) * 16);
+    }
+  }
+  /** lights of the scene near (X, Y) go out with a stutter (not the player's own) */
+  function blackout(X, Y, r, delay = 0) {
+    for (const l of scene.lights) {
+      if (l._out || l === game.avatar.fill || !l.enabled || Math.hypot(l.x - X, l.y - Y) > r) continue;
+      if (l.z < -100 || l.z > 400) continue;
+      l._out = true;
+      const i0 = l.intensity;
+      later(delay, () => { l.intensity = i0 * 2; });
+      later(delay + 0.05, () => { l.enabled = false; });
+      later(delay + 0.11, () => { l.enabled = true; l.intensity = i0 * 0.5; });
+      later(delay + 0.18, () => { l.enabled = false; });
+    }
+  }
+  /** the targets still standing whose box is within r of (X, Y) and kind in `kinds` */
+  function near(X, Y, r, kinds, zMax = 60) {
+    const out = [];
+    for (const t of D.targets) {
+      if (t._launched || (kinds && !kinds[t.kind]) || t.zFront > zMax) continue;
+      const dx = Math.max(t.X0 - X, 0, X - t.X1), dy = Math.max(t.Y0 - Y, 0, Y - t.Y1);
+      if (dx * dx + dy * dy <= r * r) out.push(t);
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------------------------- the powers
+  const P = game.player;
+  const hand = () => [P.x + (P.facing || 1) * 14, P.y + 48];
+
+  const stomp = {
+    key: 1, glyph: '震', name: 'PISOTÓN', cool: 1.0,
+    use() {
+      const X = P.x, R = 320;
+      kick({ shake: 1.2, punch: 3.5, flash: 0.35, slow: 0.3, slowFor: 0.35 });
+      fx.glowLight(X, 10, 0, [1, 0.78, 0.55], 3.2, 340, 0.45);
+      fx.sparks(X, 2, 0, 40, [4, 2.4, 1], 260, 0.4);
+      // the shock ring runs out both ways: at the feet (hard), at the shop fronts (windows) and up the walls (panes)
+      for (let k = 0; k <= 6; k++) later(k * 0.055, () => {
+        const d = k * 46, E = 170 - k * 16;
+        for (const s of k ? [-1, 1] : [0]) {
+          const x = X + s * d;
+          D.explode({ x, y: 4, z: 2, radius: 42, energy: E, quiet: true });
+          D.explode({ x, y: 40, z: 30, radius: 38, energy: E * 0.7, quiet: true });
+          D.explode({ x, y: 130, z: 34, radius: 46, energy: 14, quiet: true });
+          if (!busy()) fx.dust(x, 2, 0, 3, [0.17, 0.16, 0.16], 20, 24);
+        }
+      });
+      phys.blast(X, -10, 10, R + 80, 1100);
+      // cars, stalls, bins ... are thrown up, nearest first and higher
+      const lift = near(X, 0, R, LIFT).filter((t) => t.Y0 < 24 && t.fw * t.fh < 60000 && liftable(t)).sort((a, b) => Math.abs(center(a)[0] - X) - Math.abs(center(b)[0] - X));
+      for (const t of lift.slice(0, busy() ? 4 : 14)) {
+        const dx = center(t)[0] - X, k = 1 - Math.min(1, Math.abs(dx) / R);
+        toss(t, [Math.sign(dx || 1) * (60 + 160 * k), 220 + 420 * k, -60 * k], Math.abs(dx) / 46 * 0.055);
+      }
+    },
+  };
+
+  const meteor = {
+    key: 2, glyph: '隕', name: 'METEORITO', cool: 1.6,
+    use() {
+      const dir = P.facing || 1, T = [P.x + dir * 240, 0, 18], S = [T[0] - dir * 200, 640, -40], dur = 0.62;
+      const rock = rockLayer.add(rockTex, { x: S[0] * pR, y: S[1] * pR, dz: S[2], scale: pR * 1.3, caster: -1, emissive: 2.2 });
+      const glow = scene.addLight({ type: 'point', x: S[0], y: S[1], z: S[2] - 6, color: [1, 0.5, 0.15], intensity: 2.4, radius: 240, size: 10, castShadow: true, volumetric: 0.35 });
+      let t = 0, k = 0;
+      kick({ shake: 0.2 });
+      effects.push({
+        update(dt) {
+          t += dt;
+          const a = Math.min(1, t / dur), e = a * a;
+          const x = S[0] + (T[0] - S[0]) * e, y = S[1] + (T[1] + 14 - S[1]) * e, z = S[2] + (T[2] - S[2]) * e;
+          rock.x = x * pR; rock.y = y * pR; rock.dz = z; rock.rot += dt * 7;
+          Object.assign(glow, { x, y: y + 6, z: z - 8 });
+          // the burning trail
+          if (!busy() || k % 2 === 0) scene.spawn({ x, y, z: z - 2, vx: (rnd() - 0.5) * 30, vy: 30 + rnd() * 40, life: 0.35 + rnd() * 0.3, size: [14, 4], color: [2.4, 1.0, 0.3], alpha: [0.9, 0], gravity: -40, drag: 2, turbulence: 30, shape: 'soft', lit: false, blend: 'add' });
+          if (k % 4 === 0) scene.spawn({ x, y: y + 6, z: z - 1, vx: (rnd() - 0.5) * 20, vy: 10 + rnd() * 20, life: 1.6 + rnd() * 1.4, size: [10, 26], color: [0.12, 0.11, 0.11], alpha: [0.6, 0], gravity: -12, drag: 1.2, turbulence: 20, shape: 'soft', lit: true, blend: 'alpha' });
+          // it tears through what hangs over the street on its way down (awnings, cables, bridges)
+          if (y > 50 && k++ % 2 === 0) D.explode({ x, y, z, radius: 24, energy: 180, quiet: true });
+          if (a < 1) return true;
+          // impact
+          // the damage of a huge blast, the look of a big one (a huge fireball lit by its own lights is a white screen)
+          D.explode({ x: T[0], y: 6, z: T[2], radius: 150, energy: 300, quiet: true });
+          D.explode({ x: T[0], y: 6, z: T[2], radius: 80, energy: 150 });
+          D.explode({ x: T[0] - 80, y: 30, z: 32, radius: 70, energy: 200, quiet: true });
+          D.explode({ x: T[0] + 80, y: 30, z: 32, radius: 70, energy: 200, quiet: true });
+          crater(T[0], T[2], busy() ? 10 : 28, 320);
+          for (const q of near(T[0], 0, 220, LIFT).filter(liftable).slice(0, busy() ? 3 : 10)) {
+            const c = center(q), dx = c[0] - T[0], kk = 1 - Math.min(1, Math.abs(dx) / 220);
+            toss(q, [Math.sign(dx || 1) * (120 + 200 * kk), 240 + 360 * kk, (c[2] - T[2]) * 2]);
+          }
+          for (let i = 0; i < 2; i++) fx.fire(T[0] + (rnd() - 0.5) * 120, 2, T[2] + (rnd() - 0.5) * 30, 6 + rnd() * 6, 0.8 + rnd() * 0.6);
+          fx.dust(T[0], 4, T[2], busy() ? 4 : 10, [0.16, 0.15, 0.15], 30, 120);
+          kick({ shake: 1.5, punch: 4.5, flash: 0.45, slow: 0.4, slowFor: 0.4 });
+          // the rock stays in its crater, glowing out
+          rock.y = 14 * pR; rock.dz = T[2];
+          let g = 0;
+          effects.push({ update(d2) { g += d2; rock.emissive = 2.2 * Math.max(0, 1 - g / 8); glow.intensity = 1.2 * Math.max(0, 1 - g / 3); if (g < 8) return true; scene.removeLight(glow); return false; } });
+          return false;
+        },
+      });
+    },
+  };
+
+  const ray = {
+    key: 3, glyph: '断', name: 'RAYO', cool: 1.7,
+    use() {
+      const dir = P.facing || 1, dur = 1.35, L = 560;
+      const light = scene.addLight({ type: 'point', x: P.x, y: 60, z: -6, color: [0.5, 0.85, 1], intensity: 3, radius: 300, size: 8, castShadow: false, volumetric: 0.8 });
+      let t = 0, n = 0;
+      kick({ punch: 1, flash: 0.2 });
+      P.aim = 0;
+      effects.push({
+        update(dt) {
+          t += dt;
+          const [x0, y0] = hand();
+          const a = (-8 + 70 * smooth(Math.min(1, t / dur))) * DEG;
+          const x1 = x0 + Math.cos(a) * L * dir, y1 = y0 + Math.sin(a) * L;
+          beam(x0, y0, x1, y1, 1.4 + 0.3 * Math.sin(t * 60));
+          Object.assign(light, { x: (x0 + x1) / 2, y: (y0 + y1) / 2, intensity: 2.6 + Math.sin(t * 50) * 0.6 });
+          // it slices everything on the line, facades included; what it cuts loose comes down
+          if (n++ % 2 === 0) D.cut({ x0: x0 + dir * 8, y0, x1, y1, z: 24, depth: 40, width: 2.6, energy: 1, lazy: true });
+          if (!busy() && n % 3 === 0) { const u = 0.2 + 0.8 * rnd(); fx.sparks(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, 20, 4, [1.5, 3.2, 4.5], 160, 0.6); }
+          game.director.shake(0.06);
+          if (t < dur) return true;
+          scene.removeLight(light);
+          return false;
+        },
+      });
+    },
+  };
+
+  const storm = {
+    key: 4, glyph: '雷', name: 'TORMENTA', cool: 2.0,
+    use() {
+      const [hx, hy] = hand();
+      // the signs: a chain from the hand, each link to the nearest one left (within reach)
+      const signs = D.targets.filter((t) => (t.kind === 'sign' || t.kind === 'screen') && !t.popped && !(t.group && t.group.popped)
+        && Math.abs(center(t)[0] - hx) < 700 && center(t)[1] < 420);
+      const chain = [];
+      let at = [hx, hy];
+      while (chain.length < 10 && signs.length) {
+        let bi = -1, bd = 1e9;
+        for (let i = 0; i < signs.length; i++) { const c = center(signs[i]), d = Math.hypot(c[0] - at[0], c[1] - at[1]); if (d < bd) { bd = d; bi = i; } }
+        if (bd > 380) break;
+        const t = signs.splice(bi, 1)[0];
+        // skip the other slabs of the same sign
+        for (let i = signs.length - 1; i >= 0; i--) if (t.group && signs[i].group === t.group) signs.splice(i, 1);
+        chain.push(t);
+        at = center(t);
+      }
+      kick({ flash: 0.5, shake: 0.3 });
+      let prev = [hx, hy];
+      const tint = [0.85, 0.8, 1.3];
+      chain.forEach((t, k) => {
+        const from = prev, c = center(t);
+        prev = c;
+        later(k * 0.09, () => {
+          let life = 0.16;
+          effects.push({ update(dt) { life -= dt; bolt(from[0], from[1], c[0], c[1], tint); return life > 0; } });
+          fx.zap(c[0], c[1], c[2], [0.7, 0.75, 1], 0.8);
+          // a hit on its glowing tubes: the sign bursts (and its lights go with it)
+          t.prepare();
+          let cell = -1;
+          for (let q = 0; q < t.nc; q++) if (t.cAlive[q] && (t.cMat[q] === MATERIALS.neon.id || t.cMat[q] === MATERIALS.pantalla.id)) { cell = q; break; }
+          const w = cell >= 0 ? t.cellWorld(cell, { x: 0, y: 0, z: 0 }) : { x: c[0], y: c[1], z: c[2] };
+          D.impact({ x: w.x, y: w.y, z: w.z, dir: [0, 0, 1], energy: 90, radius: 14 });
+          blackout(c[0], c[1], 150, 0.05);
+          kick({ flash: 0.35, shake: 0.35 });
+        });
+      });
+      // the street goes dark around the player after the last link
+      later(chain.length * 0.09 + 0.1, () => { blackout(hx, hy, 420, 0); kick({ flash: -0.3 }); });
+      if (!chain.length) {
+        // nothing to jump to: it strikes the street ahead
+        const X = hx + (P.facing || 1) * 160;
+        let life = 0.2;
+        effects.push({ update(dt) { life -= dt; bolt(X, 700, X, 2, tint); return life > 0; } });
+        D.explode({ x: X, y: 4, z: 6, radius: 50, energy: 120 });
+      }
+    },
+  };
+
+  const implode = {
+    key: 5, glyph: '縮', name: 'IMPLOSIÓN', cool: 2.6,
+    use() {
+      const dir = P.facing || 1, C = [P.x + dir * 210, 70, 16], dur = 1.15;
+      const light = scene.addLight({ type: 'point', x: C[0], y: C[1], z: C[2] - 10, color: [0.6, 0.35, 1], intensity: 0.5, radius: 260, size: 6, castShadow: true, volumetric: 1.2 });
+      const prey = near(C[0], C[1], 320, { prop: 1, sign: 1, screen: 1, fixture: 1, vehicle: 1, explosive: 1, cloth: 1 })
+        .filter((t) => t.fw * t.fh < 80000 && liftable(t)).sort((a, b) => Math.hypot(center(a)[0] - C[0], center(a)[1] - C[1]) - Math.hypot(center(b)[0] - C[0], center(b)[1] - C[1]));
+      let t = 0, next = 0.1, taken = 0;
+      kick({ flash: -0.25, punch: -1.2 });
+      effects.push({
+        update(dt) {
+          t += dt;
+          phys.pull(C[0], C[1], C[2], 340, 2600, dt);
+          light.intensity = 0.5 + 4 * t / dur;
+          game.director.shake(0.04);
+          // it tears things off and swallows them
+          if (t >= next && prey.length && taken < (busy() ? 3 : 10)) {
+            next += 0.1;
+            const q = prey.shift(), c = center(q), dx = C[0] - c[0], dy = C[1] - c[1], dz = C[2] - c[2], d = Math.hypot(dx, dy, dz) + 1;
+            toss(q, [dx / d * 260, dy / d * 260 + 160, dz / d * 200]); taken++;
+          }
+          // the swirl: dark smoke and violet sparks falling in
+          if (!busy()) for (let i = 0; i < 4; i++) {
+            const a = rnd() * Math.PI * 2, r = 120 + 140 * rnd(), x = C[0] + Math.cos(a) * r, y = C[1] + Math.sin(a) * r * 0.6;
+            const sp = 2.2 * r;
+            scene.spawn({ x, y, z: C[2] - 4, vx: (C[0] - x) / r * sp - Math.sin(a) * 60, vy: (C[1] - y) / r * sp + Math.cos(a) * 60, life: 0.45, size: [10, 3], color: [0.1, 0.06, 0.14], alpha: [0.8, 0], gravity: 0, drag: 0, turbulence: 10, shape: 'soft', lit: true, blend: 'alpha' });
+            scene.spawn({ x, y, z: C[2] - 6, vx: (C[0] - x) / r * sp, vy: (C[1] - y) / r * sp, life: 0.45, size: [1.6, 0.6], color: [2.4, 1.2, 4.0], alpha: [1, 0], gravity: 0, drag: 0, turbulence: 0, shape: 'pixel', lit: false, blend: 'add' });
+          }
+          if (t < dur) return true;
+          scene.removeLight(light);
+          D.explode({ x: C[0], y: C[1] - 30, z: C[2], radius: 150, energy: 260, quiet: true });
+          D.explode({ x: C[0], y: C[1] - 30, z: C[2], radius: 85, energy: 160 });
+          phys.blast(C[0], C[1], C[2], 420, 1600);
+          fx.zap(C[0], C[1], C[2], [0.7, 0.4, 1], 2.5);
+          kick({ shake: 1.4, punch: 4, flash: 0.6, slow: 0.3, slowFor: 0.4 });
+          return false;
+        },
+      });
+    },
+  };
+
+  const dash = {
+    key: 6, glyph: '突', name: 'EMBESTIDA', cool: 1.0,
+    use() {
+      const dir = P.facing || 1, dur = 0.42, speed = 1250, W = game.player.world;
+      let t = 0, ran = 0, lastHit = -1e9;
+      P.control = false;
+      kick({ punch: 2.5, shake: 0.4, flash: 0.15 });
+      effects.push({
+        update(dt) {
+          t += dt;
+          const step = speed * dt;
+          P.x = Math.max(W.x0 + 12, Math.min(W.x1 - 12, P.x + dir * step));
+          P.vx = dir * 200; ran += step;
+          // a wake of sparks and dust
+          if (!busy()) { fx.sparks(P.x - dir * 10, P.y + 30, -2, 4, [3, 2.2, 1.4], 140, 0.5); fx.dust(P.x - dir * 20, 4, 0, 1, [0.16, 0.15, 0.15], 14, 10); }
+          // it smashes what is in the way: the market, the props, the shop fronts beside the path
+          if (ran - lastHit > 26) {
+            lastHit = ran;
+            D.explode({ x: P.x + dir * 22, y: 36, z: 4, radius: 46, energy: 170, quiet: true });
+            D.explode({ x: P.x + dir * 22, y: 30, z: 26, radius: 36, energy: 110, quiet: true });
+            for (const q of near(P.x + dir * 24, 34, 26, LIFT, 30).filter(liftable).slice(0, 3)) toss(q, [dir * (420 + 200 * rnd()), 200 + 160 * rnd(), 40 * (rnd() - 0.3)]);
+            game.director.shake(0.25);
+          }
+          if (t < dur) return true;
+          P.control = true; P.vx = dir * 120;
+          D.explode({ x: P.x + dir * 30, y: 30, z: 6, radius: 70, energy: 160 });
+          kick({ shake: 0.9, punch: 2.5, flash: 0.35, slow: 0.4, slowFor: 0.25 });
+          return false;
+        },
+      });
+    },
+  };
+
+  const list = [stomp, meteor, ray, storm, implode, dash];
+  let active = 0;                   // 0 = the carbine, 1..6 a power
+  const cool = new Array(list.length + 1).fill(0);
+
+  // ---------------------------------------------------------------------------------------------- HUD
+  let hud = null;
+  function drawHud() {
+    if (!hud) return;
+    hud.innerHTML = [{ key: 0, glyph: '銃', name: 'CARABINA' }, ...list].map((p) => {
+      const on = p.key === active;
+      return `<span style="padding:2px 6px;margin-right:4px;border:1px solid ${on ? '#7ff' : 'transparent'};color:${on ? '#dff' : '#7a9'};${on ? 'text-shadow:0 0 6px #4ff;' : ''}">${p.key} ${p.glyph} ${p.name}</span>`;
+    }).join('');
+  }
+  if (o.hud !== false && typeof document !== 'undefined') {
+    hud = document.createElement('div');
+    hud.style.cssText = 'position:fixed;left:8px;bottom:8px;font:11px monospace;letter-spacing:1px;pointer-events:none;'
+      + 'background:rgba(0,4,8,0.45);padding:4px 6px;border-radius:2px;z-index:5;';
+    document.body.appendChild(hud);
+    drawHud();
+  }
+
+  function select(i) { active = i === active ? 0 : Math.max(0, Math.min(list.length, i)); drawHud(); }
+  function use(i = active) {
+    const p = list[i - 1];
+    if (!p || cool[i] > 0) return false;
+    cool[i] = p.cool;
+    p.use();
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------------------------- input + update
+  let padPrev = [false, false];
+  if (o.keys !== false && typeof window !== 'undefined') {
+    window.addEventListener('keydown', (e) => {
+      if (e.repeat) return;
+      const m = /^(Digit|Numpad)([0-9])$/.exec(e.code);
+      if (m) select(Number(m[2]));
+      if (e.code === 'Backquote') select(0);
+    });
+  }
+  game.abilities.push({
+    name: 'poderes',
+    update(dt) {
+      for (let i = 0; i < cool.length; i++) cool[i] -= dt;
+      const pads = o.keys !== false && typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : null;
+      const pad = pads && [...pads].find((q) => q && q.connected);
+      if (pad) {
+        const lb = !!(pad.buttons[4] && pad.buttons[4].pressed), rb = !!(pad.buttons[5] && pad.buttons[5].pressed);
+        if (lb && !padPrev[0]) select((active + list.length) % (list.length + 1));
+        if (rb && !padPrev[1]) select((active + 1) % (list.length + 1));
+        padPrev = [lb, rb];
+      }
+      // with a power picked the trigger is the power's (the carbine, updated after the abilities, does not fire)
+      const sh = game.input.a.shoot;
+      if (active > 0) {
+        if (sh.pressed && P.control) use(active);
+        sh.held = false; sh.pressed = false;
+      }
+      // the running effects (beams, the meteor, the implosion, the dash); the bars are redrawn every frame
+      for (const s of bars) s.visible = false;
+      barN = 0;
+      for (let i = effects.length - 1; i >= 0; i--) if (!effects[i].update(dt)) effects.splice(i, 1);
+      // the throws due: at most ~1.2 ms of them per step (a slab not built yet is built a little at a time first)
+      const t0 = performance.now();
+      for (let i = 0; i < throws.length && performance.now() - t0 < 1.2; i++) {
+        const q = throws[i];
+        if (q.at > game.time) continue;
+        if (!q.t.ready && !q.t.prepareSome(0.8)) continue;
+        D.launch(q.t, q.v);
+        throws.splice(i--, 1);
+      }
+    },
+  });
+
+  return { list, get active() { return active; }, select, use, kick, get hud() { return hud; } };
+}

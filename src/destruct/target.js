@@ -627,7 +627,7 @@ export class Target {
     const blk = (this._seenStamp += 3) - 2, hold = blk + 1, cur = blk + 2;
     if (exclude) for (let i = 0; i < exclude.length; i++) seen[exclude[i]] = blk;
     const { adjStart, adjE, eA, eB, eHp } = this;
-    const comps = [], holdMax = this.kind === 'building' ? HOLD_CELLS : this.nc;
+    const comps = [], holdMax = this.holdOverride || (this.kind === 'building' ? HOLD_CELLS : this.nc);
     for (const c0 of seeds) {
       if (!alive[c0] || queued[c0] || seen[c0] === blk || seen[c0] === hold) continue;
       seen[c0] = cur; q[0] = c0;
@@ -658,7 +658,18 @@ export class Target {
   cutCells(x0, y0, x1, y1, w, out) {
     this.prepare();
     const dx = x1 - x0, dy = y1 - y0, L2 = dx * dx + dy * dy || 1;
-    for (let c = 0; c < this.nc; c++) {
+    // only the grid tiles along the segment (a cell's centroid is at most ~GRID / 2 from its tile)
+    const { gw, gh, gStart, gCells } = this, reach = w + GRID;
+    const L = Math.sqrt(L2), steps = Math.max(1, Math.ceil(L / (GRID / 2)));
+    const tiles = new Set();
+    for (let s = 0; s <= steps; s++) {
+      const sx = x0 + dx * s / steps, sy = y0 + dy * s / steps;
+      const ga = Math.max(0, Math.floor((sx - reach) / GRID)), gb = Math.min(gw - 1, Math.floor((sx + reach) / GRID));
+      const ha = Math.max(0, Math.floor((sy - reach) / GRID)), hb = Math.min(gh - 1, Math.floor((sy + reach) / GRID));
+      for (let gy = ha; gy <= hb; gy++) for (let gx = ga; gx <= gb; gx++) tiles.add(gy * gw + gx);
+    }
+    for (const g of tiles) for (let q = gStart[g], qe = gStart[g + 1]; q < qe; q++) {
+      const c = gCells[q];
       if (!this.cAlive[c]) continue;
       const px = this.cCx[c] - x0, py = this.cCy[c] - y0;
       const t = Math.max(0, Math.min(1, (px * dx + py * dy) / L2));
