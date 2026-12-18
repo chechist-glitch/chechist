@@ -178,7 +178,7 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 - se entra por los agujeros;
 - el humo del cañón usa el de Destrucción (`muzzleSmoke`, si está) y el mazo explota en ámbar.
 
-Pendiente:
+Hecho y unido (85601f0, 53bfbfe y 7380efb): el jugador nunca sale del cuadro (margen seguro del 15 %), el zoom del operador se aleja con la acción, y entrar a distintas alturas (`src/game/heights.js`, que se activa con las `entrances` de Edificios). Pendiente antes:
 - Bloque 2: entrar en los edificios a cualquier altura, fácil e intuitivo (indicación clara junto a cada entrada, la E o
   entrar directo saltando o trepando, cámara bien colocada en cada interior y moverse dentro como en un nivel). Espera a
   las `entrances` de Edificios.
