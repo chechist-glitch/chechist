@@ -9,13 +9,17 @@
 //   destruct.explode({ x, y, z, radius: 60, energy: 100 });            // a grenade
 //   destruct.impact({ x, y, z, dir: [dx, dy, dz], energy: 30 });       // a bullet
 //   destruct.cut({ x0, y0, x1, y1, z, width: 2, energy: 80 });         // a blade / laser along a segment
+//   destruct.tear({ x, y, z, r, point | dir, force, dt });             // every frame while a magnet / harpoon pulls:
+//                                                                       // weakest joints first, small pieces fly off
+//   destruct.crush({ x, y, z, r });                                    // the pieces there break up (a magnet's ball)
+//   destruct.launch(target, [vx, vy, vz]);                             // tear a whole slab off and throw it
 //   destruct.throwGrenade({ x, y, z, vx, vy, vz, fuse: 1.6 });         // a bouncing body that explodes
 //   destruct.on('shake', ({ strength }) => ...);                       // camera shake for the gameplay session
 //   (destruct.update(dt) runs by itself from scene.onUpdate unless { autoUpdate: false })
 //
 // Pieces of the system: materials.js (what things are made of), target.js (cells, bonds, support, holes),
 // atlas.js (pixels of the loose pieces), physics.js (bodies, contacts, piles, sleep, debris layers), fx.js (flash,
-// fire, smoke, sparks, dust). Units: world px (1 m = 42 px), seconds; energy 100 = a hand grenade at its centre.
+// fire, smoke, sparks, dust), heaps.js (settled debris baked into static heaps). Units: world px (1 m = 42 px), seconds; energy 100 = a hand grenade at its centre.
 //
 // EVENTS emitted (destruct.on): 'shake' {strength 0..1.5, x, y, z} - 'explode' {x, y, z, radius, energy, chain}
 //   - 'break' {target, material, count} - 'pop' {target} (a neon / screen dies) - 'ignite' {x, y, z} - 'bounce'.
@@ -240,7 +244,7 @@ export function createDestruct(engine, opts = {}) {
     }
     atlas.touch(cell);
     const tw = cap.tw;
-    const i = phys.add({ x: cap.x, y: cap.y, z: cap.z, vx, vy, vz, a: 0, va, hw: w * tw * 0.5, hh: h * tw * 0.5, mat: cap.mat, cell, texelWorld: tw });
+    const i = phys.add({ x: cap.x, y: cap.y, z: cap.z, vx, vy, vz, a: 0, va, hw: w * tw * 0.5, hh: h * tw * 0.5, mat: cap.mat, cell, texelWorld: tw, gen: cap.gen || 0 });
     if (i < 0) { atlas.free(cell); return -1; }
     sys.stats.spawned++;
     return i;
@@ -692,7 +696,7 @@ export function createDestruct(engine, opts = {}) {
    * with them; each plate (cut to pieces of at most ~24 texels) falls flat, a level thick, and the bricks are painted
    * in behind (target.paintMasonry). Render and plaster leave a powdery puff.
    */
-  function flakeOff(t, cracked, X, Y, Z, isImpact) {
+  function flakeOff(t, cracked, X, Y, Z, isImpact, pull) {
     const plates = new Map();
     const want = new Set(cracked.map((c) => t.cFlake[c]));
     for (const c of cracked) if (!plates.has(t.cFlake[c])) plates.set(t.cFlake[c], []);
@@ -715,6 +719,7 @@ export function createDestruct(engine, opts = {}) {
         n++;
         t.cellWorld(part[0], tmp);
         const dx = tmp.x - X, d = Math.abs(dx) + 8;
+        if (pull) { const v = pull(tmp.x, tmp.y, tmp.z); queue.push({ cap, vx: v[0], vy: v[1], vz: v[2], va: (rnd() - 0.5) * 5 }); continue; }
         queue.push({ cap, vx: dx / d * (20 + 60 * rnd()), vy: 10 + 40 * rnd(), vz: -(20 + 70 * rnd()), va: (rnd() - 0.5) * 5 });
       }
     }
@@ -949,6 +954,183 @@ export function createDestruct(engine, opts = {}) {
   }
 
   /**
+   * TEAR - a magnet, a harpoon, a pushing wave: call it every frame while it pulls. Whatever lies within r of (x, y)
+   * near depth z is put under tension (force per second, falling off to the edge), towards e.point (a magnet) or
+   * along e.dir (a harpoon, a wave). The joints wear in proportion, so the WEAKEST GIVE FIRST: a window loses its
+   * glass, then its putty and wood, its metal frame bends (dents) and only then tears off in bits; a wall sheds its
+   * skin in plates, then its bricks one by one from the edge. What comes away flies off as SMALL pieces (a cell or a
+   * small clump) towards the point / along dir - never the whole piece (launch() is that). Within ~2 ms a call and
+   * at most ~24 pieces; the rest keeps its tension for the next frames.
+   * @param {{x: number, y: number, z?: number, r?: number, point?: number[], dir?: number[], force?: number, dt?: number}} e
+   *        r world px (default 40); point [x, y, z] or dir [dx, dy, dz]; force ~ 100 a hand's pull, 400 a strong
+   *        magnet (per second); dt seconds of this frame (default 1/60)
+   * @returns {number} the pieces torn off by this call
+   */
+  function tear(e) {
+    const X = e.x, Y = e.y, Z = e.z || 0, r = e.r || 40, force = e.force === undefined ? 150 : e.force, F = force * (e.dt || 1 / 60);
+    const speed = Math.min(520, 60 + 0.9 * force);
+    // the velocity a piece leaves with: towards the point (faster the nearer it already is) or along dir
+    const pull = (px, py, pz) => {
+      if (e.point) {
+        const dx = e.point[0] - px, dy = e.point[1] - py, dz = (e.point[2] || 0) - pz, d = Math.hypot(dx, dy, dz) + 1;
+        return [dx / d * speed + (rnd() - 0.5) * 30, dy / d * speed + 20 + 20 * rnd(), dz / d * speed];
+      }
+      const D = e.dir || [0, 0, -1], l = Math.hypot(D[0], D[1], D[2] || 0) || 1;
+      return [D[0] / l * speed + (rnd() - 0.5) * 40, D[1] / l * speed + 20 * rnd(), (D[2] || 0) / l * speed];
+    };
+    let torn = 0;
+    const t0 = performance.now();
+    for (const t of sys.targets) {
+      if (torn >= 24 || performance.now() - t0 > 2) break;
+      const dzD = Z < t.zFront ? t.zFront - Z : Z > t.zBase ? Z - t.zBase : 0;
+      if (dzD > r || X + r < t.X0 || X - r > t.X1 || Y + r < t.Y0 || Y - r > t.Y1) continue;
+      if (!t.ready && !t.prepareSome(0.5)) continue;
+      if (!t._lw) firstLook(t);
+      torn += tearTarget(t, X, Y, Z, Math.sqrt(r * r - dzD * dzD), F, pull, 24 - torn);
+    }
+    return torn;
+  }
+
+  function tearTarget(t, X, Y, Z, r, F, pull, budget) {
+    const tens = t.cTens || (t.cTens = new Float32Array(t.nc));
+    const q = t.worldToTexel(X, Y, { x: 0, y: 0 }), rT = r / t.texelWorld;
+    const { gw, gh, gStart, gCells } = t, G = 16;
+    const gx0 = Math.max(0, Math.floor((q.x - rT) / G)), gx1 = Math.min(gw - 1, Math.floor((q.x + rT) / G));
+    const gy0 = Math.max(0, Math.floor((q.y - rT) / G)), gy1 = Math.min(gh - 1, Math.floor((q.y + rT) / G));
+    const flakes = [], rips = [];
+    for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) for (let k = gStart[gy * gw + gx]; k < gStart[gy * gw + gx + 1]; k++) {
+      const c = gCells[k];
+      if (!t.cAlive[c] || t.cQueued[c]) continue;
+      const dx = t.cCx[c] - q.x, dy = t.cCy[c] - q.y, d = Math.sqrt(dx * dx + dy * dy);
+      if (d > rT) continue;
+      const f = F * (1 - d / rT) * (0.7 + 0.6 * rnd());
+      tens[c] += f;
+      // its joints wear: the weakest let go first
+      for (let a = t.adjStart[c]; a < t.adjStart[c + 1]; a++) {
+        const ed = t.adjE[a];
+        if (t.eHp[ed] <= 0) continue;
+        t.eHp[ed] -= f * 0.5;
+        if (t.eHp[ed] <= 0) { t._needSupport = true; t._seeds.push(t.eA[ed], t.eB[ed]); }
+      }
+      if (t.cWall[c] && t.cLayer[c] === 0 && !t.cCavity[c]) {
+        if (tens[c] > MATERIAL_LIST[t.cMat[c]].strength) flakes.push(c);
+        continue;
+      }
+      const m = t.cWall[c] && !t.cCavity[c] ? MATERIALS.ladrillo : MATERIAL_LIST[t.cMat[c]];
+      // metal bends (dents) under the pull before it tears
+      if (m.fracture === 'bend' && tens[c] > m.strength * 0.45 && !(t.cBent && t.cBent[c])) {
+        (t.cBent || (t.cBent = new Uint8Array(t.nc)))[c] = 1;
+        t.dentCell(c, 2, 0.75);
+      }
+      if (tens[c] > m.strength * (t.cAnchor[c] ? 1.6 : 1)) rips.push(c);
+    }
+    let n = 0;
+    if (flakes.length) flakeOff(t, flakes, X, Y, Z, true, pull);
+    // the cells pulled hard enough come away, a cell or a small clump of one material at a time
+    rips.sort((a, b) => tens[b] - tens[a]);
+    const taken = new Set();
+    for (const c of rips) {
+      if (n >= budget || taken.has(c) || !t.cAlive[c] || t.cQueued[c]) continue;
+      const cells = [c];
+      taken.add(c);
+      const want = 1 + Math.floor(rnd() * Math.min(3, MATERIAL_LIST[t.cMat[c]].clump));
+      for (let a = t.adjStart[c]; a < t.adjStart[c + 1] && cells.length < want; a++) {
+        const ed = t.adjE[a], o = t.eA[ed] === c ? t.eB[ed] : t.eA[ed];
+        if (!taken.has(o) && t.cAlive[o] && t.cMat[o] === t.cMat[c] && tens[o] > MATERIAL_LIST[t.cMat[o]].strength * 0.6) { taken.add(o); cells.push(o); }
+      }
+      t.cellWorld(c, tmp);
+      const v = pull(tmp.x, tmp.y, tmp.z);
+      enqueue({ t, cells, vx: v[0], vy: v[1], vz: v[2], va: (rnd() - 0.5) * 8, cavity: t.kind === 'building' && !!t.cWall[c] });
+      n++;
+    }
+    if (n) {
+      t.cellWorld(rips[0], tmp);
+      const m = MATERIAL_LIST[t.cMat[rips[0]]] || MATERIALS.yeso;
+      if (m.dust && rnd() < 0.4) fx.dust(tmp.x, tmp.y, tmp.z - 1, 1, m.dust, 8, 6);
+      if (m.spark && rnd() < 0.5) fx.sparks(tmp.x, tmp.y, tmp.z - 1, 3, m.spark, 120, 0.4);
+      if (m.fracture === 'shatter') fx.glitter(tmp.x, tmp.y, tmp.z, 4);
+      if (m.fracture === 'pop') pop(t, rips[0]);
+    }
+    // what lost its hold comes away too - in small pieces, towards the pull
+    if (t._needSupport) {
+      for (const comp of t.support()) {
+        for (let k = 0; k < comp.length; k += 3) {
+          const cells = comp.slice(k, k + 3);
+          t.cellWorld(cells[0], tmp);
+          const v = pull(tmp.x, tmp.y, tmp.z);
+          if (n < budget) { enqueue({ t, cells, vx: v[0] * 0.7, vy: v[1] * 0.7, vz: v[2] * 0.7, va: (rnd() - 0.5) * 6, cavity: false }); n++; }
+          else fall(t, comp.slice(k), [v[0] * 0.5, v[1] * 0.5, v[2] * 0.5]);
+          if (n >= budget) break;
+        }
+      }
+    }
+    return n;
+  }
+
+  /**
+   * FRAGMENTS: a piece (an atlas piece, not a chunk) that hits hard breaks into smaller ones by its material - glass
+   * bursts into shards and glitter, wood splits into splinters along its length, brick and plaster crumble, metal
+   * only bends at the first hard knock and comes apart in two at the next. Two generations at most; bits of fewer
+   * than 5 texels become chips (particles); nothing breaks when the body pool is 85 % full.
+   */
+  sys._fragment = (i, impact) => {
+    if (phys.awake + phys.asleep > phys.max * 0.85) return false;
+    const b = phys.body(i);
+    if (!b || b.tex || b.kind !== 0 || b.cell < 0 || b.gen >= 2) return false;
+    const m = MATERIAL_LIST[b.mat];
+    if (m.fracture === 'bend' && phys.knock(i) < 2) return false;
+    const r = atlas.rect(b.cell), A = atlas.sd.albedo, N = atlas.sd.normal, E = atlas.sd.emissive, AW = atlas.sd.w;
+    let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+    for (let v = 0; v < r.s; v++) for (let u = 0; u < r.s; u++) if (A[((r.y + v) * AW + r.x + u) * 4 + 3]) { if (u < x0) x0 = u; if (u > x1) x1 = u; if (v < y0) y0 = v; if (v > y1) y1 = v; }
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if (x1 < 0 || (w < 6 && h < 6)) return false;
+    // how it breaks: shards, splinters along the long side, crumbs, or two halves of metal
+    let gw, gh;
+    if (m.fracture === 'shatter') { gw = 3; gh = 3; }
+    else if (m.fracture === 'splinter') { if (w >= h) { gw = Math.max(4, w >> 1); gh = 2; } else { gw = 2; gh = Math.max(4, h >> 1); } }
+    else if (m.fracture === 'bend') { if (w >= h) { gw = Math.ceil(w / 2); gh = h; } else { gw = w; gh = Math.ceil(h / 2); } }
+    else { gw = Math.max(3, Math.ceil(w / 2.5)); gh = Math.max(3, Math.ceil(h / 2.5)); }
+    const c = Math.cos(b.a), sn = Math.sin(b.a), tw = b.texelWorld || 1, half = r.s / 2;
+    phys.remove(i);
+    let small = 0;
+    for (let ty = y0; ty <= y1; ty += gh) for (let tx = x0; tx <= x1; tx += gw) {
+      const pw = Math.min(gw, x1 + 1 - tx), ph = Math.min(gh, y1 + 1 - ty), px = new Uint8Array(pw * ph * 12);
+      let k = 0;
+      for (let v = 0; v < ph; v++) for (let u = 0; u < pw; u++) {
+        const si = ((r.y + ty + v) * AW + r.x + tx + u) * 4, o = (v * pw + u) * 12;
+        if (!A[si + 3]) continue;
+        k++;
+        px[o] = A[si]; px[o + 1] = A[si + 1]; px[o + 2] = A[si + 2]; px[o + 3] = 255;
+        px[o + 4] = N[si]; px[o + 5] = N[si + 1]; px[o + 6] = N[si + 2]; px[o + 7] = N[si + 3];
+        px[o + 8] = E[si]; px[o + 9] = E[si + 1]; px[o + 10] = E[si + 2];
+      }
+      if (!k) continue;
+      const ux = (tx + pw / 2 - half) * tw, uy = (half - ty - ph / 2) * tw;
+      const X = b.x + ux * c - uy * sn, Y = b.y + ux * sn + uy * c;
+      if (k < 5) { small++; continue; }
+      const sp = 30 + impact * 0.25 * rnd(), ang = Math.atan2(uy, ux) + (rnd() - 0.5);
+      queue.push({ cap: { w: pw, h: ph, px, mat: b.mat, x: X, y: Y + 1, z: b.z, tw, gen: b.gen + 1 },
+        vx: b.vx * 0.5 + Math.cos(ang) * sp, vy: Math.abs(b.vy) * 0.3 + Math.abs(Math.sin(ang)) * sp * 0.6, vz: b.vz * 0.5 + (rnd() - 0.5) * 30, va: (rnd() - 0.5) * 12 });
+    }
+    // the chips take the colour of the piece (its first texel, in linear light)
+    let ci = ((r.y + y0) * AW + r.x + x0) * 4;
+    for (let v = 0; v < r.s * r.s && !A[ci + 3]; v++) ci = ((r.y + ((v / r.s) | 0)) * AW + r.x + (v % r.s)) * 4;
+    const col = [Math.pow(A[ci] / 255, 2.2), Math.pow(A[ci + 1] / 255, 2.2), Math.pow(A[ci + 2] / 255, 2.2)];
+    if (small) chips(b.x, b.y + 1, b.z, Math.min(12, small * 2), m.fracture === 'shatter' ? [0.9, 1, 1.1] : col);
+    if (m.fracture === 'shatter') fx.glitter(b.x, b.y + 2, b.z, 6);
+    if (m.dust) fx.dust(b.x, b.y, b.z - 1, 1, m.dust, 6, 6);
+    if (m.spark) fx.sparks(b.x, b.y + 1, b.z, 3, m.spark, 100, 0.5);
+    return true;
+  };
+
+  /** CRUSH: the pieces within r of (x, y, z) are struck hard (the ball of a magnet slamming into them): they break up. */
+  function crush(e) {
+    let n = 0;
+    for (const i of phys.near(e.x, e.y, e.z || 0, e.r || 20, 24)) if (sys._fragment(i, e.impact || 320)) n++;
+    return n;
+  }
+
+  /**
    * Tear a whole slab off (everything still on it) and throw it with v = [vx, vy, vz]: it flies as one piece (or as
    * a few slabs if it is very big). Powers use it to lift a car or suck a sign in. Returns false if nothing was left.
    */
@@ -1116,7 +1298,7 @@ export function createDestruct(engine, opts = {}) {
   if (opts.autoUpdate !== false) engine.scene.onUpdate((time, dt) => update(dt));
 
   return {
-    explode, impact, cut, launch, update, register, throwGrenade, pick, prepareAll, prepareIdle,
+    explode, impact, cut, launch, tear, crush, update, register, throwGrenade, pick, prepareAll, prepareIdle,
     on(name, fn) { (listeners[name] || (listeners[name] = [])).push(fn); return fn; },
     off(name, fn) { const l = listeners[name]; if (l) { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); } },
     /** live numbers: bodies (awake + asleep), pending pieces, uploads, cpuMs of the last update, explosions ... */
