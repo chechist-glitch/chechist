@@ -28,27 +28,27 @@ import { moveBox, isFree, touchWall } from './physics.js';
 import { HANG, MANTLE, CLIMB, SCALE as K, GAIT_CYCLE } from '../art/player/poses.js';
 
 export const PLAYER_TUNING = {
-  walk: 104, run: 212, crouchWalk: 46,          // top speeds, px/s
-  accel: 1500, decel: 1900, turn: 2600,          // on the ground, px/s^2 (turn = braking to change direction)
-  runAccel: 560,                                 // past walking speed the sprint builds up slower (inertia)
-  skid: 780, skidMin: 150,                       // braking from a sprint skids (px/s^2) above this speed
-  airAccel: 950, airDecel: 500, airDrag: 90,     // airDrag: pushing along with more speed than a run (momentum)
-  gravity: 1750, fallGravity: 1.3, maxFall: 920, // fallGravity multiplies gravity once past the apex
-  jumpSpeed: 530, runJumpBonus: 40,              // px/s up (jump ~ 80 px, a bit more when running)
+  walk: 120, run: 255, crouchWalk: 54,          // top speeds, px/s
+  accel: 2600, decel: 3000, turn: 5200,          // on the ground, px/s^2 (turn = braking to change direction)
+  runAccel: 1400,                                // past walking speed the sprint still builds up (a little inertia)
+  skid: 1700, skidMin: 200,                      // braking from a sprint skids (px/s^2) above this speed: short
+  airAccel: 1500, airDecel: 800, airDrag: 90,    // airDrag: pushing along with more speed than a run (momentum)
+  gravity: 2300, fallGravity: 1.4, maxFall: 1050, // fallGravity multiplies gravity once past the apex
+  jumpSpeed: 608, runJumpBonus: 44,              // px/s up (jump ~ 80 px design, a bit more when running)
   jumpCut: 0.45,                                 // vy multiplier when jump is released while still rising
   apexV: 90, apexGravity: 0.6,                   // holding jump near the top (|vy| < apexV): gravity x apexGravity
   coyote: 0.1, buffer: 0.13,                     // seconds
-  airJumps: 1, doubleJump: 510, flipTime: 0.44,  // jumps in the air (the flip), its speed and how long it turns
-  longJumpAfter: 0.45, longJumpVy: 520, longJumpVx: 345,   // s at full sprint that make a jump long; its speeds
-  slideMin: 150, slideBoost: 45, slideFriction: 140, slideStop: 60, slideMinTime: 0.3, slideH: 30,
-  wallSlideMax: 140, wallJumpVx: 250, wallJumpVy: 545, wallLock: 0.2, wallJumpTime: 0.22, wallCoyote: 0.1,
-  landHard: 640, landSoft: 300,                  // fall speed (px/s) of a hard / soft landing
-  landTime: 0.22, landTimeSoft: 0.1,             // how long the landing pose holds (hard / soft)
-  rollSpeed: 680, rollTime: 0.46, rollH: 40, rollMin: 170,  // a fall faster than rollSpeed while moving rolls
+  airJumps: 1, doubleJump: 585, flipTime: 0.34,  // jumps in the air (the flip), its speed and how long it turns
+  longJumpAfter: 0.45, longJumpVy: 596, longJumpVx: 380,   // s at full sprint that make a jump long; its speeds
+  slideMin: 150, slideBoost: 40, slideFriction: 190, slideStop: 60, slideMinTime: 0.3, slideH: 30,
+  wallSlideMax: 150, wallJumpVx: 290, wallJumpVy: 625, wallLock: 0.15, wallJumpTime: 0.22, wallCoyote: 0.1,
+  landHard: 760, landSoft: 357,                  // fall speed (px/s) of a hard / soft landing
+  landTime: 0.12, landTimeSoft: 0.06,             // how long the landing pose holds (hard / soft)
+  rollSpeed: 760, rollTime: 0.34, rollH: 40, rollMin: 170,  // a fall faster than rollSpeed while moving rolls
   grabV: 150,                                    // grabs only rising slower than this (near the top, falling)
   grabDepth: 16,                                 // holds deeper than this (a facade) only with up
   regrab: 0.3,                                   // s before grabbing again after letting go
-  mantleFrame: 0.062, shimmy: 62, climbUp: 78, climbDown: 120, hopTime: 0.24, hopReach: 100,
+  mantleFrame: 0.046, shimmy: 80, climbUp: 105, climbDown: 150, hopTime: 0.18, hopReach: 100,
   w: 20, h: 68, crouchH: 44,                     // collision box
   aimHold: 0.4,                                  // seconds the arms stay up after a shot
 };

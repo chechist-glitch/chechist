@@ -45,7 +45,7 @@ export const BODY = { h: 58, chest: 46 * SCALE, hand: HANG.y, shoulder: [1.9, 44
  *  cycle = ground covered by one full cycle (two steps) without the planted foot sliding: 2 S / stance. */
 export const GAIT = {
   walk: { S: 12, lift: 4.5, st: 0.56, kick: 2 },
-  run: { S: 15, lift: 7, st: 0.38, kick: 9 },
+  run: { S: 16, lift: 8.5, st: 0.36, kick: 11 },
 };
 for (const k in GAIT) GAIT[k].cycle = 2 * GAIT[k].S / GAIT[k].st;
 /** world px covered by one gait cycle (the controller's walkCycle / runCycle / crouchCycle: the feet do not slide) */
@@ -92,8 +92,8 @@ export function poseOf(clip, i) {
     P.tilt.front = gaitTilt(ph, st); P.tilt.back = gaitTilt(ph + 0.5, st);
     const c2 = Math.cos(2 * TAU * ph);
     P.hip = run ? [1.5, 32.8 + 1.5 * (1 - c2) / 2] : [0.5, 34.2 + 0.7 * (1 - c2) / 2];
-    P.lean = run ? 0.22 : 0.07;
-    const sw = Math.cos(TAU * ph) * (run ? 0.95 : 0.45);
+    P.lean = run ? 0.3 : 0.08;
+    const sw = Math.cos(TAU * ph) * (run ? 1.15 : 0.5);
     P.arms.front = { sh: -sw + (run ? 0.2 : 0.05), el: run ? 1.6 : 0.3 + (sw < 0 ? 0.25 : 0.05) };
     P.arms.back = { sh: sw + (run ? 0.2 : 0.0), el: run ? 1.6 : 0.3 + (sw > 0 ? 0.25 : 0.05) };
     P.coat = run ? { flare: 0.85 + 0.15 * Math.sin(2 * TAU * ph), lift: 3.5 + 1.8 * Math.sin(2 * TAU * ph + 1), sway: 1 }

@@ -34,8 +34,9 @@ const CONTINUOUS = { idle: 1, walk: 1, run: 1, crouchWalk: 1, climb: 1, hang: 1,
 
 /** spring channels: [natural frequency Hz, damping ratio]; the drawn pose chases the key pose through these */
 export const PUPPET_TUNING = {
-  hip: [7, 0.5], lean: [5, 0.65], head: [4.5, 0.55], arm: [7.5, 0.55], foot: [9, 0.7],
-  flare: [2.6, 0.32], lift: [3.2, 0.38], sway: [2.4, 0.3], scarf: [2.1, 0.26], hair: [4, 0.28], antenna: [7, 0.12], kick: [9, 0.45],
+  // the body is quick and firm (an athlete, not a marionette); the cloth keeps some flow
+  hip: [12, 0.72], lean: [9, 0.78], head: [8, 0.66], arm: [13, 0.68], foot: [15, 0.82],
+  flare: [3.4, 0.38], lift: [4, 0.42], sway: [3, 0.36], scarf: [2.8, 0.3], hair: [6, 0.32], antenna: [9, 0.14], kick: [12, 0.5],
   // pushes (design units per unit of body acceleration, world px/s^2)
   leanAccel: 0.00026, leanMax: 0.24, flareAccel: 0.09, liftFall: 1.1, scarfAccel: 0.12, hairAccel: 2.2, antennaAccel: 2.2,
   land: 0.22,          // the hips give by landSpeed x this (design px/s of the hip spring)
@@ -43,6 +44,15 @@ export const PUPPET_TUNING = {
   blast: 140,          // px/s shove of an explosion of energy 100 next to the player
   wind: 0.18,          // breeze on the coat and the scarf
   snap: 0.62,          // hysteresis of the texel grid (texels)
+  cliff: 3, rim: 3,    // normals: how steep a level edge and the silhouette tilt (the engine's rim light lives there)
+  gap: 0.7,            // air between the cards of every part (sprite.gap: the kit's exploded drawing)
+  // light: a faint eye light (the scene's neons carve the figure), and its own small lights that light around it
+  fill: 0.3, fillRadius: 70, visor: [0.35, 0.9, 1.0, 0.7, 46], led: [1.0, 0.3, 0.85, 0.5, 30],   // r, g, b, intensity, radius
+  // the rim rig: the two scene lights that weigh most where the player stands lend their colour to two kickers
+  // just behind the figure (a light from behind only catches the tilted edges and the silhouette: neon cut-outs)
+  kickGain: 1.6, kickMax: 1.5, kickRim: 3.5, kickRadius: 46, kickBack: 16, kickSide: 14, kickEvery: 0.25,
+  // and the pixel-art way: the silhouette texels that face those lights are painted with their colour, glowing
+  rimPaint: 0.9, rimGlow: 0.3, rimLight: 0.35, rimMin: 0.3,
 };
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -109,11 +119,36 @@ export function createPuppet(engine, o = {}) {
   const tex = engine.createTexture(atlas);
   const layer = engine.scene.addLayer({ name: 'player', z: o.z || 0, lit: true });
   const sprites = PARTS.map((part, k) => layer.add(tex, { dz: PART_DZ[part], order: k, caster: 0, frame: k }));
-  for (const [k, s] of sprites.entries()) s.frame = k;
-  const fill = engine.scene.addLight({ type: 'point', color: [0.62, 0.74, 1.0], intensity: o.fill === undefined ? 0.75 : o.fill, radius: 95, size: 10, castShadow: false, rim: 1.6 });
+  for (const [k, s] of sprites.entries()) { s.frame = k; s.gap = T.gap; }
+  const fill = engine.scene.addLight({ type: 'point', color: [0.62, 0.74, 1.0], intensity: o.fill === undefined ? T.fill : o.fill, radius: T.fillRadius, size: 10, castShadow: false, rim: 1.6 });
   fill._noDim = true;
+  const kick = [0, 1].map(() => {
+    const L = engine.scene.addLight({ type: 'point', color: [1, 0.3, 0.9], intensity: 0, radius: T.kickRadius, size: 4, castShadow: false, rim: T.kickRim, specular: 0.4 });
+    L._noDim = true; L.lookFree = true;
+    return L;
+  });
+  let kickT = -1;
+  const kickPick = [null, null];
+  /** the two scene lights that light the place the most (intensity x colour / distance), not the player's own */
+  function pickKick(x, y, z) {
+    let a = null, wa = 0, b = null, wb = 0;
+    for (const L of engine.scene.lights) {
+      if (!L.enabled || L === fill || own.includes(L) || kick.includes(L)) continue;
+      const dx = L.x - x, dy = L.y - y, dz = (L.z || 0) - z, d2 = dx * dx + dy * dy + dz * dz, r = L.radius || 120;
+      if (d2 > r * r * 1.5) continue;
+      const w = (L.driver ? L.driver.value : 1) * (L.intensity || 0) * Math.max(L.color[0], L.color[1], L.color[2]) / (1 + d2 / 3600);
+      if (w > wa) { b = a; wb = wa; a = L; wa = w; } else if (w > wb) { b = L; wb = w; }
+    }
+    kickPick[0] = a ? { L: a, w: wa } : null; kickPick[1] = b ? { L: b, w: wb } : null;
+  }
+  // its own small lights: the visor and the pack's LED light what is around the player (they ride on the skeleton)
+  const own = [T.visor, T.led].map(([r, g, b, i, rad]) => {
+    const L = engine.scene.addLight({ type: 'point', color: [r, g, b], intensity: i, radius: rad, size: 3, castShadow: false });
+    L._noDim = true; L.lookFree = true;
+    return L;
+  });
   const cels = PARTS.map(() => new Cel(CW, CH, OX, OY, SCALE));
-  const scratch = createSpriteData(CW, CH), lv = new Float32Array(CW * CH);
+  const scratch = createSpriteData(CW, CH), lv = new Float32Array(CW * CH), union = new Uint8Array(CW * CH);
   const partKeys = PARTS.map(() => ''), boxes = PARTS.map(() => null);   // what each part's cel shows, where
 
   // live state: the springs (design units), the last body velocity, the snapped pose last drawn
@@ -128,7 +163,8 @@ export function createPuppet(engine, o = {}) {
    *  needs it in the very step it fires, before any redraw */
   const aimSkeleton = (p) => {
     if (!drawn) return null;
-    const a = p ? clamp((p.aimLocal === null || p.aimLocal === undefined ? 0 : p.aimLocal) + sp.kick.x * 0.6, -1.5, 1.5) : aimAng;
+    // (the recoil is only drawn: the shot leaves along the aim itself, from the muzzle turned exactly to it)
+    const a = p ? clamp(p.aimLocal === null || p.aimLocal === undefined ? 0 : p.aimLocal, -1.5, 1.5) : aimAng;
     if (!aimSk || aimSk._a !== a) { aimSk = handsBusy ? skeleton(drawn, false) : skeleton(drawn, true, a); aimSk._a = a; }
     return aimSk;
   };
@@ -225,6 +261,38 @@ export function createPuppet(engine, o = {}) {
     return L;
   }
 
+  /** neon cut-outs: silhouette texels whose outward side faces a rim light take its colour (glow + a lighter tone) */
+  function paintRim(cel, rims) {
+    if (!rims.length) return;
+    const { w, h, c, e, noOl } = cel, [bx0, by0, bx1, by1] = cel.bb, hits = [];
+    const empty = (x, y) => x < 0 || y < 0 || x >= w || y >= h || !union[y * w + x];     // outside the whole figure
+    for (let y = by0; y <= by1; y++) for (let x = bx0; x <= bx1; x++) {
+      const i = y * w + x;
+      if (!c[i * 4 + 3] || noOl[i]) continue;
+      let nx = 0, ny = 0;
+      for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) if ((j || k) && empty(x + k, y + j)) { nx += k; ny -= j; }
+      const nl = Math.hypot(nx, ny);
+      if (!nl) continue;
+      nx /= nl; ny /= nl;
+      let r = 0, g = 0, b = 0, lit = 0;
+      for (const q of rims) {
+        const d = nx * q.dx + ny * q.dy - T.rimMin;
+        if (d <= 0) continue;
+        const s = d / (1 - T.rimMin) * q.k;
+        r += q.c[0] * s; g += q.c[1] * s; b += q.c[2] * s; lit = Math.max(lit, s);
+      }
+      if (lit > 0) hits.push(i, r, g, b, lit);
+    }
+    for (let q = 0; q < hits.length; q += 5) {
+      const i = hits[q], r = hits[q + 1], g = hits[q + 2], b = hits[q + 3], lit = hits[q + 4];
+      e[i * 3] = Math.min(255, e[i * 3] + r * 255 * T.rimGlow); e[i * 3 + 1] = Math.min(255, e[i * 3 + 1] + g * 255 * T.rimGlow); e[i * 3 + 2] = Math.min(255, e[i * 3 + 2] + b * 255 * T.rimGlow);
+      const m = T.rimLight * lit;
+      c[i * 4] = Math.min(255, c[i * 4] + (r / Math.max(lit, 1e-3) * 255 - c[i * 4]) * m);
+      c[i * 4 + 1] = Math.min(255, c[i * 4 + 1] + (g / Math.max(lit, 1e-3) * 255 - c[i * 4 + 1]) * m);
+      c[i * 4 + 2] = Math.min(255, c[i * 4 + 2] + (b / Math.max(lit, 1e-3) * 255 - c[i * 4 + 2]) * m);
+    }
+  }
+
   /** snap the live pose to the texel grid (hysteresis) and redraw the parts if it changed */
   function redraw() {
     if (!drawn) return;
@@ -243,7 +311,12 @@ export function createPuppet(engine, o = {}) {
     };
     if (L.hands) D.hands = Object.fromEntries(Object.entries(L.hands).map(([k, v]) => [k, [snap('h' + k + 'x', v[0], g), snap('h' + k + 'y', v[1], g)]]));
     const ab = snap('ant', L.antennaBend, 0.1), am = av.aim ? snap('aim', aimAng, 0.03) : 0;
-    const common = JSON.stringify([D.hip, D.lean, D.spin]);
+    const rims = kickPick.filter(Boolean).map((q) => {
+      const L = q.L, dx = (L.x - cur.x) * cur.facing, dy = L.y - (cur.y + 32), d = Math.hypot(dx, dy) || 1;
+      const a = Math.round(Math.atan2(dy, dx) / (Math.PI / 8)) * (Math.PI / 8);
+      return { dx: Math.cos(a), dy: Math.sin(a), c: L.color.map((v) => Math.round(v * 8) / 8), k: Math.round(Math.min(1, q.w * T.rimPaint) * 8) / 8 };
+    });
+    const common = JSON.stringify([D.hip, D.lean, D.spin, rims]);
     const partKey = {
       backArm: [D.arms.back, D.hands, av.aim, am], frontArm: [D.arms.front, D.hands, av.aim, am], gun: [D.arms.front, D.hands, av.aim, am, D.sling],
       backLeg: [D.feet.back, D.tilt.back], frontLeg: [D.feet.front, D.tilt.front], pack: [ab], body: [D.head, D.hair], coat: [D.coat, D.scarf],
@@ -255,6 +328,8 @@ export function createPuppet(engine, o = {}) {
     if (KA) KA.antenna = ab;
     let top = atlas.relief.max;
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
+    // draw the parts that changed, then the figure's whole silhouette (all the cels), then the neon cut-outs on it
+    const changed = [];
     for (let k = 0; k < PARTS.length; k++) {
       if (keys[k] === partKeys[k]) continue;
       partKeys[k] = keys[k];
@@ -262,7 +337,20 @@ export function createPuppet(engine, o = {}) {
       cel.spin(D.spin || 0, ...(D.pivot || [0, 0]));
       drawPart(cel, PARTS[k], K, D, KA);
       cel.rot = null;
-      cel.outline(0.52);
+      cel.edges();
+      cel.outline(0.55);
+      changed.push(k);
+    }
+    if (rims.length) {
+      union.fill(0);
+      for (const cl of cels) {
+        const [x0, y0, x1, y1] = cl.bb;
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (cl.c[(y * CW + x) * 4 + 3]) union[y * CW + x] = 1;
+      }
+      for (const k of changed) paintRim(cels[k], rims);
+    }
+    for (const k of changed) {
+      const cel = cels[k];
       // relight this part's painted box (plus a rim) in a compact scratch SpriteData
       const [bx0, by0, bx1, by1] = cel.bb, ok = bx1 >= bx0;
       const X0 = ok ? Math.max(0, bx0 - 1) : 0, Y0 = ok ? Math.max(0, by0 - 1) : 0;
@@ -288,7 +376,7 @@ export function createPuppet(engine, o = {}) {
           C.emissive[j * 4] = cel.e[i * 3]; C.emissive[j * 4 + 1] = cel.e[i * 3 + 1]; C.emissive[j * 4 + 2] = cel.e[i * 3 + 2];
           H[j] = cel.lv[i];
         }
-        levelNormals(C, H, { cliff: 1 });
+        levelNormals(C, H, { cliff: T.cliff, rim: T.rim });   // steep edges and silhouette: the neon behind carves them (rim)
         for (let y = 0; y < bh; y++) {
           const di = ((Y0 + y) * atlas.w + k * CW + X0) * 4;
           for (let x = 0; x < bw; x++) {
@@ -310,6 +398,8 @@ export function createPuppet(engine, o = {}) {
 
   const av = {
     fill, layer, sprites, tex, tune: T,
+    /** the player's own lights (visor, pack LED) and the rim rig's two kickers */
+    lights: own, kickers: kick,
     /** where the fill light sits: depth in front of the puppet's plane (world px; rooms.js brings it closer inside) */
     fillDz: -46,
     /** the clip and frame of the key pose, and whether the arms aim */
@@ -341,6 +431,22 @@ export function createPuppet(engine, o = {}) {
       layer.z = z;
       const pz = CAM_D / (CAM_D + z);
       fill.x = x - cur.facing * 20; fill.y = y + 45; fill.z = z + av.fillDz;
+      // the visor in front of the face, the LED on the pack behind
+      const hd = K ? K.head : [3, 66], led = K ? K.T(-10.6, 15.5) : [-9, 52];
+      own[0].x = x + (hd[0] + 6) * SCALE * cur.facing; own[0].y = y + (hd[1] + 1.5) * SCALE; own[0].z = z - 7;
+      own[1].x = x + (led[0] - 2) * SCALE * cur.facing; own[1].y = y + led[1] * SCALE; own[1].z = z + 4;
+      for (const L of own) L.enabled = av.visible !== false;
+      // the rim rig: re-pick the lights now and then (a step of the simulation clock), place the kickers behind
+      if (kickT < 0 || last.t - kickT > T.kickEvery || last.t < kickT) { kickT = last.t; pickKick(x, y + 32, z); }
+      kickPick.forEach((q, k) => {
+        const K2 = kick[k];
+        if (!q || av.visible === false) { K2.intensity = 0; K2.enabled = false; return; }
+        const L = q.L, dx = L.x - x, dy = L.y - (y + 32), d = Math.hypot(dx, dy) || 1;
+        K2.enabled = true;
+        K2.color[0] = L.color[0]; K2.color[1] = L.color[1]; K2.color[2] = L.color[2];
+        K2.intensity = Math.min(T.kickMax, q.w * T.kickGain);
+        K2.x = x + dx / d * T.kickSide; K2.y = y + 32 + dy / d * T.kickSide; K2.z = z + T.kickBack;
+      });
       for (const s of sprites) { s.x = x * pz; s.y = y * pz; s.scale = av.scale * pz; s.rot = 0; }
     },
     /** World point of the muzzle (plane coordinates): the raised gun turned to the aim (the slung one while the hands
