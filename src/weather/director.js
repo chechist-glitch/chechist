@@ -54,7 +54,7 @@ export function createDirector(o = {}) {
   let from = { ...cur }, to = { ...cur }, t0 = 0, dur = 0, blending = false;
   let time = 0, started = false;
   let autoOn = false, autoMin = 25, autoMax = 50, autoNext = 0, autoIdx = 0;
-  let nextStrike = Infinity, strikeT = -99, strikeSeed = 1;
+  let strikeAcc = 0, strikeNeed = 0.5, strikeT = -99, strikeSeed = 1;
 
   const wind = {
     strength: cur.wind, dir: cur.windDir, gust: cur.gust, x: 0,
@@ -156,11 +156,12 @@ export function createDirector(o = {}) {
     d.wet = Math.min(1, Math.max(0, d.wet));
 
     // lightning: strikes at random intervals while lightning > 0; each is two or three pulses
+    // (an accumulator that follows the rate as it is now: one strike every ~6 s on average at lightning = 1)
     const L = cur.lightning;
     if (L > 0.01) {
-      if (!isFinite(nextStrike) || nextStrike < time - 30) nextStrike = time + (1.5 + 6 * rnd()) / L;
-      if (time >= nextStrike) { d.strike(); nextStrike = time + (3 + 9 * rnd()) / L; }
-    } else nextStrike = Infinity;
+      strikeAcc += dt * L / 6;
+      if (strikeAcc >= strikeNeed) { d.strike(); strikeAcc = 0; strikeNeed = 0.35 + 1.3 * rnd(); }
+    }
     const a = time - strikeT;
     let f = 0;
     if (a >= 0 && a < 1.6) {

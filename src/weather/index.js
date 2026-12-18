@@ -168,7 +168,7 @@ export function installWeather(engine, info = {}, opts = {}) {
     }
 
     // fog and haze; the cold turns the haze grey-white; the lightning lights it up
-    scene.fog.density = base.fog * (1 + 5 * Math.pow(fog, 1.3) + 0.9 * R);
+    scene.fog.density = base.fog * (1 + 7 * Math.pow(fog, 1.3) + 0.9 * R);
     const fc = scene.fog.color, coldC = [0.075, 0.088, 0.105];
     for (let i = 0; i < 3; i++) fc[i] = lerp(base.fogColor[i], coldC[i], clamp01(fog * (0.4 + 0.6 * cold))) * (1 + 0.25 * R) + flash * [0.06, 0.07, 0.095][i];
     post.scatter = base.scatter * (1 + 1.8 * fog + 0.3 * R);
@@ -191,7 +191,7 @@ export function installWeather(engine, info = {}, opts = {}) {
     look.slant = scene.rain.wind;
     look.streakBright = 0.32 + 0.18 * R;
     look.streakDensity = Math.min(0.85, 0.15 + 0.6 * rain);
-    look.fogDens = 0.008 * Math.pow(fog, 1.4);
+    look.fogDens = 0.011 * Math.pow(fog, 1.4);
     look.fogHeight = d.fog.height;
     look.fogDrift = wx * 45 + 4;
     look.veil = 0.0008 * rain * rain + 0.0003 * fog * fog;
