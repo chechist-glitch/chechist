@@ -67,7 +67,9 @@ const COLUMN = { ladder: 1, pipe: 1, wall: 1, fireEscape: 1 };
  * @param {number} [o.x=0] @param {number} [o.y=0]  start position (feet)
  * @param {Object} o.world   physics world (physics.js createWorld)
  * @param {Object} [o.bus]   event bus: emits 'jump' {x, y, vx, kind: 'jump'|'long'|'double'|'wall'|'off'}, 'land'
- *                           {x, y, speed, k, roll}, 'slide', 'grab' {x, y, kind}, 'mantle'
+ *                           {x, y, z, speed, k, roll, high} (z: depth of what it stands on; high: above the floor),
+ *                           'slide', 'grab' {x, y, z, kind} (y, z: of the edge or column held), 'mantle' {x, y, z, high}
+ *                           (up and standing on top of it)
  */
 export function createPlayer(o) {
   const T = { ...PLAYER_TUNING, ...(o.tune || {}) };
@@ -118,6 +120,19 @@ export function createPlayer(o) {
     get hold() { return hold; },
     get box() { return { x: p.x, y: p.y, w: T.w, h: p.h }; },
     get h() { return p.mode === 'slide' ? T.slideH : p.mode === 'roll' ? T.rollH : p.crouching ? T.crouchH : T.h; },
+    /**
+     * Put the player somewhere by hand (out of a room onto its entrance, a respawn): standing there at rest, nothing
+     * held, no jump pending. world: the world to walk in from now on (default: the current one).
+     */
+    place(x, y, world) {
+      if (world) p.world = world;
+      hold = null; mant = null; hop = null;
+      p.x = x; p.y = y; p.vx = 0; p.vy = 0; p.grounded = true; p.mode = 'ground'; p.crouching = false; p.free = false;
+      p.depth = 0; p.anim = null; p.airJumps = T.airJumps; p._buffer = 0; p._coyote = T.coyote; p._jumpHeld = false;
+      p._flipT = 0; p._wjT = 0; p._long = false; p._lock = 0; p._regrab = 0.2; p._landT = 0;
+      p._lastX = x; p._lastY = y; p._world = p.world; p.groundKind = y > (p.world.floorY || 0) + 0.5 ? 'ledge' : 'floor';
+      setState('idle');
+    },
     /** One simulation step. @param {Object} input  input.js (actions) @param {number} dt */
     update(input, dt) {
       const A = input.a, ctl = p.control;
@@ -149,6 +164,9 @@ export function createPlayer(o) {
     },
   };
   function setState(s) { if (p.state !== s) { p.state = s; p.stateTime = 0; } }
+  /** depth (z) of the one-way platform under the feet, 0 for the floor and solids */
+  const zUnder = () => { const l = p.world.ledges.find((q) => Math.abs(q.y - p.y) < 1 && p.x >= q.x0 && p.x <= q.x1); return l && l.z ? l.z : 0; };
+  const high = () => p.y > (p.world.floorY || 0) + 0.5;
   /** room for a box of height h at the current place */
   const room = (h, x = p.x, y = p.y) => isFree(p.world, x - T.w / 2, x + T.w / 2, y + 0.01, y + h);
 
@@ -289,7 +307,7 @@ export function createPlayer(o) {
       p.mode = 'roll'; p._rollT = 0;
       const s = Math.sign(p.vx) || Math.sign(I.axis) || p.facing;
       p.vx = s * Math.max(Math.abs(p.vx), T.rollMin); p.facing = s;
-      emit('land', { x: p.x, y: p.y, speed: fallV, k: p.landK, roll: true });
+      emit('land', { x: p.x, y: p.y, z: zUnder(), speed: fallV, k: p.landK, roll: true, high: high() });
       return;
     }
     p.mode = 'ground';
@@ -297,7 +315,7 @@ export function createPlayer(o) {
     if (fallV > T.landSoft * 0.5) {
       p._landT = fallV > T.landSoft ? T.landTime * (0.5 + 0.5 * p.landK) : T.landTimeSoft;
       setState('land');
-      emit('land', { x: p.x, y: p.y, speed: fallV, k: p.landK });
+      emit('land', { x: p.x, y: p.y, z: zUnder(), speed: fallV, k: p.landK, high: high() });
     }
   }
 
@@ -414,7 +432,7 @@ export function createPlayer(o) {
     hold = e; p.mode = 'hang'; p.vx = 0; p.vy = 0; p.grounded = false; p.crouching = false; p.airJumps = T.airJumps;
     p._hangT = 0; p._flipT = 0; p._long = false;
     placeHang();
-    emit('grab', { x: p.x, y: e.y, kind: e.kind });
+    emit('grab', { x: p.x, y: e.y, z: e.z || 0, kind: e.kind });
   }
   function placeHang() {
     const e = hold;
@@ -491,7 +509,7 @@ export function createPlayer(o) {
     hold = null; mant = { e, k, k0: k, t: 0, x0: p.x, face: e.kind === 'corner' ? e.dir : p.facing };
     p.mode = 'mantle'; p.vx = 0; p.vy = 0; p.grounded = false; p.crouching = false; p._flipT = 0; p._long = false;
     placeMantle();
-    emit('grab', { x: p.x, y: e.y, kind: e.kind });
+    emit('grab', { x: p.x, y: e.y, z: e.z || 0, kind: e.kind });
   }
   function placeMantle() {
     const { e, k } = mant, u = Math.min(1, mant.t / T.mantleFrame), n = MANTLE.h.length;
@@ -517,7 +535,7 @@ export function createPlayer(o) {
         mant = null; p.mode = 'ground'; p.grounded = true; p.vy = 0; p.vx = 0; p.crouching = !room(T.h);
         p.groundKind = e.kind === 'corner' ? 'solid' : 'ledge';
         setState('idle'); animate(0);
-        emit('mantle', { x: p.x, y: p.y });
+        emit('mantle', { x: p.x, y: p.y, z: zUnder(), high: high() });
         return;
       }
     }
@@ -556,7 +574,7 @@ export function createPlayer(o) {
     p.mode = 'climb'; p.vx = 0; p.vy = 0; p.grounded = false; p.crouching = false; p._climbD = 0; p._flipT = 0; p._long = false;
     p.x = hold.x - p.facing * CLIMB.hx;
     p.y = Math.max(p.y, c.y0);
-    emit('grab', { x: p.x, y: p.y, kind: c.kind });
+    emit('grab', { x: p.x, y: c.y1, z: c.z || 0, kind: c.kind });
   }
   function stepClimb(I, dt) {
     const e = hold, c = e.src, W = p.world;
