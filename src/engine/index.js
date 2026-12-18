@@ -202,8 +202,9 @@ export function createEngine(canvas, opts = {}) {
   }
 
   // Send the rectangle (x, y, w, h) of `src` (a full-size RGBA buffer of the sprite) to a texture; `alpha` (the
-  // albedo buffer) premultiplies it, or null sends the bytes as they are. full = (re)allocate the whole texture.
-  function sendRect(target, src, alpha, W, x, y, w, h, full, filter) {
+  // albedo buffer) premultiplies it, or null sends the bytes as they are. full = (re)allocate the whole texture;
+  // else it goes to (ox + x, oy + y) of the texture (ox, oy: where a texture page holds the sprite).
+  function sendRect(target, src, alpha, W, x, y, w, h, full, filter, ox = 0, oy = 0) {
     const n = w * h * 4;
     if (scratch.length < n) scratch = new Uint8Array(n);
     const view = scratch.subarray(0, n);
@@ -221,7 +222,78 @@ export function createEngine(canvas, opts = {}) {
     }
     gl.bindTexture(gl.TEXTURE_2D, target);
     if (full) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, view); setParams(filter); }
-    else gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, view);
+    else gl.texSubImage2D(gl.TEXTURE_2D, 0, ox + x, oy + y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, view);
+  }
+
+  // ---- TEXTURE PAGES. A layer draws one call per run of consecutive sprites that share a texture, and most small
+  //      things come with a texture of their own (the things of a room, a stall's wares, a vehicle, the copies
+  //      destruction makes): one call each, and on ANGLE / D3D11 a call that changes textures costs several
+  //      microseconds of the GPU's time. So the first time a small texture is drawn as a sprite it moves into a
+  //      shared PAGE (2048 x 2048, shelf packed, 2 texels of clear border; its own GL textures are freed): tex.ox /
+  //      tex.oy say where, spritelist.js adds them to the frame rectangles it sends, and consecutive sprites of one
+  //      page batch together whatever SpriteData they come from. tex.data, tex.frames, w / h stay the sprite's own.
+  //      Planes (grounds, walls: mipmaps, REPEAT) never stay in a page: ensureMips takes a texture back out.
+  const PAD = 2, PACK_MAX = 1024, PACK_AREA = 1 << 19;
+  const PAGE = Math.min(2048, maxTex);
+  let pages = [];
+  function newPage() {
+    const pg = { albedo: null, normal: null, emissive: null, relief: null, shelves: [], top: 0 };
+    // (it may run in the middle of a pass: the active unit and its texture come back after)
+    const unit = gl.getParameter(gl.ACTIVE_TEXTURE), keep = gl.getParameter(gl.TEXTURE_BINDING_2D);
+    for (const k of ['albedo', 'normal', 'emissive', 'relief']) {
+      pg[k] = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, pg[k]);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, PAGE, PAGE, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);   // all zero
+      setParams(k === 'relief' ? gl.NEAREST : gl.LINEAR);
+    }
+    gl.activeTexture(unit);
+    gl.bindTexture(gl.TEXTURE_2D, keep);
+    pages.push(pg);
+    return pg;
+  }
+  function pageSpot(w, h) {
+    const W = w + 2 * PAD, H = h + 2 * PAD;
+    for (let pass = 0; pass < 2; pass++) {
+      const list = pass === 0 ? pages : [newPage()];
+      for (const pg of list) {
+        for (const sh of pg.shelves) {
+          if (sh.h >= H && sh.h <= H * 1.5 + 8 && sh.x + W <= PAGE) { sh.x += W; return { pg, x: sh.x - W + PAD, y: sh.y + PAD }; }
+        }
+        if (pg.top + H <= PAGE) { pg.shelves.push({ y: pg.top, h: H, x: W }); pg.top += H; return { pg, x: PAD, y: pg.top - H + PAD }; }
+      }
+    }
+    return null;
+  }
+  const packable = (tex) => tex.w <= PACK_MAX && tex.h <= PACK_MAX && tex.w * tex.h <= PACK_AREA;
+  let readFb = null, drawFb = null;
+  // move a texture into a page: its uploaded maps are copied on the GPU (no CPU work at the moment it first shows)
+  function packTex(tex) {
+    tex._pack = null;
+    if (lost || tex._mips || tex._page) return;
+    const spot = pageSpot(tex.w, tex.h);
+    if (!spot) return;
+    const pg = spot.pg, own = [tex.albedo, tex.normal, tex.emissive, tex.reliefMap], into = [pg.albedo, pg.normal, pg.emissive, pg.relief];
+    if (!readFb) { readFb = gl.createFramebuffer(); drawFb = gl.createFramebuffer(); }
+    // it may run in the middle of a pass (a forward list meets a new texture): the pass's state comes back after
+    const keepDraw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), keepRead = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    const keepScissor = gl.isEnabled(gl.SCISSOR_TEST);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, readFb);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, drawFb);
+    for (let i = 0; i < 4; i++) {
+      if (!own[i]) continue;
+      gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, own[i], 0);
+      gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, into[i], 0);
+      gl.blitFramebuffer(0, 0, tex.w, tex.h, spot.x, spot.y, spot.x + tex.w, spot.y + tex.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    }
+    gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+    gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, keepDraw);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, keepRead);
+    if (keepScissor) gl.enable(gl.SCISSOR_TEST);
+    tex._page = pg; tex.ox = spot.x; tex.oy = spot.y;
+    tex.albedo = pg.albedo; tex.normal = pg.normal; tex.emissive = pg.emissive; tex.reliefMap = pg.relief;
+    for (const t of own) if (t) gl.deleteTexture(t);
   }
 
   // (Re)compute the relief map (layout: header of shaders/gbuffer.js) of the texels in [x0, x1) x [y0, y1) grown by
@@ -288,12 +360,12 @@ export function createEngine(canvas, opts = {}) {
 
   // Upload the rectangle of every map of a texture (full = allocate; else texSubImage2D).
   function upload(tex, x, y, w, h, full) {
-    const sd = tex.data;
+    const sd = tex.data, pk = !!tex._page, ox = tex.ox, oy = tex.oy, own = full && !pk;   // pk: lives in a page
     gl.activeTexture(gl.TEXTURE0);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    sendRect(tex.albedo, sd.albedo, sd.albedo, sd.w, x, y, w, h, full, gl.LINEAR);
-    sendRect(tex.normal, sd.normal, sd.albedo, sd.w, x, y, w, h, full, gl.LINEAR);
-    sendRect(tex.emissive, sd.emissive, sd.albedo, sd.w, x, y, w, h, full, gl.LINEAR);
+    sendRect(tex.albedo, sd.albedo, sd.albedo, sd.w, x, y, w, h, own, gl.LINEAR, ox, oy);
+    sendRect(tex.normal, sd.normal, sd.albedo, sd.w, x, y, w, h, own, gl.LINEAR, ox, oy);
+    sendRect(tex.emissive, sd.emissive, sd.albedo, sd.w, x, y, w, h, own, gl.LINEAR, ox, oy);
     if (tex._mips) for (const t of [tex.albedo, tex.normal, tex.emissive]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.generateMipmap(gl.TEXTURE_2D); }
     // does anything glow? (an exact answer on full uploads; partial ones can only switch it on)
     let glow = false;
@@ -316,16 +388,20 @@ export function createEngine(canvas, opts = {}) {
       tex.relief.max = full || fresh ? top : Math.max(tex.relief.max, top);
       const rx = Math.max(0, x - 2), ry = Math.max(0, y - 2);
       const rw = Math.min(sd.w, x + w + 2) - rx, rh = Math.min(sd.h, y + h + 2) - ry;
-      sendRect(tex.reliefMap, tex._relief, null, sd.w, rx, ry, rw, rh, full || fresh, gl.NEAREST);
+      sendRect(tex.reliefMap, tex._relief, null, sd.w, rx, ry, rw, rh, (full || fresh) && !pk, gl.NEAREST, ox, oy);
     }
   }
 
+  // own GL textures for a texture (at creation, after a context restore, out of a page); small ones move into a page
+  // the first time they are drawn as sprites (spritelist.js calls tex._pack)
   function createGLTextures(tex) {
+    tex._page = null; tex.ox = 0; tex.oy = 0;
     tex.albedo = gl.createTexture();
     tex.normal = gl.createTexture();
     tex.emissive = gl.createTexture();
     tex.reliefMap = null;
     upload(tex, 0, 0, tex.w, tex.h, true);
+    tex._pack = !tex._mips && packable(tex) ? () => packTex(tex) : null;
   }
 
   /**
@@ -347,11 +423,15 @@ export function createEngine(canvas, opts = {}) {
     const frames = (src.frames && src.frames.length ? src.frames : [{ x: 0, y: 0, w: src.w, h: src.h }])
       .map((f) => ({ x: f.x, y: f.y, w: f.w, h: f.h, ax: f.ax || 0, ay: f.ay || 0, cmax: 0, _codes: null, _scanned: false, _levels: [] }));
     tex = {
-      _isSpriteTex: true, _mips: false, _frames: frames, _relief: null,
+      _isSpriteTex: true, _mips: false, _frames: frames, _relief: null, _page: null, _pack: null,
       w: src.w, h: src.h, frames: src.frames, meta: src.meta, data: src,
       albedo: null, normal: null, emissive: null, glow: false, relief: null, reliefMap: null,
+      /** where its texels sit in the GL textures (a texture page, see packTex; 0, 0 = textures of its own) */
+      ox: 0, oy: 0,
       ensureMips() {
         if (tex._mips) return;
+        if (tex._page) createGLTextures(tex);            // a plane: out of its page (mipmaps, REPEAT)
+        tex._pack = null;
         tex._mips = true;
         for (const t of [tex.albedo, tex.normal, tex.emissive]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.generateMipmap(gl.TEXTURE_2D); }
       },
@@ -629,6 +709,7 @@ export function createEngine(canvas, opts = {}) {
     gl.getExtension('EXT_color_buffer_float');
     gl.getExtension('OES_texture_float_linear');
     auto.ext = undefined; auto.pool.length = 0; auto.busy.length = 0; auto.gpu = 0;
+    pages = []; readFb = null; drawFb = null;            // the textures go back into new pages as they are drawn
     engine.renderer.restore();
     for (const tex of textures) { const m = tex._mips; tex._mips = false; createGLTextures(tex); if (m) tex.ensureMips(); }
     lost = false;
