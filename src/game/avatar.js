@@ -48,7 +48,9 @@ export function createAvatar(engine, o = {}) {
     update(p, t) {
       const C = sheet.clips;
       let clip = p.state, i = 0;
-      switch (clip) {
+      // the moves the controller draws step by step (player.js p.anim: flips, holds, the mantle...)
+      if (p.anim && C[p.anim.clip]) { clip = p.anim.clip; i = Math.max(0, Math.min(C[clip].n - 1, p.anim.frame | 0)); }
+      else switch (clip) {
         case 'walk': case 'run': i = Math.floor(p.gait * C[clip].n) % C[clip].n; break;
         case 'jump': i = p.vy > 220 ? 0 : 1; break;
         case 'fall': i = Math.floor(p.stateTime * 8) % 2; break;
@@ -56,7 +58,8 @@ export function createAvatar(engine, o = {}) {
         case 'idle': case 'crouch': i = Math.floor(t * C[clip].fps) % C[clip].n; break;
         default: clip = 'idle';
       }
-      av.clip = clip; av.frame = i; av.aim = p.aim < p.tune.aimHold;
+      av.clip = clip; av.frame = i; av.aim = p.aim < p.tune.aimHold && C[clip].aim !== false;
+      cur.z += p.depth || 0;                                    // a facade being climbed takes the body deeper
       const flip = p.facing < 0;
       cur.x = p.x; cur.y = p.y; cur.facing = p.facing;
       cur.aim = av.aim && p.aimLocal !== null && p.aimLocal !== undefined ? p.aimLocal : null;
