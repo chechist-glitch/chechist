@@ -120,7 +120,8 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 **Menú de opciones (Carga, `src/ui/`):** niebla (hasta el máximo), lluvia, clima, hora, calidad, desenfoque, bloom,
 intensidad de la cámara al hombro y volumen. Se abre con Esc y se aplica en vivo.
 
-**Óptica: CERRADO (41fcb25):**
+**Óptica: segunda y última pasada en marcha:** bokeh fuerte y grande en los primeros términos, desenfoque suave hacia
+arriba del encuadre con la cámara lejos, y bokeh del fondo más tranquilo. Primera pasada (41fcb25):
 - menos desenfoque: objetivo de 200 mm y tope del 5 %, y el primer plano crece de forma progresiva
   (`post.nearDof`, `post.nearMax`);
 - luz de borde en el primer plano (`post.rimLight`);
@@ -132,6 +133,8 @@ intensidad de la cámara al hombro y volumen. Se abre con Esc y se aplica en viv
 
 **Vida:**
 - Más claroscuro en la luz, sobre todo en los personajes.
+- Luces en la acera de delante, como si salieran de comercios fuera de cuadro, para que el primer plano no se vea
+  apagado ni plano y tenga brillos que hagan bokeh.
 - Una capa de material por encima de todo (reflejo o barniz sutil, tipo transparencia) para darle un toque.
 - Asfalto mucho más trabajado.
 - La carretera y la acera de primer plano llenas de elementos, en muchas capas, para que funcione el paralaje
@@ -169,11 +172,16 @@ intensidad de la cámara al hombro y volumen. Se abre con Esc y se aplica en viv
 - Entrar en los edificios a cualquier altura, fácil e intuitivo: indicación clara junto a cada entrada, la E o entrar
   directo saltando o trepando, cámara bien colocada en cada interior, y moverse dentro como en un nivel.
 
-**Movimiento:**
-- El muñeco no era lo pedido. El personaje tiene que estar hecho por capas laminadas (lonchas o vóxeles, como el resto
-  del mundo) para poder aplicarle física.
-- Movimiento mucho más hábil y rápido.
-- Que las luces de la escena lo iluminen con mucho claroscuro, con lucecitas propias.
+**Movimiento: HECHO (5acd1a2):**
+- personaje laminado como la ciudad: cada parte es una pila de cartas planas con un nivel entero por elemento y aire
+  entre cartas;
+- movimiento más ágil y rápido (el recorrido de parkour pasa de 12,3 a 9,9 s);
+- relleno tenue y dos contraluces con el color de las dos luces que más pesan donde está el jugador, recortes de neón
+  y luz propia en el visor y la mochila;
+- la boca del arma apunta exactamente a `aimLocal`, lo que puede arreglar el fogonazo torcido.
+- Pendiente: ragdoll con las explosiones.
+- AVISO DE RENDIMIENTO: en vivo, el guion de parkour va a 49,5 fps a 1920×804 (antes 90). No es por el personaje, sino
+  por la escena: 719 draws y 94 luces. La pasada de optimización de la principal ya es necesaria.
 
 **Principal:**
 - Estudiar cómo optimizar para que vaya más rápido sin perder el aspecto.
