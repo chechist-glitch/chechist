@@ -14,13 +14,15 @@ import { createSpriteData } from '../spritedata.js';
 import { FONT_TINY, layoutText, measureText } from '../font.js';
 import { lifeText, lifeFont } from '../../life/texts.js';
 
-function canvas(w, h) {
+/** k: raster scale of the layout (a vehicle drawn natively smaller than its layout, e.g. the motorbike) */
+function canvas(w0, h0, k = 1) {
+  const w = k === 1 ? w0 : Math.ceil(w0 * k) + 1, h = k === 1 ? h0 : Math.ceil(h0 * k) + 1;
   const alb = new Uint8ClampedArray(w * h * 4), emi = new Uint8ClampedArray(w * h * 4), gl = new Uint8Array(w * h);
   const c = {
     w, h, alb, emi, gl,
     // y = height above the road (0 = bottom row)
     px(x, y, col, e, g = 60) {
-      x = Math.round(x); y = Math.round(y);
+      x = Math.round(x * k); y = Math.round(y * k);
       if (x < 0 || y < 0 || x >= w || y >= h) return;
       const i = ((h - 1 - y) * w + x) * 4;
       alb[i] = col[0]; alb[i + 1] = col[1]; alb[i + 2] = col[2]; alb[i + 3] = 255;
@@ -159,7 +161,8 @@ function ambulance() {
     beacons: [[80, 105, [255, 40, 40]], [150, 105, [60, 120, 255]], [228, 96, [255, 40, 40]]] };
 }
 function moto() {
-  const L = 96, c = canvas(L, 84);
+  // the rider and the bike at the size of the people of the street (57 px = 1.75 m): the layout below is for 74
+  const k = 0.74, L = 96, c = canvas(L, 84, k);
   c.poly([18, 16, 30, 32, 66, 34, 78, 26, 84, 16, 60, 14, 40, 22], PAINT, null, 150);     // tank + fairing
   c.poly([62, 34, 74, 46, 80, 44, 72, 32], PAINT_D, null, 140);              // fairing nose
   c.rect(20, 30, 48, 34, DARK);                                              // seat
@@ -173,7 +176,8 @@ function moto() {
   c.rect(54, 69, 60, 72, [80, 240, 255], [60, 220, 255], 240);               // visor
   c.rect(78, 38, 82, 42, HEAD, HEAD, 240);
   c.rect(14, 24, 18, 27, TAIL, TAIL);
-  return { c, wheels: [[24, 11, 11], [76, 11, 11]], wheel: 'chrome', head: [81, 40], tail: [15, 25] };
+  const r = Math.round(11 * k);
+  return { c, wheels: [[24 * k, r, r], [76 * k, r, r]], wheel: 'chrome', head: [81 * k, 40 * k], tail: [15 * k, 25 * k] };
 }
 function flyer() {
   const L = 160, c = canvas(L, 40);

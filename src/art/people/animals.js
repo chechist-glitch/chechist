@@ -1,17 +1,25 @@
 // AZAHAR art - ANIMALS of the street, side views facing RIGHT, anchored at the feet (bottom-centre), at the
-// street's scale (74 px = 1.75 m): a cat (~24 cm tall), a dog (~50 cm), a pigeon, a rat. Original pixel art,
-// grey values tinted per animal (fur / feathers), eyes that catch the light (emissive glint).
+// street's scale (people of 53 .. 61 px, 1.75 m ~ 57 px): a cat (~28 cm tall), a dog (~55 cm), a pigeon, a rat.
+// Each species is drawn NATIVELY at its size (SIZE: the drawings below are laid out larger and rasterised at that
+// scale, never a scaled sprite). Original pixel art, grey values tinted per animal (fur / feathers), eyes that
+// catch the light (emissive glint).
 //
 //   makeAnimalSheet() -> { sd, anims: { cat: { walk: [f...], sit: [f...] }, dog: { walk, sit }, pigeon: { walk, peck,
 //                          fly }, rat: { run } } }
 
 import { createSpriteData } from '../spritedata.js';
 
-function canvas(w, h) {
+/** raster scale of each species (the layouts below are drawn at 1, for people of 74 px) */
+const SIZE = { cat: 0.62, dog: 0.68, pigeon: 0.62, rat: 0.65 };
+
+function canvas(w0, h0, k = 1) {
+  const w = Math.ceil(w0 * k) + 1, h = Math.ceil(h0 * k) + 1;
   const alb = new Uint8ClampedArray(w * h * 4), emi = new Uint8ClampedArray(w * h * 4);
   const c = {
     w, h, alb, emi,
-    px(x, y, v, e) {
+    /** one texel at layout coordinates (scaled by k) */
+    px(x, y, v, e) { c.raw(x * k, y * k, v, e); },
+    raw(x, y, v, e) {
       x = Math.round(x); y = Math.round(y);
       if (x < 0 || y < 0 || x >= w || y >= h) return;
       const i = ((h - 1 - y) * w + x) * 4;
@@ -19,7 +27,10 @@ function canvas(w, h) {
       alb[i] = col[0]; alb[i + 1] = col[1]; alb[i + 2] = col[2]; alb[i + 3] = 255;
       if (e) { emi[i] = e[0]; emi[i + 1] = e[1]; emi[i + 2] = e[2]; }
     },
-    ell(cx, cy, rx, ry, v) { for (let y = Math.floor(cy - ry); y <= cy + ry; y++) for (let x = Math.floor(cx - rx); x <= cx + rx; x++) if (((x + 0.5 - cx) / rx) ** 2 + ((y + 0.5 - cy) / ry) ** 2 <= 1) c.px(x, y, v); },
+    ell(cx, cy, rx, ry, v) {
+      cx *= k; cy *= k; rx = Math.max(0.55, rx * k); ry = Math.max(0.55, ry * k);
+      for (let y = Math.floor(cy - ry); y <= cy + ry; y++) for (let x = Math.floor(cx - rx); x <= cx + rx; x++) if (((x + 0.5 - cx) / rx) ** 2 + ((y + 0.5 - cy) / ry) ** 2 <= 1) c.raw(x, y, v);
+    },
     line(x0, y0, x1, y1, r, v) {
       const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 2) + 1;
       for (let i = 0; i <= n; i++) { const t = i / n; c.ell(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, r, r, v); }
@@ -30,7 +41,7 @@ function canvas(w, h) {
 const EYE = [255, 220, 120];
 
 function cat(f, mode) {
-  const c = canvas(34, 22);
+  const c = canvas(34, 22, SIZE.cat);
   const ph = f / 4 * Math.PI * 2;
   if (mode === 'sit') {
     c.ell(13, 7, 6, 6.5, 190); c.ell(16, 4, 5, 3.5, 190);
@@ -51,7 +62,7 @@ function cat(f, mode) {
   return c;
 }
 function dog(f, mode) {
-  const c = canvas(48, 34);
+  const c = canvas(48, 34, SIZE.dog);
   const ph = f / 4 * Math.PI * 2;
   if (mode === 'sit') {
     c.ell(18, 10, 8, 9, 190); c.ell(22, 4, 9, 3.5, 185);
@@ -71,7 +82,7 @@ function dog(f, mode) {
   return c;
 }
 function pigeon(f, mode) {
-  const c = canvas(22, 18);
+  const c = canvas(22, 18, SIZE.pigeon);
   if (mode === 'fly') {
     c.ell(11, 9, 6, 2.6, 170); c.ell(17, 10, 2.4, 2.2, 150);
     const up = f & 1;
@@ -93,7 +104,7 @@ function pigeon(f, mode) {
   return c;
 }
 function rat(f) {
-  const c = canvas(26, 10);
+  const c = canvas(26, 10, SIZE.rat);
   const s = f & 1;
   c.ell(11, 3.6, 6.5, 3, 150); c.ell(17.5, 3.2, 3, 2.2, 160); c.px(20.5, 3, 200);
   c.px(16.5, 5.2, 130); c.px(18.5, 4, EYE, [180, 120, 60]);
