@@ -33,17 +33,19 @@ float fogTransmittance(vec3 P) {
 `;
 
 /**
- * Circle of confusion of the lens: a thin lens on the engine camera (../dof.js). Needs FRAME_GLSL.
- *   u_dof    = (aperture radius x CAM_D in world px^2, 1 / focus distance, 0, 0)
+ * Circle of confusion of the lens. Needs FRAME_GLSL.
+ *   u_dof    = (focus zone near z, focus zone far z, near scale, far scale)   scales in reference px
  *   u_dofMax = (largest near blur, largest far blur) in reference px
- * cocRef(z): signed blur RADIUS in reference px, negative = nearer than the focus plane, 0 only on it.
+ * cocRef(z): signed blur radius in reference px, negative = nearer than the focus zone, 0 inside it.
  */
 export const COC_GLSL = `
 uniform vec4 u_dof;
 uniform vec2 u_dofMax;
 float cocRef(float z) {
-  float c = u_dof.x * (u_dof.y - 1.0 / max(u_cam.w + z, 1.0));
-  return clamp(c, -u_dofMax.x, u_dofMax.y);
+  float w = max(u_cam.w + z, 1.0);
+  float n = max(u_dof.x - z, 0.0) / w * u_dof.z;
+  float f = max(z - u_dof.y, 0.0) / w * u_dof.w;
+  return min(f, u_dofMax.y) - min(n, u_dofMax.x);
 }
 `;
 
@@ -800,7 +802,153 @@ void main() {
 
 // ------------------------------------------------------------------------------------------------------ lens
 
-// The lens (depth of field by layers, bokeh) has its own file: ./dof.js.
+/**
+ * Half-resolution input of the lens blur: colour + signed blur radius (half-res px) in alpha. Texels that are in
+ * focus weigh little when their neighbours are not, so sharp art does not smear into the blur around it.
+ *   u_src = full-resolution scene with the optical depth in alpha, u_pxh = half-res px per reference px
+ */
+export const DOF_DOWN_FS = `
+uniform sampler2D u_src;
+uniform float u_pxh;
+out vec4 o_color;
+${FRAME_GLSL}
+${COC_GLSL}
+void main() {
+  ivec2 ip = ivec2(gl_FragCoord.xy) * 2;
+  ivec2 mx = textureSize(u_src, 0) - 1;
+  vec4 a = texelFetch(u_src, min(ip, mx), 0);
+  vec4 b = texelFetch(u_src, min(ip + ivec2(1, 0), mx), 0);
+  vec4 c = texelFetch(u_src, min(ip + ivec2(0, 1), mx), 0);
+  vec4 d = texelFetch(u_src, min(ip + ivec2(1, 1), mx), 0);
+  vec4 coc = vec4(cocRef(a.a), cocRef(b.a), cocRef(c.a), cocRef(d.a)) * u_pxh;
+  vec4 w = max(abs(coc), vec4(0.12));
+  float ws = w.x + w.y + w.z + w.w;
+  o_color = vec4((a.rgb * w.x + b.rgb * w.y + c.rgb * w.z + d.rgb * w.w) / ws, dot(coc, w) / ws);
+}`;
+
+/**
+ * Lens blur: gather over a golden-angle spiral. A sample counts when its own blur disc reaches this pixel
+ * (scatter-as-gather); samples behind the centre are limited by the centre's blur so the background never bleeds
+ * over sharper art in front of it. Bright samples weigh more: small lights open into discs (bokeh).
+ *   u_g = (largest radius in px of this target, spiral step, highlight boost, 0)
+ * Output a = how much blurred NEAR art covers this pixel (it must be blended over art that is in focus).
+ */
+export const DOF_GATHER_FS = `
+uniform sampler2D u_src;
+uniform vec2 u_texel;
+uniform vec4 u_g;
+in vec2 v_uv;
+out vec4 o_color;
+${IGN_GLSL}
+void main() {
+  vec4 c0 = texelFetch(u_src, ivec2(gl_FragCoord.xy), 0);
+  float size0 = abs(c0.a);
+  vec3 acc = c0.rgb;
+  float tot = 1.0, near = 0.0, cnt = 1.0;
+  float ang = ign(gl_FragCoord.xy) * 6.2831853;
+  float radius = u_g.y;
+  for (int i = 0; i < 160; i++) {
+    if (radius >= u_g.x) break;
+    vec4 s = textureLod(u_src, v_uv + vec2(cos(ang), sin(ang)) * radius * u_texel, 0.0);
+    float ss = abs(s.a);
+    if (s.a > c0.a) ss = min(ss, size0 * 2.0);
+    float m = smoothstep(radius - 0.5, radius + 0.5, ss);
+    float hi = max(s.r, max(s.g, s.b));
+    float w = 1.0 + u_g.z * m * min(hi, 12.0);
+    if (u_g.w > 0.0) {
+      // bokeh 2: lights open into clean discs (a soft threshold keeps dim art out of it) with a brighter rim, as
+      // the discs of a real lens; u_g.w = rim + highlight gain
+      float lit = smoothstep(0.35, 1.6, hi);
+      float rim = smoothstep(0.55, 0.95, radius / max(ss, 1e-3));
+      w += u_g.z * m * lit * min(hi, 14.0) * (0.8 + u_g.w * 1.4 * rim);
+    }
+    acc += mix(acc / tot, s.rgb, m) * w;
+    tot += w;
+    near += m * step(s.a, -0.5);
+    cnt += 1.0;
+    radius += u_g.y / radius;
+    ang += 2.39996323;
+  }
+  o_color = vec4(acc / tot, clamp(near / cnt * 2.5, 0.0, 1.0));
+}`;
+
+/** Foreground layers (premultiplied, half resolution) -> colour + coverage, and blur radius in quarter-res px. */
+export const FG_PACK_FS = `
+uniform sampler2D u_color;
+uniform sampler2D u_g0;
+uniform sampler2D u_g3;
+uniform float u_pxq;
+layout(location = 0) out vec4 o_color;
+layout(location = 1) out vec4 o_coc;
+${FRAME_GLSL}
+${COC_GLSL}
+void main() {
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  float a = texelFetch(u_g0, ip, 0).a;
+  o_color = vec4(texelFetch(u_color, ip, 0).rgb, a);
+  o_coc = vec4(a > 0.0 ? max(-cocRef(texelFetch(u_g3, ip, 0).r) * u_pxq, 0.5) : 0.0);
+}`;
+
+/**
+ * Disc blur of the foreground layers at quarter resolution, each texel spread over its own disc
+ * (energy-conserving scatter-as-gather on premultiplied colour, so silhouettes melt correctly over the scene).
+ *   u_g = (largest radius in quarter-res px, taps, 0, 0)
+ */
+export const FG_BLUR_FS = `
+uniform sampler2D u_color;
+uniform sampler2D u_coc;
+uniform vec4 u_g;   // (largest radius, taps, highlight boost of the discs (bokeh), 0)
+in vec2 v_uv;
+out vec4 o_color;
+${IGN_GLSL}
+void main() {
+  ivec2 sz = textureSize(u_color, 0);
+  vec2 base = v_uv * vec2(sz);
+  float R = u_g.x;
+  int n = int(u_g.y);
+  float rot = ign(gl_FragCoord.xy) * 6.2831853;
+  vec4 acc = vec4(0.0);
+  for (int i = 0; i < n; i++) {
+    float r = sqrt((float(i) + 0.5) / float(n)) * R;
+    float ang = rot + float(i) * 2.39996323;
+    ivec2 q = clamp(ivec2(base + vec2(cos(ang), sin(ang)) * r * 2.0), ivec2(0), sz - 1);
+    float size = texelFetch(u_coc, q, 0).r;
+    if (size <= 0.0) continue;
+    size = min(size, R);
+    vec4 c = texelFetch(u_color, q, 0);
+    if (u_g.z > 0.0) c.rgb *= 1.0 + u_g.z * smoothstep(0.4, 2.0, max(c.r, max(c.g, c.b))) * (0.7 + 0.6 * smoothstep(size * 0.6, size, r));
+    acc += c * (smoothstep(r - 1.0, r + 1.0, size) * R * R / (size * size));
+  }
+  o_color = acc / float(n);
+}`;
+
+/**
+ * Full-resolution lens composite: sharp art where the lens is in focus, the gathered blur elsewhere, then the
+ * blurred foreground layers over everything.   u_k = (full-res px per reference px, foreground on, blur on, 0)
+ */
+export const DOF_COMPOSITE_FS = `
+uniform sampler2D u_sharp;
+uniform sampler2D u_blur;
+uniform sampler2D u_fg;
+uniform vec4 u_k;
+in vec2 v_uv;
+out vec4 o_color;
+${FRAME_GLSL}
+${COC_GLSL}
+void main() {
+  vec4 s = texelFetch(u_sharp, ivec2(gl_FragCoord.xy), 0);
+  vec3 col = s.rgb;
+  if (u_k.z > 0.5) {
+    vec4 b = textureLod(u_blur, v_uv, 0.0);
+    float k = max(smoothstep(0.6, 2.4, abs(cocRef(s.a)) * u_k.x), b.a);
+    col = mix(col, b.rgb, k);
+  }
+  if (u_k.y > 0.5) {
+    vec4 fg = textureLod(u_fg, v_uv, 0.0);
+    col = col * (1.0 - min(fg.a, 1.0)) + fg.rgb;
+  }
+  o_color = vec4(col, 1.0);
+}`;
 
 // ------------------------------------------------------------------------------------------------------ final
 
