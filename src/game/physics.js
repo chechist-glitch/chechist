@@ -69,9 +69,11 @@ export function moveBox(W, b, dx, dy, o = {}) {
   }
   if (dy <= 0) {
     if (!o.dropThrough) {
+      // walking (not falling) onto a ledge a little higher steps up onto it, like a kerb: the top of a stair
+      const lift = o.wasGrounded ? stepUp : 0;
       for (const l of W.ledges) {
         if (b.x < l.x0 || b.x > l.x1) continue;
-        if (y0 >= l.y - 1e-6 && ny < l.y) { ny = l.y; res.ground = true; res.groundKind = 'ledge'; }
+        if (y0 >= l.y - lift - 1e-6 && ny < l.y) { ny = l.y; res.ground = true; res.groundKind = 'ledge'; }
       }
     }
     for (const r of W.ramps) {

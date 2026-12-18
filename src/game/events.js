@@ -7,8 +7,9 @@
 // Events of the game (the contract with the Destruction session, src/destruct/*). World px (1 m = 42 px), z = depth
 // of the plane where it happens (0 on the street, 38.4 + zRel inside a shop); energy in src/destruct units:
 // 30 = a bullet, 100 = a hand grenade at its centre.
-//   'impact'  { x, y, z, dir: [dx, dy], energy, normal?: [nx, ny], target?: string }  a bullet hit something
-//             (dir: unit vector of the shot; target: 'solid' | 'floor' | 'wall')
+//   'impact'  { x, y, z, dir: [dx, dy], energy, normal: [nx, ny], surface, target? }  a bullet hit something
+//             (dir: unit vector of the shot; surface: 'solid' | 'floor' | 'wall' | 'target'; target: only an object
+//             handed back by weapon.hitTest - src/destruct takes e.target as one of its Targets, never a string)
 //   'explode' { x, y, z, radius, energy }                                             something blew up
 //             (radius in world px, default 60)
 //   'shake'   { strength }               anyone -> the camera director (0..1, adds camera trauma; more is capped)

@@ -87,15 +87,16 @@ en calidad `medium` a 1920×804:
 
 | Por fotograma | Tope | Ahora (peor caso) |
 |---|---|---|
-| Draws | 250 | 217 |
-| Lonchas visibles | 1800 | 1771 |
-| Solapamiento medio de lonchas | 9 por píxel | 9,3 |
+| Draws | 250 | 229 (juego, junto al bar) |
+| Lonchas visibles | 1800 | 1771 (plano `opening`) |
+| Solapamiento medio de lonchas | 9 por píxel | 9,3 (plano `rise`) |
 | Luces visibles | 56, de ellas como mucho 8 con sombra | 53 |
 | Luces por local (CONTRATO.md) | 6, 2 con sombra | — |
-| Tiempo en esta GPU a 1920×804, `high` | 10 ms | 12,4 ms |
+| Tiempo en esta GPU a 1920×804, `high` | 10 ms | 13,8 ms (juego, dentro del bar) |
 
-- El plano `opening` se pasa: es el único que sobra de lonchas y de tiempo. Lo más barato es poner
-  `step: 2` o `relief: 0` en las piezas lejanas o pequeñas (consejo del kit de ciudad).
+- Se pasan del tope de tiempo el plano `opening` (12,4 ms) y el juego junto al bar y dentro de él (12,2–13,8 ms).
+  En la calle, lo más barato es poner `step: 2` o `relief: 0` en las piezas lejanas o pequeñas (consejo del kit
+  de ciudad). En el juego, bajar el margen de la lente de 0,45 a 0,4 ahorra un 7 % de píxeles.
 - El jugador (muñeco, disparos y su luz de relleno) añade 4–5 draws, 33 lonchas y 1 luz; mientras dispara,
   1–2 luces más (una con sombra).
 - Pendiente: que el motor baje solo la calidad si una máquina no llega (`autoQuality`).

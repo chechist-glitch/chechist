@@ -6,7 +6,8 @@
 //   2. the door of the slot opens (its `door` sprites fade first), the `cutaway` wall in front of the room fades
 //      out, the street lights dim a little, the room lights up fully, the director frames the room and racks the
 //      focus from the player to the back of the room;
-//   3. inside, the physics world is the room's (walk plane, mezzanines as ledges, stairs as ramps);
+//   3. inside, the physics world is the room's (walk plane, mezzanines as ledges, stairs as ramps); going up the
+//      stairs the player also moves back in depth, to the mezzanine's plane (levels[].zRel / stairs[].zRel);
 //   4. DOWN at the door walks back out and undoes it all.
 //
 // WHY EVERY CARD GETS ITS OWN LAYER. The engine paints layers far to near (no depth test). The kit's placeRoom puts
@@ -27,7 +28,7 @@
 import { createWorld } from './physics.js';
 import { placePiece } from '../art/city/core.js';
 import { CAM_D } from '../constants.js';
-import { smoothstep } from './springs.js';
+import { smoothstep, approach } from './springs.js';
 
 const FACADE_Z = 38.4;
 const P = (z) => CAM_D / (CAM_D + z);
@@ -97,12 +98,46 @@ function buildRoom(engine, slot, room) {
   return { slot, room, sprites, lights, planes, layers: [...byZ.values()], z0, z1 };
 }
 
+/**
+ * The physics of a room. Stairs are ramps from (x0, fromY) to (x1, toY), squeezed so that both ends stay inside the
+ * walk plane for a player HW px wide, and a level is stretched to meet the top of a stair that ends beyond its edge
+ * (the salon's stair tops out 40 px right of its mezzanine): walking up always lands on the floor above. Ledges and
+ * ramps keep their zRel (the depth of that floor).
+ */
+const HW = 11;
 function roomWorld(room) {
-  return createWorld({
-    floorY: room.walk.floorY || 0, x0: room.walk.x0, x1: room.walk.x1,
-    ledges: (room.levels || []).map((l) => ({ x0: l.x0, x1: l.x1, y: l.floorY })),
-    ramps: (room.stairs || []).map((s) => ({ x0: s.x0, x1: s.x1, y0: s.fromY, y1: s.toY })),
+  const w = room.walk, lo = w.x0 + HW + 3, hi = w.x1 - HW - 3;   // the top is reached before the wall: step on
+  const ramps = (room.stairs || []).map((s) => {
+    const x0 = Math.max(s.x0, lo), x1 = Math.min(s.x1, hi);
+    const at = (x) => s.fromY + (s.toY - s.fromY) * (x - s.x0) / Math.max(s.x1 - s.x0, 1e-6);
+    return { x0, x1, y0: at(x0), y1: at(x1), top: Math.max(s.fromY, s.toY), zRel: s.zRel };
   });
+  for (const r of ramps) {                      // the squeezed ramp still has to reach the top floor
+    if (r.y1 >= r.y0) r.y1 = r.top; else r.y0 = r.top;
+  }
+  const ledges = (room.levels || []).map((l) => {
+    let x0 = l.x0, x1 = l.x1;
+    for (const r of ramps) {
+      if (Math.abs(r.top - l.floorY) > 2) continue;
+      const tx = r.y1 >= r.y0 ? r.x1 : r.x0;
+      x0 = Math.min(x0, tx - HW - 4); x1 = Math.max(x1, tx + HW + 4);     // room for the whole box past the top
+    }
+    return { x0, x1, y: l.floorY, zRel: l.zRel };
+  });
+  return createWorld({ floorY: w.floorY || 0, x0: w.x0, x1: w.x1, ledges, ramps });
+}
+
+/** zRel of the floor the player stands on inside a room (the walk plane, a mezzanine, or part way up a stair). */
+function standingZRel(b, p) {
+  const W = b.world, base = b.room.walk.zRel;
+  if (p.y < 1) return base;
+  for (const r of W.ramps) {
+    if (p.x < r.x0 - 1 || p.x > r.x1 + 1 || r.zRel === undefined) continue;
+    const k = Math.max(0, Math.min(1, p.y / Math.max(r.top, 1)));
+    return base + (r.zRel - 3 - base) * k;
+  }
+  for (const l of W.ledges) if (l.zRel !== undefined && p.y >= l.y - 2 && p.x >= l.x0 - 2 && p.x <= l.x1 + 2) return l.zRel - 3;
+  return null;                                  // in the air somewhere else: keep the depth
 }
 
 /**
@@ -201,10 +236,12 @@ export function createRooms(engine, o) {
         }
         return true;
       }
-      // inside: rack the focus to the back of the room for a moment after arriving, then follow the player
+      // inside: rack the focus to the back of the room for a moment after arriving, then follow the player; the
+      // depth follows the floor the player stands on (up the stairs to the mezzanine)
       rack += dt;
-      rooms.z = zIn;
-      if (o.director) o.director.frame(rooms.framing(b, true, rack));
+      const zr = standingZRel(b, player);
+      if (zr !== null) rooms.z += (FACADE_Z + zr - rooms.z) * approach(dt, 0.06);
+      if (o.director) o.director.frame(rooms.framing(b, true, rack, player.y));
       const atDoor = Math.abs(player.x - dx) < b.slot.doorW / 2 + 4 && player.y < 2 && player.grounded;
       if (atDoor && A.down.pressed && player.control) {
         phase = 'leaving'; t = 0; player.control = false; player.vx = 0; player.crouching = false;
@@ -212,16 +249,16 @@ export function createRooms(engine, o) {
       }
       return phase === 'leaving';
     },
-    /** The director framing of a room (time since arrival -> where the focus is). */
-    framing(b, inside, since = 0) {
+    /** The director framing of a room (time since arrival -> where the focus is; py: the player's height). */
+    framing(b, inside, since = 0, py = 0) {
       const zIn = FACADE_Z + b.room.walk.zRel;
       const cx = (b.slot.roomX0 + b.slot.roomX1) / 2;
       const back = FACADE_Z + b.room.info.depth * 0.9;
       const tall = b.slot.roomH > 120;
-      const f = { x: cx, y: tall ? 100 : 74, zoom: (o.director ? o.director.tune.zoom : 1) * T.zoomIn * (tall ? 0.92 : 1), follow: 0.4, pitch: 3.5 };
+      const f = { x: cx, y: (tall ? 100 : 74) + Math.max(0, py) * 0.6, zoom: (o.director ? o.director.tune.zoom : 1) * T.zoomIn * (tall ? 0.92 : 1), follow: 0.4, pitch: 3.5 };
       // the rack: player -> the back of the room (0.4 .. 2.2 s after arriving) -> player again
       if (inside && since > 0.35 && since < 2.2) { f.focusZ = back; f.zone = 0.7; }
-      else f.focusZ = phase === 'entering' || phase === 'leaving' ? zIn * k : zIn;
+      else f.focusZ = phase === 'entering' || phase === 'leaving' ? zIn * k : rooms.z;
       return f;
     },
   };
