@@ -11,9 +11,10 @@ en tiempo de ejecución. El volumen se hace por capas planas apiladas ("lonchas"
 | `claude/azahar-edificios-capas` | Kit de ciudad e interiores de los locales (`makeRoom`, `src/art/city/*`). |
 | `claude/azahar-jugabilidad` | Jugador, controles, cámara de juego y entrar en los locales (`src/game/*`). |
 | `claude/azahar-destruccion` | Materiales, fractura, física de escombros y explosiones (`src/destruct/*`). |
-| `claude/azahar-vida` | Gente, tráfico, coches voladores, humo, lluvia, asfalto y shader (`src/life/*`). |
+| `claude/azahar-vida` | Gente, tráfico, coches voladores, humo, asfalto y shader (`src/life/*`). |
+| `claude/azahar-clima` | Partes meteorológicos: lluvia con paralaje, salpicaduras, mojado, niebla de frío, viento que balancea carteles, cables y árboles (`src/weather/*`). |
 
-Las cuatro ramas hijas parten de la principal y hacen merge de ella. Para unirlas desde la principal:
+Las cinco ramas hijas parten de la principal y hacen merge de ella. Para unirlas desde la principal:
 
 ```bash
 git fetch origin claude/azahar-edificios-capas && git merge --no-edit FETCH_HEAD
