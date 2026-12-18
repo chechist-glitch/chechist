@@ -283,10 +283,8 @@ Everything that stands proud of a wall is its own slab at its own depth, with ai
 - WALLS BETWEEN ROOMS: `floor.ends = [left, right]`: 'tabique' between two rooms of a storey, 'medianera' at the
   ends of the stretch (the right end only on the last room). A partition is painted on the right room's three cards
   (a 62 px doorway through it: rooms open into each other); the party wall is two strips of its own, 8 px wide,
-  solid brick (`sala-ladrillo-medianera`, front and back, with their bond, `kitBonds`).
-- DENSITY BEHIND: behind the back card of every storey room one more opaque piece at D + 26: the corridor
-  (`sala-<material>-pasillo-<kind>`, doors along it), for a hall the fill of cast concrete (`sala-hormigon-relleno`).
-  A hole through the back wall shows it, never the far rows. The floor plane runs under it.
+  solid brick (now `estructura-medianera-ladrillo`, see section 17, with its bond, `kitBonds`).
+- DENSITY BEHIND: see section 17 (the corridor, the room behind and the load-bearing back wall).
 - COST of an opened storey: about 2.4 rooms instead of one, so about 2.5 times the sprites (dev page with every
   storey of three towers built: 268 -> 711 draws without structure, 295 -> 660 with it). The optional services of
   the structure (gas pipe, duct, junction boxes, loose rebar) thin out with the room's width.

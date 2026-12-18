@@ -181,3 +181,13 @@ agujero en esa planta). El kit está en `src/art/city/floors.js`.
 - Hay patios de luces de tres o cuatro plantas, naves con altillo, balcones corridos, azoteas en todas las bases y
   todas las torres, y la plaza en altura abre a los edificios de detrás. El detalle está en `docs/kit_api.md`,
   sección 16.
+
+## Salas en profundidad y la última capa (para Destrucción)
+
+- Cada sala de planta de los edificios de delante tiene tres espacios hacia dentro, cada uno a su z: la sala, el
+  pasillo (`sala-<mat>-pasillo-<tipo>`) y la sala de atrás, horneada en una carta (`sala-<mat>-trasera-<tipo>`:
+  una sala, dos o una entreplanta). Se rompen como el edificio.
+- La última capa es gruesa y lleva nombre propio, para que Destrucción la deje en pie: `estructura-muro-carga`,
+  `estructura-nucleo-escalera` / `estructura-nucleo-ascensor` y `estructura-medianera-ladrillo`. Detrás de las
+  tiendas también hay `estructura-muro-carga`.
+- Todo se crea al abrir la fachada. El detalle está en `docs/kit_api.md`, sección 17.
