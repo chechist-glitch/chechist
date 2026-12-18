@@ -376,7 +376,7 @@ export function attachDress(engine, game, opts = {}) {
   });
 
   return {
-    dressings, dress, show, tune,
+    dressings, dress, show, tune, people,
     /** the pieces of a built room (dressed or not yet: []) */
     pieces: (b) => (dressings.get(b) || { pieces: [] }).pieces,
     stats: () => ({ look: +look.toFixed(2), rooms: dressings.size, active: active ? active.b.slot.id : null, layers: active ? active.layers.size : 0, sprites: active ? active.sprites.length : 0,

@@ -53,6 +53,7 @@ import { attachDestruction } from '../destruct/game.js';
 import { attachPowers } from '../destruct/powers.js';
 import { attachPhysicalWeapons } from '../game/physical.js';
 import { attachDress } from '../life/dress.js';
+import { installGameLife } from '../life/game.js';
 import { buildCourse } from '../game/course.js';
 import { createLoader, IN_LOADER_WORKER, runLoaderScene } from '../ui/loader.js';
 import { createOptions } from '../ui/options.js';
@@ -241,6 +242,8 @@ async function load(params, num, loader, at) {
   await at(0.912, 'dress');
   const dress = attachDress(engine, game);      // the rooms dressed: things, life, light (src/life/dress.js)
   if (destruct.rooms) destruct.rooms.setDress(dress);   // (a shop broken into from the street is dressed too)
+  // the street's life (src/life/game.js): asphalt, traffic, the near pavement, animals; ?vida=0 leaves it out
+  const life = params.get('vida') === '0' ? null : installGameLife(engine, info, game, { people: dress.people });
   // the options menu (src/ui/options.js): the saved settings apply now, before the GPU warm-up; Esc once the game runs
   // (options=0: none; manual=1: the saved settings are not read, the captures stay the same)
   const options = params.get('options') === '0' ? null : createOptions(engine, game, { storage: params.get('manual') !== '1' });
@@ -267,7 +270,7 @@ async function load(params, num, loader, at) {
   window.addEventListener('resize', layout);
 
   window.__azahar = {
-    engine, game, info, destruct, powers, gear, dress, options,
+    engine, game, info, destruct, powers, gear, dress, life, options,
     /** draw calls / lonchas / CPU ms the player (puppet + shots + fill light) adds to the current frame */
     cost() {
       game.draw();

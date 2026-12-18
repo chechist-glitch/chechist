@@ -361,6 +361,7 @@ export function createRenderer(engine) {
           p.f4('u_proj', ndcX, ndcY, pxPerRef, F.shiftY);
           const t = vols.sideTint;
           p.f4('u_side', t[0], t[1], t[2], vols.sideGlow);
+          p.f1('u_cut', mask ? 0 : engine.post.cut || 0);      // the cut edge of flat cards (atmos.js POST_DEFAULTS)
           curLayer = null;
         }
         const layer = list.ref[i];

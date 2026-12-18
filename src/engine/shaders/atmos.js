@@ -835,6 +835,7 @@ uniform sampler2D u_lut;      // 32^3 grading LUT as 32 tiles of 32 x 32 side by
 uniform float u_lutMix;
 uniform vec4 u_tone;
 uniform vec4 u_curve;
+uniform vec4 u_varnish;   // the sheet over the picture: (scratches, smudges, reflection, -), 0 = off
 uniform vec4 u_lens;
 uniform vec3 u_shadowTint;
 uniform vec3 u_highTint;
@@ -850,6 +851,33 @@ float filmic(float x, vec4 k) {
   x = max(x, 0.0);
   return clamp(pow(x, k.x) / (pow(x, k.x * k.y) * k.z + k.w), 0.0, 1.0);
 }
+// THE VARNISH: a sheet of material in front of the lens, fixed to the frame. Its hairline scratches and the smudges
+// on it scatter only the light that strong lights throw on it (the bloom round them): away from the neon it is
+// invisible. And it reflects, faintly, the street's own glow (mirrored), more towards the frame's edges.
+float vhash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(vhash(i), vhash(i + vec2(1.0, 0.0)), f.x), mix(vhash(i + vec2(0.0, 1.0)), vhash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float scratch(vec2 px, float cell, float seed) {      // a short straight hairline in some cells of a grid
+  vec2 c = floor(px / cell), q = px - (c + 0.5) * cell;
+  if (vhash(c + seed) > 0.3) return 0.0;
+  float a = vhash(c + seed + 7.3) * 3.14159;
+  vec2 d = vec2(cos(a), sin(a));
+  float along = dot(q, d), across = dot(q, vec2(-d.y, d.x)) - (vhash(c + seed + 3.1) - 0.5) * cell * 0.4;
+  float len = cell * (0.18 + 0.24 * vhash(c + seed + 5.7));
+  return exp(-across * across * 1.8) * smoothstep(len, len * 0.4, abs(along)) * (0.4 + vhash(c + seed + 9.1));
+}
+vec3 varnish(vec3 bl) {
+  vec2 px = gl_FragCoord.xy;
+  float s = scratch(px, 46.0, 1.0) + 0.8 * scratch(px + 17.0, 83.0, 4.0) + 0.6 * scratch(px.yx + 5.0, 61.0, 9.0);
+  float sm = smoothstep(0.55, 0.9, vnoise(px / 230.0 + 3.0)) * (0.55 + 0.45 * vnoise(px / 31.0));
+  vec2 m = (vec2(1.0 - v_uv.x, v_uv.y) - 0.5) * 0.9 + 0.5;
+  vec3 rf = textureLod(u_bloom, m, 0.0).rgb * vec3(0.8, 0.9, 1.1);
+  float rim = smoothstep(0.2, 0.75, length((v_uv - 0.5) * vec2(1.0, 0.6)));
+  return bl * (s * u_varnish.x + sm * u_varnish.y) + rf * u_varnish.z * (0.3 + rim);
+}
 vec3 tonemap(vec3 col) {
   if (u_tone.z < 0.5) return aces(col);
   float peak = max(max(col.r, col.g), max(col.b, 1e-5));
@@ -861,7 +889,9 @@ vec3 tonemap(vec3 col) {
 }
 void main() {
   vec3 col = textureLod(u_scene, v_uv, 0.0).rgb;
-  col += textureLod(u_bloom, v_uv, 0.0).rgb * u_tone.y;
+  vec3 bl = textureLod(u_bloom, v_uv, 0.0).rgb * u_tone.y;
+  col += bl;
+  if (u_varnish.x + u_varnish.y + u_varnish.z > 0.0) col += varnish(bl);
   col *= u_tone.x;
   if (u_halo.x > 0.0) {
     // halation: a tight warm halo around the strong lights only (film: light bounced back through the emulsion)
