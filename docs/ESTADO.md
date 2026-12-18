@@ -68,6 +68,8 @@ el tiempo de un fotograma entero, CPU más GPU, esperando a que la GPU acabe.
 | Juego, x = 620 (cámara de cine, 12 salas reales) | 10,8 ms | 10,8 ms (93 fps) | — | 226 | 916 | 45 |
 | Juego, junto al bar (x = 1400) | 8,4 ms | 12,2 ms (82 fps) | — | 229 | 933 | 45 |
 | Juego, dentro del bar | 8,6 ms | 13,8 ms (72 fps) | — | 211 | 697 | 42 |
+| Juego con todo unido (vida, destrucción, poderes), x = 700, en reposo | — | 13,5 ms (74 fps) | — | 343 | 1280 | 69 |
+| Lo mismo usando las cinco armas físicas (`script=armas`) | — | 16,0 ms de media, p95 21,8 ms | — | 393 | 2043 | 54 |
 
 - La CPU no es el problema: 1–2 ms por fotograma. Todo el peso está en la GPU y crece con los píxeles.
 - Las lonchas son casi la mitad del coste: el peor plano baja de 12,4 a 6,7 ms con `vol=0`. El resto se lo

@@ -13,8 +13,9 @@
 //   'explode' { x, y, z, radius, energy }                                             something blew up
 //             (radius in world px, default 60)
 //   'shake'   { strength }               anyone -> the camera director (0..1, adds camera trauma; more is capped)
-//   'camhit'  { shake, zoom, slow, slowTime }  anyone -> game.cameraHit: trauma, zoom punch (fraction, 0.06 = 6 %
-//             in), a moment of slow motion (time scale, e.g. 0.25, for slowTime real seconds)
+//   'camhit'  { shake, zoom, flash, slow, slowTime }  anyone -> game.cameraHit: trauma, zoom punch (fraction, 0.06 =
+//             6 % in), an exposure flash (0.35 = +35 % for an instant), a moment of slow motion (time scale, e.g.
+//             0.25, for slowTime real seconds)
 //   'shoot'   { x, y, z, dir, weapon }   'jump' { x, y, vx }   'land' { x, y, speed, k }   'step' { x, y, z, run }
 //   'enter' { shop }   'exit' { shop }   (rooms.js; shop = the slot record of CONTRATO.md)
 

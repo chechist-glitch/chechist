@@ -1445,3 +1445,15 @@ export function placeRoom(scene, layer, room, o = {}) {
   }
   return out;
 }
+
+/**
+ * The painting kit of the rooms, for the other room generators of the city kit (floors.js): the Card class, the
+ * small painters and inRoom(h, fn), which runs fn with the cards in ROOM mode (life size, h tall, no shell).
+ */
+export const ROOM_KIT = {
+  Card, lit, sil, person, stool, tubeLamp, bulb, poster, tiles, bottle, wisps, monitor, capsule, pack, cityScreen, tileTex,
+  inRoom(h, fn) {
+    ROOM = { h };
+    try { return fn(); } finally { ROOM = null; }
+  },
+};
