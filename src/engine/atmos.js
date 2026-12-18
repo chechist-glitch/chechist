@@ -219,12 +219,17 @@ function createParticles(scene) {
   /** Write the instance data (far to near) into `out` (12 floats each); returns the number of instances. */
   function fill(out) {
     for (let i = 0; i < count; i++) order[i] = i;
-    for (let i = 1; i < count; i++) {           // insertion sort, far first (the order barely changes between frames)
+    // insertion sort, far first (the order barely changes between frames); when a burst of new particles makes it
+    // costly (a blast: hundreds at once), a full sort instead
+    let moves = 0;
+    const limit = count * 12;
+    for (let i = 1; i < count && moves < limit; i++) {
       const v = order[i], z = d[v * PF + 2];
       let j = i - 1;
-      while (j >= 0 && d[order[j] * PF + 2] < z) { order[j + 1] = order[j]; j--; }
+      while (j >= 0 && d[order[j] * PF + 2] < z) { order[j + 1] = order[j]; j--; moves++; }
       order[j + 1] = v;
     }
+    if (moves >= limit) order.subarray(0, count).sort((a, b) => d[b * PF + 2] - d[a * PF + 2]);
     for (let i = 0; i < count; i++) {
       const o = order[i] * PF, q = i * 12;
       const t = d[o + 5] / d[o + 6];

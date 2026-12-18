@@ -161,6 +161,20 @@ export function createPhysics(sys, o = {}) {
     }
   }
 
+  /** Pull every body within radius r of (X, Y, Z) towards it for dt seconds (an implosion): wakes sleepers. */
+  function pull(X, Y, Z, r, power, dt) {
+    const r2 = r * r;
+    for (let i = 0; i < MAX; i++) {
+      if (!state[i] || kind[i] === 1) continue;
+      const dx = X - x[i], dy = Y - y[i], dz = Z - z[i], d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 > r2 || d2 < 16) continue;
+      wake(i);
+      const d = Math.sqrt(d2), f = power * (0.4 + 0.6 * (1 - d / r)) * dt / d;
+      vx[i] = vx[i] * 0.97 + dx * f; vy[i] = vy[i] * 0.97 + dy * f + 412 * dt * 0.8; vz[i] = vz[i] * 0.97 + dz * f;
+      va[i] += (sys.rnd() - 0.5) * 0.6;
+    }
+  }
+
   function stepAll(h) {
     const walls = sys.walls;
     for (let i = 0; i < MAX; i++) {
@@ -261,7 +275,7 @@ export function createPhysics(sys, o = {}) {
   }
 
   return {
-    add, remove, blast, wake,
+    add, remove, blast, pull, wake,
     get awake() { return awake; }, get asleep() { return asleep; }, get max() { return MAX; },
     /** advance by dt seconds (fixed steps) and move the sprites */
     update(dt) {

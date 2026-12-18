@@ -83,7 +83,9 @@ export function createDestruct(engine, opts = {}) {
     q.cells = null;
     queue.push(q);
   };
-  const MAX_CHUNKS = opts.maxChunks || 24;
+  /** a piece made up elsewhere (a power's crater): cap = { w, h, px (12 bytes a texel, as capture), mat, x, y, z, tw } */
+  sys.queuePiece = (cap, vx, vy, vz, va) => queue.push({ cap, vx, vy, vz, va });
+  const MAX_CHUNKS = opts.maxChunks || 32;
   let chunksAlive = 0;
   const chunkPool = new Map();   // 'WxH' -> free textures of that size
   const timers = [];         // { t, fn }
@@ -103,6 +105,7 @@ export function createDestruct(engine, opts = {}) {
     if (opts.events && typeof opts.events.emit === 'function' && (name === 'shake' || name === 'pop' || name === 'ignite')) opts.events.emit(name, e);
   }
   function later(dt, fn) { timers.push({ t: dt, fn }); }
+  sys.later = later;
 
   // ------------------------------------------------------------------------------------------------ registration
   /**
@@ -328,6 +331,27 @@ export function createDestruct(engine, opts = {}) {
       enqueue({ t, cells: comp, big: true, vx: pv[0] + dir * (10 + 20 * rnd()), vy: pv[1] + 10 * rnd(), vz: pv[2] - 10 * rnd(), va: -dir * (0.4 + 0.8 * rnd()), cavity: false });
       return;
     }
+    if ((w > 320 || h > 384) && n >= 400 && chunksAlive < MAX_CHUNKS && m.fracture !== 'shatter') {
+      // too big for one piece (a storey of wall cut loose): it breaks along a grid into slabs of ~2.5 m that fall
+      // together, each one whole
+      const tiles = new Map();
+      let nBig = 0;
+      for (const c of comp) {
+        const k = ((t.cCy[c] / 112) | 0) * 1024 + ((t.cCx[c] / 112) | 0);
+        if (!tiles.has(k)) tiles.set(k, []);
+        tiles.get(k).push(c);
+      }
+      for (const part of tiles.values()) {
+        let pn = 0;
+        for (const c of part) pn += t.cN[c];
+        if (pn >= 40 && chunksAlive + nBig < MAX_CHUNKS) {
+          nBig++;
+          enqueue({ t, cells: part, big: true, vx: pv[0] + (rnd() - 0.5) * 30, vy: pv[1] + 10 * rnd(), vz: pv[2] - 15 * rnd(), va: (rnd() - 0.5) * 1.4, cavity: false });
+        }
+        else for (const c of part) enqueue({ t, cells: [c], vx: pv[0] + (rnd() - 0.5) * 40, vy: pv[1] + rnd() * 20, vz: pv[2] + (rnd() - 0.5) * 40 - 10, va: (rnd() - 0.5) * 8, cavity: false });
+      }
+      return;
+    }
     for (const c of comp) enqueue({ t, cells: [c], vx: pv[0] + (rnd() - 0.5) * 40, vy: pv[1] + rnd() * 20, vz: pv[2] + (rnd() - 0.5) * 40 - 10, va: (rnd() - 0.5) * 8, cavity: false });
   }
 
@@ -422,7 +446,7 @@ export function createDestruct(engine, opts = {}) {
     for (let k = 0; k < out.loose.length; k += 2) count(out.loose[k], 0.6);
     for (const c of out.dust) count(c, 1.4);
     for (const [m, n] of dustBy) {
-      const puffs = Math.min(isImpact ? 3 : 40, Math.round(n * (isImpact ? 0.5 : 0.2)) + 1);
+      const puffs = sys.dustless ? (rnd() < 0.1 ? 1 : 0) : Math.min(isImpact ? 3 : 40, Math.round(n * (isImpact ? 0.5 : 0.2)) + 1);
       fx.dust(X, Y, Math.min(Z, t.zBase - 2), puffs, m.dust, isImpact ? 6 : 16, isImpact ? 6 : 40);
     }
     if (sparkN > 0) {
@@ -685,8 +709,9 @@ export function createDestruct(engine, opts = {}) {
     const cam = engine.camera;
     const dist = Math.abs(Z) / 260 + Math.abs(X - cam.x) / 700;
     const strength = Math.min(1.5, (E / 100) * (R / 60) / (1 + dist));
-    emit('shake', { strength, x: X, y: Y, z: Z });
-    emit('explode', { x: X, y: Y, z: Z, radius: R, energy: E, chain: !!e.chain });
+    // (a quiet blast - pure damage, a power's own - leaves the camera to whoever set it off)
+    if (!e.quiet) emit('shake', { strength, x: X, y: Y, z: Z });
+    emit('explode', { x: X, y: Y, z: Z, radius: R, energy: E, chain: !!e.chain, quiet: !!e.quiet });
     sys.stats.lastExplodeMs = performance.now() - t0;
   }
 
@@ -721,10 +746,10 @@ export function createDestruct(engine, opts = {}) {
     for (const w of sys.walls) if (w.z > Z - 2 && w.z - Z < R * 2 && X >= w.x0 && X <= w.x1 && (!wall || w.z < wall.z)) wall = w;
     if (wall) {
       const c = surfaceColor(wall.target, X, Y);
-      fx.glowLight(X, Y + R * 0.4, wall.z - 14, [c[0], c[1], c[2]], 2.2 * k, R * 5, 0.5);
+      fx.glowLight(X, Y + R * 0.4, wall.z - 14, [c[0], c[1], c[2]], 2.2 * k, Math.min(R * 5, 420), 0.5);
     }
     const c = [1, 0.7, 0.45];
-    fx.glowLight(X, sys.groundAt(X, Z) + 6, Z - 20, c, 1.4 * k, R * 4, 0.4);
+    fx.glowLight(X, sys.groundAt(X, Z) + 6, Z - 20, c, 1.4 * k, Math.min(R * 4, 360), 0.4);
   }
   /** fireball light reflected by the colour of a slab at (X, Y): orange x albedo, normalised */
   function surfaceColor(t, X, Y) {
@@ -752,24 +777,50 @@ export function createDestruct(engine, opts = {}) {
 
   /**
    * Cut along a world segment at depth z (a blade, a laser): cells on the line go, what is left without support falls.
-   * @param {{x0: number, y0: number, x1: number, y1: number, z: number, width?: number, depth?: number}} e
-   *        width: half width in world px (default 1.5); depth: how far in z the cut reaches (default 20)
+   * @param {{x0: number, y0: number, x1: number, y1: number, z: number, width?: number, depth?: number, energy?: number,
+   *          lazy?: boolean}} e  width: half width in world px (default 1.5); depth: how far in z the cut reaches
+   *        (default 20); energy > 0: what it cuts loose falls even from a building; lazy: unbuilt slabs wait
    */
   function cut(e) {
-    const w = e.width || 1.5, depth = e.depth || 20;
+    const w = e.width || 1.5, depth = e.depth || 20, energy = e.energy || 0;
     for (const t of sys.targets) {
       if (e.z < t.zFront - depth || e.z > t.zBase + depth) continue;
       const xa = Math.min(e.x0, e.x1) - w, xb = Math.max(e.x0, e.x1) + w, ya = Math.min(e.y0, e.y1) - w, yb = Math.max(e.y0, e.y1) + w;
       if (xb < t.X0 || xa > t.X1 || yb < t.Y0 || ya > t.Y1) continue;
+      // (lazy: a slab not built yet is built a little at a time and cut by a later call - a sweeping beam)
+      if (e.lazy && !t.ready && !t.prepareSome(1)) continue;
       t.prepare();
       if (!t._lw) firstLook(t);
       const a = t.worldToTexel(e.x0, e.y0, { x: 0, y: 0 }), b = t.worldToTexel(e.x1, e.y1, { x: 0, y: 0 });
       const out = { loose: [], dust: [], dent: [], peak: 0 };
       t.cutCells(a.x, a.y, b.x, b.y, w / t.texelWorld, out);
       out._in = new Set();
+      // (a sweeping beam cuts many times a second: it leaves a trickle of dust, not a cloud per cut)
+      sys.dustless = !!e.lazy;
       reactions(t, out, (e.x0 + e.x1) / 2, (e.y0 + e.y1) / 2, e.z, true);
+      sys.dustless = false;
+      // a strong cut (energy) brings down what it cuts loose even from a building (up to ~1500 cells at once)
+      if (energy > 0) t.holdOverride = 1500;
       queueFalling(t);
+      t.holdOverride = 0;
     }
+  }
+
+  /**
+   * Tear a whole slab off (everything still on it) and throw it with v = [vx, vy, vz]: it flies as one piece (or as
+   * a few slabs if it is very big). Powers use it to lift a car or suck a sign in. Returns false if nothing was left.
+   */
+  function launch(t, v) {
+    if (t._launched) return false;
+    t.prepare();
+    if (!t._lw) firstLook(t);
+    const comp = [];
+    for (let c = 0; c < t.nc; c++) if (t.cAlive[c] && !t.cCavity[c] && !t.cQueued[c]) comp.push(c);
+    if (!comp.length) return false;
+    t._launched = true;
+    if (t.kind === 'explosive' && !(t.group || t).armed) arm(t);
+    fall(t, comp, v);
+    return true;
   }
 
   /**
@@ -921,7 +972,7 @@ export function createDestruct(engine, opts = {}) {
   if (opts.autoUpdate !== false) engine.scene.onUpdate((time, dt) => update(dt));
 
   return {
-    explode, impact, cut, update, register, throwGrenade, pick, prepareAll, prepareIdle,
+    explode, impact, cut, launch, update, register, throwGrenade, pick, prepareAll, prepareIdle,
     on(name, fn) { (listeners[name] || (listeners[name] = [])).push(fn); return fn; },
     off(name, fn) { const l = listeners[name]; if (l) { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); } },
     /** live numbers: bodies (awake + asleep), pending pieces, uploads, cpuMs of the last update, explosions ... */

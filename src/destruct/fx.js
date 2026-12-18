@@ -7,6 +7,7 @@
 //   dust       LIT puffs in the colour of what broke: they hang in the air and catch every light around (the
 //              volumetric look of a dusty blast), fading over seconds
 //   fires      burning spots (wood, cloth, plastic, plants, a car): flames + smoke + a flickering light, for seconds
+// Particle budget: lot(n) thins out the lit puffs once there are many particles about.
 // Light budget: at most `maxLights` dynamic lights at once (createFx option, default 8; the oldest is dropped). Every
 // one is a deferred light pass over its screen rectangle, so a blast (flash, fireball, two bounces) costs four.
 
@@ -25,6 +26,12 @@ export function createFx(sys, o = {}) {
   }
 
   const P = {};
+  // particle budget: the lit soft puffs (dust, smoke) are what the GPU pays for; past ~1600 live particles fewer new
+  // ones are made, past ~2600 almost none (a chain of blasts or a power must not drown the frame)
+  const lot = (n) => {
+    const c = engine.particles ? engine.particles.count : 0;
+    return c < 1600 ? n : c < 2600 ? Math.ceil(n * (2600 - c) / 1000 * 0.6) : (n > 0 && rnd() < 0.15 ? 1 : 0);
+  };
   function spawn(o) { scene.spawn(o); }
 
   /** Sparks (additive pixels) at a point. */
@@ -41,6 +48,7 @@ export function createFx(sys, o = {}) {
 
   /** Lit dust puffs of a material colour that linger. */
   function dust(X, Y, Z, n, color, size = 14, spread = 10) {
+    n = lot(n);
     for (let i = 0; i < n; i++) {
       P.x = X + (rnd() - 0.5) * spread; P.y = Y + (rnd() - 0.5) * spread; P.z = Z - 2 - rnd() * 6;
       P.vx = (rnd() - 0.5) * 60; P.vy = 8 + rnd() * 30;
@@ -65,26 +73,26 @@ export function createFx(sys, o = {}) {
 
   /** The whole visual of an explosion. */
   function explosion(X, Y, Z, R, E) {
-    const k = Math.min(2.5, E / 100);
+    const k = Math.min(2.5, E / 100), kl = Math.min(1.5, k);   // (the lights of a huge blast saturate)
     // flash: a real light, very bright, short; then the fireball light
-    addLight({ type: 'point', x: X, y: Y + 6, z: Z - 6, color: [1.0, 0.86, 0.62], intensity: 9 * k, radius: R * 7, size: R * 0.25,
-      falloff: 0.25, castShadow: true, volumetric: 1.2 }, 0.12, 'flash');
-    addLight({ type: 'point', x: X, y: Y + 14, z: Z - 8, color: [1.0, 0.42, 0.12], intensity: 3.2 * k, radius: R * 4.5, size: R * 0.3,
+    addLight({ type: 'point', x: X, y: Y + 6, z: Z - 6, color: [1.0, 0.86, 0.62], intensity: 9 * kl, radius: Math.min(R * 7, 520), size: R * 0.25,
+      falloff: 0.25, castShadow: true, volumetric: 1.2 / Math.max(1, kl) }, 0.12, 'flash');
+    addLight({ type: 'point', x: X, y: Y + 14, z: Z - 8, color: [1.0, 0.42, 0.12], intensity: 3.2 * kl, radius: R * 4.5, size: R * 0.3,
       castShadow: true, volumetric: 1.4 }, 0.9 + 0.3 * k, 'fireball');
-    // fireball
-    const nF = Math.round(22 * k + 10);
+    // fireball (its puffs stop growing past a big grenade: a huge blast is more puffs, not a screen of fire)
+    const nF = Math.round(22 * k + 10), Rf = Math.min(R, 90);
     for (let i = 0; i < nF; i++) {
       const ang = rnd() * Math.PI * 2, sp = R * (0.6 + 1.6 * rnd());
       P.x = X + Math.cos(ang) * R * 0.15; P.y = Y + 6 + Math.sin(ang) * R * 0.12; P.z = Z - 4 - rnd() * 10;
       P.vx = Math.cos(ang) * sp; P.vy = Math.sin(ang) * sp * 0.7 + R * 0.8;
-      P.life = 0.3 + 0.6 * rnd(); P.size = [R * 0.2, R * (0.5 + 0.45 * rnd())];
+      P.life = 0.3 + 0.6 * rnd(); P.size = [Rf * 0.2, Rf * (0.5 + 0.45 * rnd())];
       const hot = rnd();
       P.color = hot < 0.25 ? [2.4, 1.7, 0.8] : hot < 0.7 ? [1.9, 0.75, 0.18] : [1.2, 0.32, 0.07]; P.alpha = [0.85, 0];
       P.gravity = -60; P.drag = 3.2; P.turbulence = 30; P.shape = 'soft'; P.lit = false; P.blend = 'add';
       spawn(P);
     }
     // smoke: dark, lit, slow, long
-    const nS = Math.round(16 * k + 8);
+    const nS = lot(Math.round(16 * k + 8));
     for (let i = 0; i < nS; i++) {
       const ang = rnd() * Math.PI * 2, sp = R * (0.3 + 0.9 * rnd());
       P.x = X + Math.cos(ang) * R * 0.3; P.y = Y + 10 + rnd() * R * 0.4; P.z = Z - 2 - rnd() * 14;
@@ -108,6 +116,7 @@ export function createFx(sys, o = {}) {
 
   /** One soft smoke puff (the hand-over of a voxel puff), lit, slow, long. */
   function puff(X, Y, Z, size) {
+    if (!lot(1)) return;
     P.x = X; P.y = Y; P.z = Z - 1; P.vx = (rnd() - 0.5) * 20; P.vy = 18 + rnd() * 16;
     P.life = 3 + rnd() * 3; P.size = [size, size * 2.2];
     const g = 0.2 + 0.08 * rnd(); P.color = [g, g * 0.96, g * 0.92]; P.alpha = [0.85, 0];

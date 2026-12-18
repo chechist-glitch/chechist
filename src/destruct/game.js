@@ -3,7 +3,7 @@
 //   const game = createGame(engine, { ... });          // the street is built
 //   const bridge = attachDestruction(engine, game);     // { destruct, street, throwGrenade() }
 //
-// - registers the street (street.js); the debris land on the scene's ground planes
+// - registers the street (street.js) and parks three cars at the edge of the road; the debris land on the ground
 // - runs destruct.update ONCE per rendered frame (it wraps game.draw): the game steps at 120 Hz, up to 12 steps per
 //   frame, and the destruction budgets are per update
 // - BULLETS: the game's ray only knows the game's colliders, so on 'shoot' the same ray is marched over the
@@ -19,9 +19,11 @@
 //   of the street, at the shop in front of the player; bridge.throwGrenade() does the same from scripts
 // - colliders of the game (crates to jump on) that lose most of their slab stop colliding
 
-import { createDestruct } from './index.js';
+import { createDestruct, placeDestructible } from './index.js';
 import { makeSceneDestructible } from './street.js';
 import { raycast } from '../game/physics.js';
+import { makeCar } from '../art/city/vehicles.js';
+import { parallax } from '../constants.js';
 
 const BULLET = 30, EXPLODE = 100 / 3;
 
@@ -29,14 +31,23 @@ const BULLET = 30, EXPLODE = 100 / 3;
  * @param {Object} engine
  * @param {Object} game  createGame(...)
  * @param {{seed?: number, maxBodies?: number, maxLights?: number, xMin?: number, xMax?: number, grenade?: Object,
- *          keys?: boolean}} [o]  grenade: { energy, radius, fuse } of the thrown grenades (default 150, 80, 1.5);
- *          keys: false = no keyboard / gamepad listener (scripts only)
+ *          keys?: boolean, parked?: Array|false}} [o]  grenade: { energy, radius, fuse } of the thrown grenades
+ *          (default 150, 80, 1.5); keys: false = no keyboard / gamepad listener (scripts only); parked: cars parked at
+ *          the edge of the road, [[x, seed, 'hatch'|'saloon', 'left'|'right'], ...] (default three; false = none)
  */
 export function attachDestruction(engine, game, o = {}) {
   const bus = game.bus;
   const destruct = createDestruct(engine, { autoUpdate: false, seed: o.seed || 23, maxBodies: o.maxBodies || 1200, maxLights: o.maxLights || 6 });
   // (never the player's puppet nor the shots: animated sprites are not slabs)
   const street = makeSceneDestructible(destruct, engine, { xMin: o.xMin, xMax: o.xMax, exclude: [game.avatar && game.avatar.layer, game.weapon && game.weapon.layer].filter(Boolean) });
+  // cars parked at the edge of the road (the street keeps its road for the traffic: these are the game's own)
+  if (o.parked !== false) {
+    const layer = engine.scene.addLayer({ name: 'aparcados', z: -60, lit: true }), pk = parallax(layer.z);
+    for (const [X, seed, body, side] of o.parked || [[380, 12, 'hatch', 'left'], [1240, 3, 'saloon', 'right'], [1880, 8, 'hatch', 'left']]) {
+      const c = placeDestructible(destruct, layer, makeCar(seed, { body, side, lights: 'parked' }), X * pk, -6 * pk, { caster: 1, lights: (l) => l.type === 'point' });
+      for (const t of c.targets) street.targets.push(t);
+    }
+  }
   const GR = { energy: 150, radius: 80, fuse: 1.5, ...(o.grenade || {}) };
 
   // ---- one destruction update per rendered frame, on the game clock
@@ -83,7 +94,7 @@ export function attachDestruction(engine, game, o = {}) {
 
   // ---- events: destruction -> game
   destruct.on('shake', (e) => { if (!quiet) bus.emit('shake', { strength: Math.min(1, e.strength) }); });
-  destruct.on('explode', (e) => { if (!quiet) bus.emit('explode', { ...e, source: 'destruct' }); });
+  destruct.on('explode', (e) => { if (!quiet && !e.quiet) bus.emit('explode', { ...e, source: 'destruct' }); });
 
   /** The first solid texel of a destructible slab near the plane z along the ray, before maxT. */
   function march(x, y, z, dx, dy, maxT) {
