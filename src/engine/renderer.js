@@ -256,7 +256,7 @@ export function createRenderer(engine) {
 
   // compiled on first use (the debug / count variants cost nothing until their view is opened)
   const programs = {};
-  const SPRITE_SAMPLERS = { u_albedo: 0, u_normal: 1, u_emissive: 2, u_relief: 3 };
+  const SPRITE_SAMPLERS = { u_albedo: 0, u_normal: 1, u_emissive: 2, u_relief: 3, u_inst: 7 };   // u_inst: spritelist.js INST_UNIT
   const G_SAMPLERS = { u_g0: 0, u_g1: 1, u_g2: 2, u_g3: 3, u_mask: 4, u_scene: 5 };
   const VARIANT = [null, 'DEBUG_LONCHAS', 'COUNT'];
   function prog(key) {
@@ -362,6 +362,7 @@ export function createRenderer(engine) {
     const variant = mask ? 0 : F.variant;
     const vols = engine.volumes;
     let cur = null, curLayer = null, planeReady = false;
+    list.bindInstances();
     forgetBinds();
     for (let i = 0; i < list.items; i++) {
       const kind = list.kind[i];
@@ -509,9 +510,29 @@ export function createRenderer(engine) {
       rects[n * 4] = x0; rects[n * 4 + 1] = y0; rects[n * 4 + 2] = x1 - x0; rects[n * 4 + 3] = y1 - y0;
       n++;
     }
+    // the light budget of the quality preset (quality.maxLights, 0 = none): over it the frame keeps its most important
+    // lights - intensity x brightest channel x the pixels they light; lookFree ones (the player's, a shot's) always stay
+    const max = engine.quality.maxLights | 0;
+    if (max > 0 && n > max) {
+      const sc = lightScore;
+      for (let i = 0; i < n; i++) {
+        const L = vis[i], c = L.color, k = L.driver ? L.intensity * L.driver.value : L.intensity;
+        sc[i] = L.lookFree ? Infinity : k * Math.max(c[0], c[1], c[2]) * rects[i * 4 + 2] * rects[i * 4 + 3];
+      }
+      const cut = sc.slice(0, n).sort((a, b) => b - a)[max - 1];
+      let m = 0;
+      for (let i = 0; i < n && m < max; i++) {
+        if (sc[i] < cut) continue;
+        vis[m] = vis[i];
+        for (let j = 0; j < 4; j++) rects[m * 4 + j] = rects[i * 4 + j];
+        m++;
+      }
+      n = m;
+    }
     vis.length = n;
     engine.stats.lights = n;
   }
+  const lightScore = [];
 
   /** Step 6: ambient + emissive + sky, then every visible light, into sceneHDR. */
   function passLighting() {

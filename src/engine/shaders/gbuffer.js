@@ -59,7 +59,7 @@ import { FRAME_GLSL, NOISE_GLSL } from './common.js';
 export const LEVEL_ROUND = 0.501;
 
 /**
- * Instanced sprite quad: flat cards and the slices of pixel volumes. Per-instance attributes (7 x vec4, written by
+ * Instanced sprite quad: flat cards and the slices of pixel volumes. Per-instance data (7 x vec4 of u_inst, written by
  * SpriteList in spritelist.js):
  *   a_posAnchor = (x, y in layer px, anchor x, anchor y in texels from the frame's bottom-left)
  *   a_frame     = (frame x, y, w, h in texels, top-left origin)
@@ -82,13 +82,8 @@ export const LEVEL_ROUND = 0.501;
  * v_cam = (camera axis in frame texels x, y, parallax of the next nearer slice per texel of distance from the axis).
  */
 export const SPRITE_VS = `
-layout(location = 0) in vec4 a_posAnchor;
-layout(location = 1) in vec4 a_frame;
-layout(location = 2) in vec4 a_xform;
-layout(location = 3) in vec4 a_tint;
-layout(location = 4) in vec4 a_misc;
-layout(location = 5) in vec4 a_vol;
-layout(location = 6) in vec4 a_box;
+layout(location = 1) in float a_base;   // first instance of the batch (a constant attribute, SpriteList.drawBatch)
+uniform highp sampler2D u_inst;          // the list's instances, 7 texels each, 256 a row (SpriteList, unit 7)
 uniform vec4 u_layer;
 uniform vec4 u_proj;
 out vec2 v_t;
@@ -99,6 +94,12 @@ flat out vec3 v_rot;
 flat out vec4 v_vol;
 flat out vec3 v_cam;
 void main() {
+  int id = int(a_base + 0.5) + gl_InstanceID;
+  ivec2 ic = ivec2((id & 255) * 7, id >> 8);
+  vec4 a_posAnchor = texelFetch(u_inst, ic, 0), a_frame = texelFetch(u_inst, ic + ivec2(1, 0), 0);
+  vec4 a_xform = texelFetch(u_inst, ic + ivec2(2, 0), 0), a_tint = texelFetch(u_inst, ic + ivec2(3, 0), 0);
+  vec4 a_misc = texelFetch(u_inst, ic + ivec2(4, 0), 0), a_vol = texelFetch(u_inst, ic + ivec2(5, 0), 0);
+  vec4 a_box = texelFetch(u_inst, ic + ivec2(6, 0), 0);
   vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
   float sc = max(abs(a_xform.z), 1e-4);
   vec2 s = vec2(a_xform.z < 0.0 ? -sc : sc, sc);

@@ -9,7 +9,11 @@ import { LEVEL_ROUND } from './shaders/gbuffer.js';
 
 /** Floats per sprite instance (7 x vec4, see SPRITE_VS in shaders/gbuffer.js). */
 export const INSTANCE_FLOATS = 28;
-const ATTRIBS = 7;
+/** The instances live in a float texture (RGBA32F), INST_ROW instances (x 7 texels) per row; the vertex shader reads
+ *  its own with texelFetch from the batch's first instance (a constant attribute) + gl_InstanceID. A batch then costs
+ *  one attribute value and one draw, not 7 vertex attribute pointers (on ANGLE / D3D11 each re-points the vertex
+ *  buffers of the draw). The texture of a list is bound to texture unit INST_UNIT by upload() / bindInstances(). */
+export const INST_ROW = 256, INST_UNIT = 7;
 
 /**
  * LOD of pixel volumes, in target pixels: a stack is drawn as ONE flat instance (every texel a face) when its whole
@@ -147,20 +151,16 @@ export class SpriteList {
      *  vol[i]: true when the batch contains slices (needs the VOL shader variant + the relief map) } */
     this.items = 0;
     this.kind = []; this.ref = []; this.tex = []; this.start = []; this.n = []; this.vol = [];
-    this.capacity = 0;
+    this.rows = 0;
     this.initGL();
   }
 
   /** (Re)create the GL objects (also after a context restore). */
   initGL() {
     const gl = this.gl;
-    this.vao = gl.createVertexArray();
-    this.vbo = gl.createBuffer();
-    this.capacity = 0;
-    gl.bindVertexArray(this.vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-    for (let k = 0; k < ATTRIBS; k++) { gl.enableVertexAttribArray(k); gl.vertexAttribDivisor(k, 1); }
-    gl.bindVertexArray(null);
+    this.vao = gl.createVertexArray();                    // no arrays: everything comes from the texture
+    this.itex = gl.createTexture();
+    this.rows = 0;
   }
 
   /** Start a new frame. */
@@ -313,24 +313,34 @@ export class SpriteList {
     if (curTex && this.count > start) this._item(KIND_FLAT, layer, curTex, start, this.count - start, curVol);
   }
 
-  /** Send the instance data to the GPU (once per frame, after the list is complete). */
+  /** Send the instance data to the GPU (once per frame, after the list is complete); leaves it bound to INST_UNIT. */
   upload() {
-    const gl = this.gl;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-    if (this.capacity < this.data.length) {
-      gl.bufferData(gl.ARRAY_BUFFER, this.data.byteLength, gl.DYNAMIC_DRAW);
-      this.capacity = this.data.length;
+    const gl = this.gl, rows = Math.ceil(this.count / INST_ROW);
+    this.bindInstances();
+    const cap = this.data.length / (INST_ROW * INSTANCE_FLOATS);     // (the data grows in whole rows)
+    if (this.rows < cap) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, INST_ROW * 7, cap, 0, gl.RGBA, gl.FLOAT, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      this.rows = cap;
     }
-    if (this.count) gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.data, 0, this.count * INSTANCE_FLOATS);
+    if (rows) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, INST_ROW * 7, rows, gl.RGBA, gl.FLOAT, this.data, 0);
   }
 
-  /** Draw the sprite batch of item i with the current program (4-vertex strip, instanced). */
+  /** Bind the instance texture to INST_UNIT (programs on SPRITE_VS read it as u_inst = INST_UNIT). */
+  bindInstances() {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0 + INST_UNIT);
+    gl.bindTexture(gl.TEXTURE_2D, this.itex);
+    gl.bindSampler(INST_UNIT, null);
+  }
+
+  /** Draw the sprite batch of item i with the current program (4-vertex strip, instanced; the list's instance
+   *  texture bound to INST_UNIT). */
   drawBatch(i) {
     const gl = this.gl;
-    const base = this.start[i] * INSTANCE_FLOATS * 4;
     gl.bindVertexArray(this.vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo);
-    for (let k = 0; k < ATTRIBS; k++) gl.vertexAttribPointer(k, 4, gl.FLOAT, false, INSTANCE_FLOATS * 4, base + k * 16);
+    gl.vertexAttrib1f(1, this.start[i]);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.n[i]);
   }
 }

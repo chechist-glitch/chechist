@@ -372,7 +372,7 @@ export function installAtmosphere(engine) {
     p.lensOut = fs('atmLens', LENS_FS, { u_src: 0 });
     p.show = fs('atmShow', SHOW_FS, { u_src: 0 });
     p.forward = glx.program('atmForward', SPRITE_VS, FORWARD_FS);
-    p.forward.use().samplers({ u_albedo: 0, u_emissive: 2, u_g3: 3 });
+    p.forward.use().samplers({ u_albedo: 0, u_emissive: 2, u_g3: 3, u_inst: 7 });   // u_inst: spritelist.js (upload binds it)
     p.particle = glx.program('atmParticle', PARTICLE_VS, PARTICLE_FS);
     p.particle.use().samplers({ u_g3: 3 });
     p.rain = glx.program('atmRain', RAIN_VS, RAIN_FS);

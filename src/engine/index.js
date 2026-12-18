@@ -72,11 +72,12 @@ export { DEBUG_VIEWS };
  * @property {() => void} update      re-upload everything after the SpriteData buffers were modified
  */
 
-/** Quality presets. scale = render resolution relative to css px x dpr. maxSlices is copied to engine.volumes. */
+/** Quality presets. scale = render resolution relative to css px x dpr. maxSlices is copied to engine.volumes.
+ *  maxLights = the light budget of a frame (renderer.js cullLights; 0 = every light). */
 const QUALITY = {
-  low: { name: 'low', scale: 0.6, maskWidth: 1024, shadows: true, maxSlices: 12, contactShadows: false, contactSteps: 6, contactLength: 20, contactThickness: 12, ssrSteps: 10, volSteps: 8, volShadows: false, bloomLevels: 4, dof: false },
-  medium: { name: 'medium', scale: 0.8, maskWidth: 1280, shadows: true, maxSlices: 24, contactShadows: true, contactSteps: 8, contactLength: 22, contactThickness: 12, ssrSteps: 16, volSteps: 12, volShadows: true, bloomLevels: 5, dof: true },
-  high: { name: 'high', scale: 1.0, maskWidth: 1536, shadows: true, maxSlices: 40, contactShadows: true, contactSteps: 12, contactLength: 24, contactThickness: 12, ssrSteps: 24, volSteps: 16, volShadows: true, bloomLevels: 6, dof: true },
+  low: { name: 'low', scale: 0.6, maxLights: 40, maskWidth: 1024, shadows: true, maxSlices: 12, contactShadows: false, contactSteps: 6, contactLength: 20, contactThickness: 12, ssrSteps: 10, volSteps: 8, volShadows: false, bloomLevels: 4, dof: false },
+  medium: { name: 'medium', scale: 0.8, maxLights: 64, maskWidth: 1280, shadows: true, maxSlices: 24, contactShadows: true, contactSteps: 8, contactLength: 22, contactThickness: 12, ssrSteps: 16, volSteps: 12, volShadows: true, bloomLevels: 5, dof: true },
+  high: { name: 'high', scale: 1.0, maxLights: 0, maskWidth: 1536, shadows: true, maxSlices: 40, contactShadows: true, contactSteps: 12, contactLength: 24, contactThickness: 12, ssrSteps: 24, volSteps: 16, volShadows: true, bloomLevels: 6, dof: true },
 };
 
 /** Largest INTERNAL picture the engine will draw (px, before the lens margins), and largest canvas backing size. */
@@ -141,8 +142,9 @@ export function createEngine(canvas, opts = {}) {
   const auto = { scale: 1, step: 0, ext: undefined, pool: [], busy: [], gpu: 0, dt: 0, last: 0, slowT: 0, fastT: 0, wait: 0 };
   function autoStep(d) {
     auto.slowT = 0; auto.fastT = 0; auto.dt = 0; auto.wait = 2000;
-    const i = auto.step + d;
+    let i = auto.step + d;
     if (i < 0) return;
+    if (i >= AUTO_STEPS.length && auto.step < AUTO_STEPS.length - 1) i = AUTO_STEPS.length - 1;   // the last step first
     if (i >= AUTO_STEPS.length) {
       // below the last step: the next lighter preset, at about the same number of pixels
       const name = LOWER[engine.quality.name];
@@ -171,8 +173,15 @@ export function createEngine(canvas, opts = {}) {
     const light = gpu > 0 && gpu < budget * 0.6 && auto.dt < budget * 1.06;
     auto.slowT = slow ? auto.slowT + dt : 0;
     auto.fastT = light ? auto.fastT + dt : 0;
-    if (auto.slowT > 1500) autoStep(1);
-    else if (auto.fastT > 5000 && auto.step > 0) autoStep(-1);
+    // far over the budget: sooner, and as many steps (up to 3) as the pixels to shed say (they go as the square of the
+    // scale), so a slow machine finds its resolution in one or two changes - each change resizes the targets: a hitch
+    const over = gpu > 0 ? gpu / (budget * 0.85) : auto.dt / budget;
+    if (auto.slowT > (over > 1.3 ? 600 : 1500)) {
+      const want = auto.scale / Math.sqrt(Math.max(over, 1));
+      let n = 1;
+      while (n < 3 && auto.step + n < AUTO_STEPS.length && AUTO_STEPS[auto.step + n] > want) n++;
+      autoStep(n);
+    } else if (auto.fastT > 5000 && auto.step > 0) autoStep(-1);
   }
   function autoBegin(now) {
     autoTick(now);
@@ -522,7 +531,8 @@ export function createEngine(canvas, opts = {}) {
      * true: the engine holds autoTarget fps on its own (needs engine.draw driven by requestAnimationFrame): it lowers
      * the internal resolution in steps (AUTO_STEPS x quality.scale; upscaled, the format never changes) when frames
      * come late or the GPU time of a frame (EXT_disjoint_timer_query_webgl2, where the browser has it) eats the
-     * budget, for 1.5 s on end; below the last step it drops the quality preset (high -> medium -> low). It climbs back
+     * budget, for 1.5 s on end (far over it: 0.6 s, and up to 3 steps at once); below the last step it drops the
+     * quality preset (high -> medium -> low, whose light budgets are smaller: quality.maxLights). It climbs back
      * a step after 5 s with the GPU under 60 % of the budget. At most one change every 2 s (a change resizes the
      * targets). Off by default (captures and tools draw by hand).
      */
