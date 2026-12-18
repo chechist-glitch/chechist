@@ -166,13 +166,22 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 - Poderes meteorológicos potentes.
 - Vehículos que se despiezan, con piezas por dentro (los de Vida).
 
-**Jugabilidad:**
-- Cámara un poco más cerca, y ajustar el foco con Óptica para que no se desenfoque tanto.
-- FALLO: el fogonazo a veces sale hacia un lado y no sale de la boca del arma hacia la mira.
-- Mira y menú radial mucho más espectaculares, dinámicos y sorprendentes.
-- Entrar y salir de los locales también por los agujeros.
-- Entrar en los edificios a cualquier altura, fácil e intuitivo: indicación clara junto a cada entrada, la E o entrar
-  directo saltando o trepando, cámara bien colocada en cada interior, y moverse dentro como en un nivel.
+**Jugabilidad: bloque 1 hecho y unido (898da06 y c534a68):**
+- el fogonazo sale de la boca del arma hacia la mira;
+- la cámara está más cerca;
+- mira y menú nuevos;
+- se entra por los agujeros;
+- el humo del cañón usa el de Destrucción (`muzzleSmoke`, si está) y el mazo explota en ámbar.
+
+Pendiente, bloque 2: entrar en los edificios a cualquier altura, fácil e intuitivo (indicación clara junto a cada
+entrada, la E o entrar directo saltando o trepando, cámara bien colocada en cada interior y moverse dentro como en un
+nivel). Espera a las `entrances` de Edificios.
+
+**Óptica, encargo nuevo (fuera de la tanda): trazado de rayos.**
+- Reflejos trazados en todas las superficies que reflejan, con la rugosidad de cada material.
+- Sombras y oclusión de las luces con rayos cortos contra las lonchas.
+- Un canal de reflectividad y rugosidad por material, pactado con Vida (el g-buffer es suyo).
+- Barato: a media resolución, con acumulación temporal y con presets.
 
 **Movimiento: CERRADO (5acd1a2 y a079dd1, avisos de agarre y llegada en el bus y `player.place`):**
 - personaje laminado como la ciudad: cada parte es una pila de cartas planas con un nivel entero por elemento y aire
