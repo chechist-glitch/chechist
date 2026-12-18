@@ -20,6 +20,7 @@
 //   hud=1              stats line
 //   cam=k:v,..  pl=k:v,..  gun=k:v,..   tuning overrides (DIRECTOR_TUNING / PLAYER_TUNING / WEAPON_TUNING)
 //   warm=0             skip the warm-up sweep of the street at load (game.warm)
+//   ui=0               no arsenal HUD, no sight, no help panel (films)
 //   rooms=0            keep the street's placeholder rooms (no walk-in rooms; to compare costs)
 //   roomLights=<n>     lights of a room that stay on seen from the street (default 2); roomShadows=1: with shadows
 //
@@ -127,6 +128,7 @@ function main() {
   };
   const game = createGame(engine, {
     tune: { camera: tuneOf('cam'), player: tuneOf('pl'), weapon: tuneOf('gun') },
+    hud: params.get('ui') === '0' ? false : undefined,
     world: { solids, x0, x1 },
     start: { x: startX },
     shops: params.get('rooms') === '0' ? [] : shops, makeRoom, cutaways: info.cutaways, doors: info.doors, placeholders: info.rooms, pois,
