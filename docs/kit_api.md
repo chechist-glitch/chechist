@@ -329,3 +329,20 @@ Everything that stands proud of a wall is its own slab at its own depth, with ai
 - `floor.top`: the room's ceiling is the roof of its stretch (an attic; the topmost of a tower has the roof door).
 - Sprites of `placeFloorRoom` carry `kitPiece` (the name of their piece) and, for a loose thing, `kitLoose`.
 - Shop party walls are named `muro-local-<shop>` (brick, with their bonds).
+
+## 17. Rooms in depth and the last layer (floors.js, interiors.js)
+- Every storey room of the front buildings goes three spaces deep, each at its own z behind the facade: the room
+  (its three cards, D), the corridor of the storey (`sala-<mat>-pasillo-<kind>`, D + 18 ..), the ROOM BEHIND,
+  baked on one card with everything in it painted (`sala-<mat>-trasera-<kind>`: one room, two side by side, or an
+  entreplanta of two half storeys; cached by size), and last the load-bearing back wall.
+- THE LAST LAYER, thick and named so that src/destruct keeps it standing: `estructura-muro-carga` (8 px wider and
+  6 px taller than the room, so neighbours close up), `estructura-nucleo-escalera` / `estructura-nucleo-ascensor`
+  (the core, in front of that wall in the room it crosses) and `estructura-medianera-ladrillo` (the party wall at the
+  ends of a stretch, now from the front to the room behind). Halls and light wells have the bearing wall right
+  behind them. Shops: their back fill is `estructura-muro-carga` too (their party walls stay `muro-local-<shop>`).
+- The depth used: up to 120 px behind the room, never past z 330 (the second row stands at 340).
+- `makeFloorRoom().walk.depths = [{ zRel, kind: 'sala' | 'pasillo' | 'trasera', rooms?, split? }]`; `info.back`
+  ({ kinds, split }), `info.last` (zRel of the last layer). The floor plane runs under the corridor and the room behind.
+- `placeFloorRoom(..., { filter })`: which layers to place (dev pages); floors page `peel=1` peels them room after room.
+- COST: built only when the facade opens; +2 sprites a room (+1 in the core room). Dev page with every storey of
+  three towers open at once: 711 -> 936 draws without structure, 660 -> 787 with it.

@@ -1,7 +1,7 @@
 // AZAHAR dev - FLOOR ROOMS SCENE: the front buildings of the street with their facades taken off and the room of
 // every storey built by force (floors.js: floorSlots + placeFloorRoom, the same calls as buildMarket). Shows what
 // a blown-open tower holds and what all its rooms cost at once.
-// URL: towers=b1,b3,b5 (ids below), light=1 (the one small light of every room), struct=0 (rooms without the
+// URL: towers=b1,b3,b5 (ids below), peel=1 (layers peeled off in depth, room after room), light=1 (the one small light of every room), struct=0 (rooms without the
 // structure inside the walls), cut=1 (the wall of every storey cut in steps: room, room-side finish, structure,
 // inner leaf, skin, from left to right), plus the engine_entry parameters.
 // The log prints the storeys, the kinds and the cost.
@@ -66,7 +66,11 @@ export function buildFloorsScene(engine) {
   }
   linkSupports(all);
   const tDesc = performance.now();
-  const built = all.map((f) => placeFloorRoom(engine, f, { layer: facade, light, structure, walls: !cut }));
+  // peel=1: layers peeled off in depth, room after room: the whole room / without its own cards (the corridor shows)
+  // / without the corridor too (the room behind) / only the last layer (the bearing wall, the core)
+  const peel = params.get('peel') === '1';
+  const keep = (k) => (L) => { const n = L.piece.name || ''; if (k === 0) return true; if (/^estructura-/.test(n)) return true; if (k === 3) return false; if (/-trasera-/.test(n)) return true; if (k === 2) return false; return /-pasillo-/.test(n); };
+  const built = all.map((f, i) => placeFloorRoom(engine, f, { layer: facade, light, structure, walls: !cut, filter: peel ? keep(i % 4) : undefined }));
   if (cut) {
     // the wall in steps: the finish from 1/4 of the storey, the inner leaf from 1/2, the skin from 3/4
     for (const f of all) {

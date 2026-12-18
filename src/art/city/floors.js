@@ -11,8 +11,11 @@
 // rooms (80 .. 140), large rooms (150 .. 250), now and then one open floor - each of its own kind, and some are
 // HALLS two or three storeys high with a mezzanine (a deck on posts, its railing and a stair up from the hall
 // floor; on it a room of another kind). Between two rooms a partition painted on the cards (a doorway through it),
-// at the ends of the stretch the party wall (brick strips of its own); behind the back wall a corridor (a hall: a
-// fill of concrete), so a hole never shows the far rows. The core (stairs / lift) goes up every storey.
+// at the ends of the stretch the party wall (brick strips of its own, 'estructura-medianera-'). IN DEPTH, each at its
+// own z: the room, the corridor of the storey, the room behind (baked on one card: one room, two, or an entreplanta
+// of two half storeys) and last the load-bearing back wall ('estructura-muro-carga', and the core in front of it in
+// the core room: 'estructura-nucleo-'), so a hole shows rooms behind rooms and never the far rows. The core (stairs /
+// lift) goes up every storey.
 // Inside a room a wide kind is split into units (flats, hotel rooms ...) by partition walls painted on its cards.
 // Every card is named 'sala-<kind>-...': src/destruct/materials.js reads 'sala' as part of the building.
 //
@@ -26,9 +29,9 @@
 
 import { mix } from '../pix.js';
 import { PAL, GLOSS } from '../palette.js';
-import { M, LIGHT, GLOWS, Rng, dim, placePiece, hashStr } from './core.js';
+import { M, LIGHT, GLOWS, Rng, Slab, dim, placePiece, hashStr } from './core.js';
 import { ROOM_KIT } from './interiors.js';
-import { pillarsOf, placeFloorStructure, makeWallLeaf } from './structure.js';
+import { pillarsOf, placeFloorStructure, makeWallLeaf, makeStairCore, makeLiftShaft } from './structure.js';
 import { parallax } from '../../constants.js';
 
 const { Card, lit, sil, person, tubeLamp, bulb, poster, tiles, wisps, monitor, capsule, pack, cityScreen, tileTex, loose } = ROOM_KIT;
@@ -443,19 +446,73 @@ function corridor(mat, kind, w, h, v, doors) {
   return piece;
 }
 
-/** The fill behind it all: cast concrete, dark, w x h ('sala-hormigon-relleno'). Cached. */
-function fill(w, h) {
-  const key = 'relleno:' + w + ':' + h;
+// the kinds of the room behind the corridor, and of the half storeys of an entreplanta there
+const BACK_KINDS = ['vivienda', 'almacen', 'oficina', 'capsulas', 'cocina', 'servidores', 'abarrotada', 'hotel', 'vivienda', 'almacen'];
+const LOW_KINDS = ['capsulas', 'almacen', 'servidores', 'oficina'];
+
+/**
+ * The room behind the corridor, BAKED on one card (its wall, its things, what would be loose: all painted on it):
+ * one room, two side by side ('h') or two half storeys one over the other ('v', an entreplanta). Cached by size.
+ * @returns {{piece: Object, kinds: string[], split: string}}
+ */
+function backRoom(mat, w, h, v) {
+  const key = 'trasera:' + mat + ':' + w + ':' + h + ':' + v;
   if (cache.has(key)) return cache.get(key);
+  const rnd = new Rng(hashStr(key)), r = rnd.next();
+  const split = w >= 120 && r < 0.45 ? 'h' : h >= 70 && r < 0.75 ? 'v' : '';
+  const kinds = split === 'v' ? [pick(rnd, LOW_KINDS), pick(rnd, LOW_KINDS)] : [pick(rnd, BACK_KINDS), pick(rnd, BACK_KINDS)];
   const piece = ROOM_KIT.inRoom(h, () => {
-    const c = new Card('sala-hormigon-relleno', w, 60, { ceil: h - 2 });
-    c.s.rect(0, 0, c.b.w, c.b.h, lit(mix(PAL.concrete[0], PAL.coat[0], 0.6), 0.03, 0, 0.15));
-    c.s.noise(0, 0, c.b.w, c.b.h, [null, null, { sh: -0.3, atop: true }, { sh: 0.15, atop: true }], { scale: 14, seed: w * 7 + h });
-    for (let y = 18; y < h; y += 24) c.hl(0, y, w, { sh: -0.4, atop: true });
+    const c = new Card('sala-' + mat + '-trasera-' + kinds[0], w, 60, { ceil: h - 2 }), C = { bk: c, md: c, fr: c };
+    const wallC = LOOK[kinds[0]][0];
+    c.s.rect(0, 0, c.b.w, c.b.h, lit(mix(wallC, PAL.coat[0], 0.3), 0.1, 0, 0.25));
+    c.s.noise(0, 0, c.b.w, c.b.h, [null, null, { sh: -0.35, atop: true }, { sh: 0.2, atop: true }], { scale: 12, seed: rnd.int(1, 9999) });
+    const slab = lit(mix(PAL.concrete[1], PAL.coat[1], 0.4), 0.06, 2), part = lit(mix(wallC, PAL.coat[0], 0.5), 0.06, 1);
+    if (split === 'v') {
+      const hm = Math.round(h / 2);
+      atLevel(C, 0, hm - 6, () => PAINT[kinds[0]](C, 3, w - 3, hm - 4, rnd.fork('a'), glowOf(kinds[0])));
+      c.r(0, hm - 4, w, 4, slab).hl(0, hm - 4, w, { sh: -0.7, atop: true });
+      atLevel(C, hm, h - 2 - hm, () => PAINT[kinds[1]](C, 3, w - 3, h - hm, rnd.fork('b'), glowOf(kinds[1])));
+    } else if (split === 'h') {
+      const xm = Math.round(w * rnd.range(0.4, 0.6));
+      PAINT[kinds[0]](C, 3, xm - 4, h, rnd.fork('a'), glowOf(kinds[0]));
+      PAINT[kinds[1]](C, xm + 4, w - 3, h, rnd.fork('b'), glowOf(kinds[1]));
+      c.r(xm - 3, 0, 6, h, part).r(xm - 2, 0, 4, 60, lit(PAL.coat[0], 0.03, 1));          // the partition, its doorway
+    } else PAINT[kinds[0]](C, 3, w - 3, h, rnd, glowOf(kinds[0]));
+    c.r(0, h - 4, w, 4, slab).r(0, 0, w, 3, part);
     return c.done();
-  }).result;
-  cache.set(key, piece);
-  return piece;
+  }, { loose: false }).result;
+  const out = { piece, kinds, split };
+  cache.set(key, out);
+  return out;
+}
+
+/**
+ * The LAST layer of a storey: its load-bearing back wall, thick cast concrete with formwork joints and tie holes, a
+ * little wider and taller than the room so that neighbouring rooms close up ('estructura-muro-carga': src/destruct
+ * keeps the 'estructura-' pieces standing). Anchor bottom-left. Cached.
+ */
+function bearingWall(w, h) {
+  const key = 'carga:' + w + ':' + h;
+  if (cache.has(key)) return cache.get(key);
+  const W = w + 8, H = h + 6, b = new Slab('estructura-muro-carga', W, H), s = b.s, CO = PAL.concrete;
+  s.rect(0, 0, W, H, { c: mix(CO[1], PAL.coat[0], 0.35), h: 4, g: GLOSS.concrete, e: 0 });
+  s.noise(0, 0, W, H, [{ sh: -0.3, atop: true }, null, null, { sh: 0.2, atop: true }], { scale: 10, seed: w * 3 + h });
+  for (let y = 12; y < H; y += 24) s.hline(0, y, W, { sh: -0.6, atop: true });
+  for (let x = 20; x < W; x += 48) s.vline(x, 0, H, { sh: -0.5, atop: true });
+  for (let y = 6; y < H; y += 12) for (let x = 10; x < W; x += 24) s.px(x, y, { c: CO[0], h: 3, e: 0 });
+  const p = b.done();
+  cache.set(key, p);
+  return p;
+}
+
+/** The stair core or lift shaft of the stretch at the back of its room ('estructura-nucleo-<core>'). Cached. */
+function coreBack(core, w, h, v) {
+  const key = 'nucleo:' + core + ':' + w + ':' + h + ':' + v;
+  if (!cache.has(key)) {
+    const src = core === 'ascensor' ? makeLiftShaft(w, h, v) : makeStairCore(w, h);
+    cache.set(key, Object.assign(Object.create(Object.getPrototypeOf(src)), src, { name: 'estructura-nucleo-' + core }));
+  }
+  return cache.get(key);
 }
 
 /**
@@ -481,29 +538,44 @@ export function makeFloorRoom(kind, slot, seed = 1) {
   const mat = FLOOR_WALL[kind] || 'yeso', v = ((seed % 3) + 3) % 3;
   // the walls at the ends of the stretch: the party wall, solid brick, two strips running in depth (front and back) of
   // its own; a partition between two rooms is painted on the right room's cards (a doorway through it), no sprites
+  // in depth, behind the room (each at its own z): the corridor of the storey (doors along it), the room behind it
+  // (baked on one card: one room, two, or an entreplanta) and last the load-bearing back wall, thick ('estructura-');
+  // a hall or a light well has the bearing wall right behind it. The core room has its core in front of that wall.
+  const avail = Math.max(40, Math.min(120, Math.round(330 - zF - D)));
+  const deep = !plan && kind !== 'patio';
+  const zC = D + Math.max(18, Math.round(avail * 0.22)), zB = D + Math.round(avail * 0.75), zEnd = deep ? D + avail : D + Math.min(26, avail);
+  const back = [];
+  let behind = null;
+  if (deep) {
+    behind = backRoom(mat, W, H, v);
+    back.push({ piece: corridor(mat, kind, W, H, v, true), x: X0, y: Y0, zRel: zC }, { piece: behind.piece, x: X0, y: Y0, zRel: zB });
+  }
+  back.push({ piece: bearingWall(W, H), x: X0 - 4, y: Y0 - 3, zRel: zEnd });
+  if (slot.core && slot.coreX) back.push({ piece: coreBack(slot.core, slot.core === 'ascensor' ? 26 : 44, H, v), x: Math.round(slot.coreX[0]), y: Y0, zRel: zEnd - 4 });
+  // the party wall at the ends of the stretch: solid brick ('estructura-medianera-'), strips running in depth from the
+  // front to the room behind; a partition between two rooms is painted on the right room's cards (a doorway)
   const walls = [];
   for (const [end, x] of [[left, X0], [right, X0 + W]]) {
     if (end !== 'medianera' && end !== 'medianera-puerta') continue;
     const door = end === 'medianera-puerta';                           // a doorway into the next building: the front strip is a lintel
-    for (const z of [zs[2] - 2, D - 3]) walls.push({ piece: strip('ladrillo', 'sala-ladrillo-medianera', door && z < D - 3 ? H - 62 : H, v), x: x - 4, y: Y0 + (door && z < D - 3 ? 62 : 0), zRel: z });
+    for (const z of [zs[2] - 2, D - 3, ...(deep ? [zB - 4] : [])]) walls.push({ piece: strip('ladrillo', 'estructura-medianera-ladrillo', door && z === zs[2] - 2 ? H - 62 : H, v), x: x - 4, y: Y0 + (door && z === zs[2] - 2 ? 62 : 0), zRel: z });
   }
-  // behind the back wall one opaque piece more, so a hole in the back never shows the far rows: the corridor of the
-  // storey (doors along it), or for a hall the fill of cast concrete
-  const back = [{ piece: plan ? fill(W, H) : corridor(mat, kind, W, H, v, true), x: X0, y: Y0, zRel: D + 26 }];
   const decks = mz.map((m) => ({ x0: X0 + m.a, x1: X0 + m.b, y: Y0 + m.y }));
   return {
     layers: [...pieces.map((piece, i) => ({ piece, x: X0, y: Y0, zRel: zs[i] })), ...walls, ...back,
       ...things.map((q) => ({ piece: q.piece, x: X0 + q.x, y: Y0 + q.y, zRel: Math.max(1, zs[q.ci] - 2 * q.dd), loose: q.piece.loose }))],
     lights: [{ type: 'point', x: X0 + W / 2, y: Y0 + H - 12, zRel: Math.round(D * 0.4), color: LIGHT[lname] || LIGHT.warm, intensity: 0.7,
       radius: Math.max(80, W * 0.6), castShadow: false, tag: 'lamp' }],
-    planes: { grounds: [{ x0: X0, x1: X0 + W, z0: zF + 2, z1: zF + D + 26, y: Y0, tex: tileTex(ft, 3), tileW: 32, tileD: 32, gloss: 0.5, puddles: 0, seed: 9, tint: ftint.map((q) => q * 0.85), lit: false, reflective: false },
+    planes: { grounds: [{ x0: X0, x1: X0 + W, z0: zF + 2, z1: zF + (deep ? zB : zEnd), y: Y0, tex: tileTex(ft, 3), tileW: 32, tileD: 32, gloss: 0.5, puddles: 0, seed: 9, tint: ftint.map((q) => q * 0.85), lit: false, reflective: false },
       ...decks.map((d, i) => ({ x0: d.x0, x1: d.x1, z0: zF + zs[2], z1: zF + D, y: d.y, tex: tileTex(LOOK[mz[i].kind][1], 3), tileW: 32, tileD: 32, gloss: 0.4, puddles: 0, seed: 10 + i, tint: LOOK[mz[i].kind][2].map((q) => q * 0.8), lit: false, reflective: false }))], walls: [] },
     spots: spots.map((s) => ({ x: Math.round(X0 + s.x), y: Y0 + (s.y || 0), zRel: Math.round(D * (s.d || D_MD)), pose: s.pose })),
     // walk: the hall floor; levels: the decks of the mezzanines; stairs: from the hall floor up to each deck
+    // depths: the spaces one behind the other (the room, the corridor, the room behind)
     walk: { zRel: Math.round(D * 0.42), x0: X0 + 4, x1: X0 + W - 4, floorY: Y0,
+      depths: [{ zRel: Math.round(D * 0.42), kind: 'sala' }, ...(deep ? [{ zRel: Math.round((D + zC) / 2), kind: 'pasillo' }, { zRel: Math.round((zC + zB) / 2), kind: 'trasera', rooms: behind.split === 'h' ? 2 : 1, split: behind.split }] : [])],
       levels: decks.map((d) => ({ x0: d.x0 + 2, x1: d.x1 - 2, y: d.y, zRel: Math.round(D * 0.42) })),
       stairs: stairs.map((s) => ({ x0: X0 + s.x0, x1: X0 + s.x1, y0: Y0, y1: Y0 + s.y, zRel: zs[1] })) },
-    info: { kind, width: W, height: H, depth: D, storeys: slot.storeys || 1, size: slot.size || null },
+    info: { kind, width: W, height: H, depth: D, storeys: slot.storeys || 1, size: slot.size || null, back: behind ? { kinds: behind.kinds, split: behind.split } : null, last: zEnd },
   };
 }
 
@@ -511,7 +583,8 @@ export function makeFloorRoom(kind, slot, seed = 1) {
  * Build the room of one storey in the scene, on demand.
  * @param {Object} engine  the engine (or its scene)
  * @param {Object} slot  a record of floorSlots() (x0, x1, y0, y1, zFacade, depth, kind, seed)
- * @param {{layer?: Object, light?: boolean, structure?: boolean, walls?: boolean}} [o]  walls: false = the structure
+ * @param {{layer?: Object, light?: boolean, structure?: boolean, walls?: boolean, filter?: function(Object): boolean}} [o]
+ *        filter: which of room.layers to place (dev pages: peel layers off); walls: false = the structure
  *        without the two leaves of the wall;  layer: where the cards go (default the scene
  *        layer 'facade'); light: add the room's one small light (no shadow; default false: the cards glow by
  *        themselves); structure: false = without the structure inside the walls (structure.js)
@@ -524,7 +597,7 @@ export function placeFloorRoom(engine, slot, o = {}) {
   const room = makeFloorRoom(slot.kind, slot, slot.seed || 1);
   const p = parallax(layer.z), zF = slot.zFacade === undefined ? layer.z : slot.zFacade;
   const sprites = [];
-  for (const L of room.layers) {
+  for (const L of o.filter ? room.layers.filter(o.filter) : room.layers) {
     const r = placePiece(layer, L.piece, L.x * p, L.y * p, { dz: zF - layer.z + L.zRel, scale: p, lights: false });
     for (const s of r.sprites) { s.kitPiece = L.piece.name; if (L.loose) s.kitLoose = L.loose; }
     if (L.piece.bonds) for (const s of r.sprites) { s.kitBonds = L.piece.bonds; s.kitTrim = { x: 0, y: 0 }; }

@@ -1522,11 +1522,12 @@ function partyWalls(w, h, id = 'x') {
   }
   return WALLS.get(key);
 }
-/** The fill behind a room's back wall: dark cast concrete, w x h ('sala-hormigon-relleno'). Cached. */
+/** The last layer behind a shop: its load-bearing back wall, dark cast concrete, w x h ('estructura-muro-carga':
+ *  src/destruct keeps the 'estructura-' pieces standing). Cached. */
 function backFill(w, h) {
   const key = 'f' + w + ':' + h;
   if (!WALLS.has(key)) {
-    const b = new Slab('sala-hormigon-relleno', w, h);
+    const b = new Slab('estructura-muro-carga', w, h);
     b.s.rect(0, 0, w, h, { c: mix(PAL.concrete[0], PAL.coat[0], 0.6), h: 2, g: GLOSS.concrete, e: 0 });
     b.s.noise(0, 0, w, h, [null, null, { sh: -0.3, atop: true }, { sh: 0.15, atop: true }], { scale: 14, seed: w * 7 + h });
     for (let y = 20; y < h; y += 24) b.s.hline(0, y, w, { sh: -0.4, atop: true });
@@ -1582,10 +1583,11 @@ export function placeRoom(scene, layer, room, o = {}) {
 export const ROOM_KIT = {
   Card, lit, sil, person, stool, tubeLamp, bulb, poster, tiles, bottle, wisps, monitor, capsule, pack, cityScreen, tileTex,
   loose,
-  /** run fn with the cards in ROOM mode; returns { result, loose } (the loose things painted meanwhile) */
-  inRoom(h, fn) {
+  /** run fn with the cards in ROOM mode; returns { result, loose } (the loose things painted meanwhile).
+   *  o.loose false: the loose things are painted on the cards (a baked room) */
+  inRoom(h, fn, o = {}) {
     ROOM = { h };
-    LOOSE = [];
-    try { return { result: fn(), loose: LOOSE }; } finally { ROOM = null; LOOSE = null; }
+    LOOSE = o.loose === false ? null : [];
+    try { return { result: fn(), loose: LOOSE || [] }; } finally { ROOM = null; LOOSE = null; }
   },
 };
