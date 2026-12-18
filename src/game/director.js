@@ -193,7 +193,7 @@ export function createDirector(engine, o = {}) {
       // vertical: follow the ground, less while airborne; climbing or hanging (player.support) all of it, and more
       // of it the higher the player is (balconies, roofs: the frame must not lose them)
       const climbing = sub.support === 'hang' || sub.support === 'climb';
-      const yk = climbing ? 1 : lerp(sub.grounded ? T.yFollow : T.yFollowAir, 1, clamp((sub.y || 0) / 160, 0, 1));
+      const yk = climbing || (sub.y || 0) > 90 ? 1 : lerp(sub.grounded ? T.yFollow : T.yFollowAir, 1, clamp((sub.y || 0) / 160, 0, 1));
       S.y.target = T.y + sub.y * yk + (sub.sight ? clamp((sub.sight.y - sub.y - 40) * T.sightLeadY, -25, 45) : 0);
       S.roll.target = T.dutch * sub.facing + T.roll * vn;
       S.orbit.target = T.orbit * vn;

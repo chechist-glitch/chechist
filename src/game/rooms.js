@@ -252,6 +252,7 @@ export function createRooms(engine, o) {
     /** the slot whose door the player stands in (street side), or null */
     doorHere(player) {
       if (phase !== 'street' || !player.grounded) return null;
+      if (player.stairFoot || player.y > 2) return null;         // the foot of a fire escape, a walkway over a door
       return built.find((b) => Math.abs(player.x - doorOf(b)) < b.slot.doorW / 2 + 4) || null;
     },
     /** One step. Returns true while a transition drives the player (the controller must not run). */

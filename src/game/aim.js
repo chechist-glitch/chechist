@@ -82,7 +82,7 @@ export function createAim(game, o = {}) {
     point(x, y) { cx = x; cy = y; mode = 'mouse'; moved = 0; },
     /** One simulation step. */
     update(dt) {
-      const p = game.player, input = game.input, z = game.rooms ? game.rooms.z : 0;
+      const p = game.player, input = game.input, z = game.planeZ !== undefined ? game.planeZ : game.rooms ? game.rooms.z : 0;
       moved += dt;
       const st = input.stick;
       if (st && (st[0] || st[1])) { mode = 'pad'; moved = 0; }
