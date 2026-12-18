@@ -98,6 +98,8 @@ export function createPlayer(o) {
     free: false,
     /** jumps left in the air (the double jump) */
     airJumps: T.airJumps,
+    /** standing at the foot of a stair (W there walks up it: a shop door next to it should not take the W) */
+    stairFoot: false,
     _coyote: 0, _buffer: 0, _landT: 0, _jumpHeld: false, _regrab: 0, _lock: 0, _flipT: 0, _wjT: 0, _wallT: 0, _wallDir: 0,
     _wallSlide: 0, _slideT: 0, _rollT: 0, _sprintT: 0, _long: false, _hangT: 0, _shimmy: 0, _climbD: 0, _skid: false,
     _lastX: o.x || 0, _lastY: o.y || 0, _world: o.world,
@@ -231,6 +233,7 @@ export function createPlayer(o) {
     }
     p.vy = Math.max(p.vy, -T.maxFall);
     // ---- stairs: walked once boarded (holding up at the foot) or from above the street floor
+    p.stairFoot = p.grounded && atStairFoot(0);
     const stairs = p.y > W.floorY + 0.5 || (I.up && p.grounded && atStairFoot(axis));
     // ---- move
     const fallV = -p.vy, was = p.grounded;
@@ -396,6 +399,7 @@ export function createPlayer(o) {
   }
 
   function startHang(e) {
+    if (e.kind === 'bar') e.face = p.facing;
     hold = e; p.mode = 'hang'; p.vx = 0; p.vy = 0; p.grounded = false; p.crouching = false; p.airJumps = T.airJumps;
     p._hangT = 0; p._flipT = 0; p._long = false;
     placeHang();
@@ -404,7 +408,7 @@ export function createPlayer(o) {
   function placeHang() {
     const e = hold;
     p.y = e.y - HANG.y;
-    if (e.kind === 'corner') { p.x = e.x - e.dir * HANG.x; p.facing = e.dir; }
+    if (e.kind === 'corner') { p.x = e.x - e.dir * HANG.x; p.facing = e.dir; } else p.facing = e.face || p.facing;
   }
   /** the next bar above the hold within reach (a facade climbed floor by floor) */
   function barAbove(e) {
@@ -444,7 +448,7 @@ export function createPlayer(o) {
       if (c) {
         if (c !== e.src) hold = asBar(c, nx);
         p.x = nx; hold.x = nx; hold.top = topOfBar(hold.src, nx);
-        p.facing = Math.sign(I.axis); p._shimmy += T.shimmy * dt; moving = true;
+        hold.face = Math.sign(I.axis); p._shimmy += T.shimmy * dt; moving = true;
       }
     }
     placeHang();
@@ -453,6 +457,7 @@ export function createPlayer(o) {
   }
 
   function startHop(e) {
+    e.face = p.facing;
     hop = { e, y0: p.y, t: 0 };
     hold = null; p.mode = 'hang';
   }
@@ -460,6 +465,7 @@ export function createPlayer(o) {
     hop.t += dt;
     const u = Math.min(1, hop.t / T.hopTime), s = u * u * (3 - 2 * u);
     p.y = hop.y0 + (hop.e.y - HANG.y - hop.y0) * s;
+    p.facing = hop.e.face;
     setState('hang');
     p.anim = u < 0.55 ? { clip: 'mantle', frame: 1 } : { clip: 'hang', frame: 0 };
     if (u >= 1) { const e = hop.e; hop = null; startHang(e); }
@@ -471,7 +477,7 @@ export function createPlayer(o) {
   function startMantle(e, hrel) {
     let k = 0;
     while (k < MANTLE.h.length - 1 && MANTLE.h[k] > hrel + 4) k++;
-    hold = null; mant = { e, k, t: 0 };
+    hold = null; mant = { e, k, t: 0, face: e.kind === 'corner' ? e.dir : p.facing };
     p.mode = 'mantle'; p.vx = 0; p.vy = 0; p.grounded = false; p.crouching = false; p._flipT = 0; p._long = false;
     placeMantle();
     emit('grab', { x: p.x, y: e.y, kind: e.kind });
@@ -484,6 +490,7 @@ export function createPlayer(o) {
   function stepMantle(dt) {
     const e = mant.e;
     if (!holdValid(e)) { letGo(); return; }
+    p.facing = mant.face;
     mant.t += dt;
     if (mant.t >= T.mantleFrame) {
       mant.t -= T.mantleFrame; mant.k++;
@@ -528,7 +535,7 @@ export function createPlayer(o) {
   function startClimb(c) {
     const wb = wallBy(c);
     if (wb) p.facing = wb.dir;
-    hold = { kind: 'column', x: (c.x0 + c.x1) / 2, y: c.y1, z: c.z || 0, src: c, wall: wb };
+    hold = { kind: 'column', x: (c.x0 + c.x1) / 2, y: c.y1, z: c.z || 0, src: c, wall: wb, face: p.facing };
     p.mode = 'climb'; p.vx = 0; p.vy = 0; p.grounded = false; p.crouching = false; p._climbD = 0; p._flipT = 0; p._long = false;
     p.x = hold.x - p.facing * CLIMB.hx;
     p.y = Math.max(p.y, c.y0);
@@ -564,7 +571,8 @@ export function createPlayer(o) {
     }
     p._climbD += ny - p.y;
     p.y = ny;
-    if (!e.wall && I.axis !== 0) p.facing = Math.sign(I.axis);
+    if (!e.wall && I.axis !== 0) e.face = Math.sign(I.axis);
+    p.facing = e.face;
     p.x = e.x - p.facing * CLIMB.hx;
     setState('climb');
     const n = 6, f = Math.floor(p._climbD / CLIMB.cycle * n);
