@@ -133,7 +133,7 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 - el bloom es el de Vida, sin tocar;
 - la lente cuesta +1,5 ms de GPU a 1920×804.
 
-**Vida:**
+**Vida: HECHO y unido (2bd8662, 3311dae, 66bd08d y d4a4332). Los objetos de la acera de delante pasan a Suelo:**
 - Más claroscuro en la luz, sobre todo en los personajes.
 - Luces en la acera de delante, como si salieran de comercios fuera de cuadro, para que el primer plano no se vea
   apagado ni plano y tenga brillos que hagan bokeh.
@@ -154,7 +154,7 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 - Interiores en altura trabajados como niveles: pisos, áticos, azoteas, terrazas, balcones corridos, galerías, plazas en
   altura y escaleras interiores, con entradas claras marcadas en `buildMarket().entrances`.
 
-**Destrucción:**
+**Destrucción: HECHO y unido (ca0921a, ef3bb5a, a3d410e, 0723b4f y 6324d74), con plantas altas y su estructura, locales rotos desde fuera, cubitos limpios, poderes del tiempo, meteorito desde el fondo, imán con física, colores por poder, humo en vóxeles, coches que se despiezan, tiro curvo en 3D y primer plano rompible:**
 - LO MÁS URGENTE: enganchar las salas y la estructura de las plantas altas (`buildMarket().floors` y
   `placeFloorRoom`). Ahora no se crean nunca en el juego, así que al reventar una torre detrás no hay nada.
 - Los locales se rompen también desde fuera hasta quedar inutilizados, y los muros entre locales se rompen.
@@ -166,7 +166,7 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 - Poderes meteorológicos potentes.
 - Vehículos que se despiezan, con piezas por dentro (los de Vida).
 
-**Jugabilidad: bloque 1 hecho y unido (898da06 y c534a68):**
+**Jugabilidad: bloque 1 y cámara hechos y unidos (898da06, c534a68, ae72ebf, 3ec5d0e y b684a59). Modos fija, operador y a mano corriendo, cámara baja, ajustes para el menú, disparo curvo hacia la cámara, zoom hacia el personaje y guía láser:**
 - el fogonazo sale de la boca del arma hacia la mira;
 - la cámara está más cerca;
 - mira y menú nuevos;
@@ -188,8 +188,14 @@ Pendiente:
 - **Jugabilidad:** cámara más desde abajo, en contrapicado más marcado. Mecánica nueva: al apuntar por debajo del
   personaje, el tiro se curva hacia la cámara (z negativa), más cuanto más abajo, y las balas pasan silbando por el
   primer plano con estela, desenfoque y zumbido. Destrucción tiene que cubrir esas profundidades en su `hitTest`.
+  FALLO: el zoom no se acerca hacia el personaje. Además: una guía visible del arma al punto (haz fino de color por
+  arma), una luz en el punto de impacto, y que el personaje se vea más.
 - **Vida:** textura del suelo mucho mejor, luz de borde en todo lo que tiene volumen, y luz frontal sutil, por zonas y con
   tonos distintos. Los elementos del suelo pasan a la sesión nueva.
+- **Rendimiento y escalado (sesión nueva, `claude/azahar-rendimiento-*`): ES EL ÚLTIMO ENCARGO.** Escalado tipo DLSS
+  (lo mejor que haya en WebGL2), formato fijo 16:9 con resolución interna fija, pantalla completa, ventana libre y
+  optimización a tope. Mientras las demás trabajan, solo investiga y prepara prototipos aislados en su rama. La pasada
+  definitiva se hace sobre la principal cuando todo esté integrado.
 - **Suelo y primer plano (sesión nueva, `claude/azahar-suelo-*`):** muchos elementos en el suelo y en la acera de
   delante, en muchas capas, horneados para no bajar los fps.
 
