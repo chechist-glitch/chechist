@@ -447,10 +447,10 @@ export function buildMarket(engine) {
       const f = F(id), X0 = f.x0 + (f.x1 - f.x0) * a, X1 = f.x0 + (f.x1 - f.x0) * z;
       const gal = makeGallery(310 + i, { w: (X1 - X0) * pP, h: GAL_Y * pP });
       put(props, gal, X0, 0, { lights: strongest(gal, 1), dz: -6 });
-      const left = i !== 1, sx = left ? X0 - 70 / pP : X1;
-      put(props, makeMetalStair(320 + i, { h: GAL_Y * pP, w: 70, side: left ? 'right' : 'left' }), sx, 0, { lights: false, dz: -6 });
+      const left = i !== 1, stX = left ? X0 - 70 / pP : X1;
+      put(props, makeMetalStair(320 + i, { h: GAL_Y * pP, w: 70, side: left ? 'right' : 'left' }), stX, 0, { lights: false, dz: -6 });
       platforms.push({ kind: 'pasarela', x0: X0, x1: X1, y: GAL_Y, z: props.z - 6 });
-      climb.push({ kind: 'fireEscape', x0: sx, x1: sx + 70 / pP, y0: 0, y1: GAL_Y, z: props.z - 6 });
+      climb.push({ kind: 'fireEscape', x0: stX, x1: stX + 70 / pP, y0: 0, y1: GAL_Y, z: props.z - 6 });
       climb.push({ kind: 'ledge', x0: X0, x1: X1, y0: GAL_Y - 4, y1: GAL_Y, z: props.z - 6 });
       if (kind) { const st = makeFoodStall(330 + i, { kind, w: 96 }); put(props, st, X0 + (X1 - X0) * sx, GAL_Y, { lights: strongest(st, 1), dz: -10 }); }
     });
