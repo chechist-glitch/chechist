@@ -43,7 +43,7 @@ import { attachDestruction } from '../destruct/game.js';
 import { attachPowers } from '../destruct/powers.js';
 import { attachPhysicalWeapons } from '../game/physical.js';
 import { attachDress } from '../life/dress.js';
-import { createLoader } from '../ui/loader.js';
+import { createLoader, IN_LOADER_WORKER, runLoaderScene } from '../ui/loader.js';
 
 /** Weapon picks of the recorded scripts: [time, arsenal id]. */
 export const PICKS = {
@@ -272,4 +272,5 @@ async function demoLoad(loader, spec) {
   }
 }
 
-main();
+// the same bundle runs again as the loading screen's worker (src/ui/loader.js): there it only draws the screen
+if (IN_LOADER_WORKER) runLoaderScene(self); else main();
