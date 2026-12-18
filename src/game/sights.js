@@ -190,14 +190,15 @@ export function createSights(game, o = {}) {
         if (n) { const a = proj(n.X0, n.Y1, n.z), b = proj(n.X1, n.Y0, n.z); c.neon = [a[0], a[1], b[0], b[1]]; } else c.neon = null;
       }
       if (id === 'sierra' && p.aimAng !== null && p.aimAng !== undefined) {
-        // the disc's path (physical.js: 640 px/s, gravity 260, bounces off the street at y 10)
+        // the disc's path (physical.js: 640 px/s, gravity 260, bounces in saw.box(): the street's or the room's)
         c.path.length = 0;
-        let x = m[0], y = Math.max(14, m[1]), vx = Math.cos(p.aimAng) * 640, vy = Math.sin(p.aimAng) * 640 + 60;
+        const B = entry.box ? entry.box() : { floor: 10, ceil: 270, vk: 1 };
+        let x = m[0], y = Math.max(B.floor + 4, m[1]), vx = Math.cos(p.aimAng) * 640 * B.vk, vy = Math.sin(p.aimAng) * 640 + 60;
         for (let i = 0; i < 48; i++) {
           const h = 1 / 40;
           vy -= 260 * h; x += vx * h; y += vy * h;
-          if (y < 10) { y = 10; vy = Math.abs(vy) * 0.85 + 140; }
-          if (y > 270) { y = 270; vy = -Math.abs(vy); }
+          if (y < B.floor) { y = B.floor; vy = Math.abs(vy) * 0.85 + 140; }
+          if (y > B.ceil) { y = B.ceil; vy = -Math.abs(vy); }
           c.path.push(proj(x, y, z));
         }
       }

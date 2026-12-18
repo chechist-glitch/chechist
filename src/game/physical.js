@@ -339,12 +339,14 @@ export function attachPhysicalWeapons(engine, game, bridge) {
   const Dk = { on: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, t: 0, rot: 0 };
   const saw = {
     id: 'sierra', key: null, name: 'SIERRA', glyph: '鋸',
+    /** its box: the street (pavement to y 270), or the room (its floor to a low ceiling); vk scales its speed
+     *  (sights.js draws the path with it) */
+    box() { const room = inside(), fl = room ? (P.world.floorY || 0) : 0; return { floor: fl + 10, ceil: room ? fl + ROOM.ceil : 270, vk: room ? ROOM.reach ** 0.5 : 1 }; },
     fire(c) {
       if (Dk.on) return;
-      // its box: the street (pavement to y 270, z -14..34), or the room (its floor to a low ceiling, its own depth)
-      const room = inside(), fl = room ? (P.world.floorY || 0) : 0;
-      Object.assign(Dk, { floor: fl + 10, ceil: room ? fl + ROOM.ceil : 270, zLo: room ? c.z - 14 : -14, zHi: room ? c.z + 24 : 34 });
-      Object.assign(Dk, { on: true, x: c.x + c.facing * 8, y: Math.max(Dk.floor + 4, c.y), z: c.z - 2, vx: c.aim[0] * 640 * R() ** 0.5, vy: c.aim[1] * 640 + 60, vz: 110 * (room ? 0.5 : 1), t: 0 });
+      const room = inside(), B = saw.box();
+      Object.assign(Dk, { floor: B.floor, ceil: B.ceil, zLo: room ? c.z - 14 : -14, zHi: room ? c.z + 24 : 34 });   // and its depth
+      Object.assign(Dk, { on: true, x: c.x + c.facing * 8, y: Math.max(B.floor + 4, c.y), z: c.z - 2, vx: c.aim[0] * 640 * B.vk, vy: c.aim[1] * 640 + 60, vz: 110 * (room ? 0.5 : 1), t: 0 });
       game.cameraHit({ shake: 0.15, zoom: 0.02 });
     },
     update(dt) {
