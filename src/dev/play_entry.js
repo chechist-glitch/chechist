@@ -34,6 +34,7 @@ import { makeCrates, makePallet } from '../art/city/props.js';
 import { attachDestruction } from '../destruct/game.js';
 import { attachPowers } from '../destruct/powers.js';
 import { attachPhysicalWeapons } from '../game/physical.js';
+import { attachDress } from '../life/dress.js';
 
 /** Weapon picks of the recorded scripts: [time, arsenal id]. */
 export const PICKS = {
@@ -134,6 +135,7 @@ function main() {
   const powers = attachPowers(engine, game, destruct, { keys: false, hud: false });
   powers.list.forEach((pw, i) => game.arsenal.register({ id: 'poder' + (i + 1), key: pw.key, name: pw.name, glyph: pw.glyph, fire: () => powers.use(i + 1) }));
   const gear = attachPhysicalWeapons(engine, game, destruct);   // 7 harpoon, 8 magnet, 9 hammer, 0 wave, (wheel) saw
+  const dress = attachDress(engine, game, { streetRooms: info.rooms });   // the rooms dressed: things, life, light (src/life/dress.js)
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
   if (script && PICKS[script]) {
@@ -157,7 +159,7 @@ function main() {
   window.addEventListener('resize', layout);
 
   window.__azahar = {
-    engine, game, info, destruct, powers, gear,
+    engine, game, info, destruct, powers, gear, dress,
     /** draw calls / lonchas / CPU ms the player (puppet + shots + fill light) adds to the current frame */
     cost() {
       game.draw();
