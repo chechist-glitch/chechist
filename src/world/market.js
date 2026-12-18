@@ -200,8 +200,8 @@ export function buildMarket(engine, o = {}) {
 }
 
 /** Where each step of the build starts, as a share of its time (measured on a desktop): the progress of marketSteps. */
-const STEP_AT = [['far', 0], ['back', 0.093], ['front', 0.311], ['closer', 0.698], ['bridges', 0.73], ['plaza', 0.737], ['roofs', 0.749],
-  ['stalls', 0.755], ['kerb', 0.764], ['atlas', 0.779], ['steam', 0.999], ['end', 1]];
+const STEP_AT = [['far', 0], ['back', 0.157], ['front', 0.318], ['closer', 0.69], ['bridges', 0.709], ['plaza', 0.714], ['roofs', 0.721],
+  ['stalls', 0.727], ['kerb', 0.733], ['atlas', 0.744], ['steam', 0.999], ['end', 1]];
 
 /** buildMarket one step at a time: yields [p 0..1, step] between the steps and returns what buildMarket returns. */
 export function* marketSteps(engine) {

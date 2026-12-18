@@ -117,11 +117,12 @@ async function main() {
   const num = (k, d) => (params.has(k) && isFinite(Number(params.get(k))) ? Number(params.get(k)) : d);
   document.body.style.cssText = 'margin:0;background:#000;overflow:hidden;';
   // ---- the loading screen (src/ui/loader.js): the load runs in steps, the screen draws and plays in between; the
-  //      shares of the bar follow the times measured on a desktop (the street ~80 %, warming the GPU ~15 %)
+  //      shares of the bar follow the times measured on a desktop (the street ~82 %, the game ~11 %, the GPU ~6 %)
   const lp = params.get('loader') || '';
   const loader = params.get('manual') !== '1' && lp !== '0' ? createLoader({ worker: lp !== 'page', debug: params.get('loaderDebug') === '1' }) : null;
   if (loader && lp.startsWith('demo')) return demoLoad(loader, lp);
-  const at = async (p, step) => { if (loader) { loader.progress(p, step); await loader.breathe(); } };
+  const stamps = params.get('loaderDebug') === '1' ? (window.__steps = []) : null;    // [ms, p, step] of every step
+  const at = async (p, step) => { if (stamps) stamps.push([performance.now(), p, step]); if (loader) { loader.progress(p, step); await loader.breathe(); } };
   if (loader) await loader.ready;
   try { await load(params, num, loader, at); } catch (e) { if (loader) loader.remove(); throw e; }
 }
@@ -143,7 +144,7 @@ async function load(params, num, loader, at) {
   for (const it = marketSteps(engine); ;) {
     const r = it.next();
     if (r.done) { info = r.value; break; }
-    await at(0.003 + 0.797 * r.value[0], r.value[1]);
+    await at(0.003 + 0.824 * r.value[0], r.value[1]);
   }
   const scene = engine.scene;
 
@@ -178,7 +179,7 @@ async function load(params, num, loader, at) {
     for (const kv of (params.get(k) || '').split(',')) { const [a, b] = kv.split(':'); if (a && b !== undefined && isFinite(+b)) T[a] = +b; }
     return T;
   };
-  await at(0.8, 'game');
+  await at(0.828, 'game');
   const game = createGame(engine, {
     tune: { camera: tuneOf('cam'), player: tuneOf('pl'), weapon: tuneOf('gun') },
     hud: params.get('ui') === '0' ? false : undefined,
@@ -188,10 +189,10 @@ async function load(params, num, loader, at) {
     roomTune: { streetLights: num('roomLights', 2), streetShadows: params.get('roomShadows') === '1' },
     bounds: { x0: x0 + 200, x1: x1 - 200 },
   });
-  await at(0.818, 'destruct');
+  await at(0.871, 'destruct');
   const destruct = attachDestruction(engine, game);     // the street breaks (bullets, grenades, explosions)
   // the powers register themselves in the arsenal (1..6; their own picker, keys and HUD stay off)
-  await at(0.835, 'powers');
+  await at(0.911, 'powers');
   if (!game.arsenal) throw new Error('play: the game has no arsenal');
   const powers = attachPowers(engine, game, destruct, { arsenal: true });
   const gear = attachPhysicalWeapons(engine, game, destruct);   // 7 harpoon, 8 magnet, 9 hammer; wave and saw on the wheel
@@ -215,7 +216,7 @@ async function load(params, num, loader, at) {
       fuse: tf + 0.6, contact: true, energy: destruct.grenade.energy, radius: destruct.grenade.radius });
     game.cameraHit({ shake: 0.06, zoom: 0.01 });
   };
-  await at(0.836, 'dress');
+  await at(0.912, 'dress');
   const dress = attachDress(engine, game);      // the rooms dressed: things, life, light (src/life/dress.js)
   // the options menu (src/ui/options.js): the saved settings apply now, before the GPU warm-up; Esc once the game runs
   // (options=0: none; manual=1: the saved settings are not read, the captures stay the same)
@@ -266,7 +267,7 @@ async function load(params, num, loader, at) {
     // moves on between them
     const d = game.director, B = d.bounds, x0 = B ? B.x0 : game.player.x - 600, x1 = B ? B.x1 : game.player.x + 600;
     for (let x = x0; x <= x1 + 319; x += 320) {
-      await at(0.848 + 0.15 * (x - x0) / (x1 - x0 + 320), 'warm');
+      await at(0.938 + 0.06 * (x - x0) / (x1 - x0 + 320), 'warm');
       d.bounds = { x0: Math.min(x, x1), x1: Math.min(x, x1) };
       game.warm();
     }
