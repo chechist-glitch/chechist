@@ -98,17 +98,22 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
   que SwiftShader y tiene los mismos límites que un navegador. Sin `--gpu` sigue usando SwiftShader.
 - **Jugabilidad:** fogonazo mucho más bestia con luz fuerte que proyecte sombras y dé especulares, y el fallo del
   círculo oscuro en el centro al disparar.
-- **Destrucción**, por este orden:
-  1. romper las cosas dentro de los locales (cada objeto con su física);
-  2. cráteres en el suelo;
-  3. seis poderes más;
-  4. volutas en lo alto de la columna de humo (ahora arriba parece un velo).
+- **Destrucción:** HECHO y unido:
+  - destrucción dentro de los locales: cada cosa de la sala es un cuerpo propio, con cupo propio y disparos a las
+    paredes;
+  - cráteres quemados con el borde roto;
+  - cuatro poderes nuevos en el arsenal;
+  - luces con `lookFree`;
+  - alturas ajustadas al personaje de 58 px.
+  Queda pendiente: volutas en lo alto de la columna de humo (ahora arriba parece un velo).
+- **Movimiento:** HECHO y unido: el muñeco dinámico (`src/art/player/puppet.js`, redibujado cada fotograma desde un
+  esqueleto con muelles). `game.js` carga ahora `puppet.js` y `avatar.js` queda sin uso. Rinde 90 fps en vivo a
+  1920×804.
 - **Jugabilidad:** quitar el bloqueo de las armas dentro de los locales (cuando Destrucción lo tenga) y enganchar
   el brazo al personaje nuevo de Movimiento.
-- **Movimiento:** muñeco dinámico redibujado cada fotograma desde un esqueleto con muelles: abrigo, bufanda, pelo y
-  antena con física, inclinación y peso, pies y brazo por IK, y, si queda presupuesto, ragdoll con las explosiones.
-- **Jugabilidad y Destrucción:** marcar sus luces de fogonazo y explosión con `lookFree`, para que no les afecte el
-  alcance corto de la luz nueva de Vida y destaquen.
+- **Jugabilidad:** fogonazo nuevo (2852325) y arreglo del menú (01213ab), ya en su rama y sin unir. Al unirlo,
+  ojo: su fogonazo puede depender de `avatar.js`, que ya no se usa. La boca del arma la da ahora el esqueleto del
+  muñeco (8451536 de Movimiento). Además tiene que marcar el fogonazo y el impacto con `lookFree`.
 - **Pantalla de carga:** HECHA y unida (Carga, 572fcd0). Es una ciudad de neón en 3D con paralaje que gana calidad con
   el porcentaje, con carga por pasos y progreso real, y juego con el ratón (`src/ui/loader.js`, con cambios mínimos en
   `market.js` y `atlas.js`). Se dibuja en un worker. Parámetros: `loader=0` sin pantalla, `loader=page` en la propia
