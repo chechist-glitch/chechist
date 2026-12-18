@@ -46,7 +46,7 @@ export const WEAPON_TUNING = {
   flameTime: 0.075, flameScale: 1,
   // the shot light: peak intensity, radius, how long it lasts (s), source size (px: small = hard shadows), how far
   // ahead of the muzzle and how far in front of the shooter's plane it stands (px), specular gain
-  flashIntensity: 5, flashRadius: 380, flashTime: 0.06, flashSize: 1.2, flashOut: 10, flashFront: 34, flashSpec: 1.6,
+  flashIntensity: 5, flashRadius: 380, flashTime: 0.06, flashSize: 1.2, flashOut: 10, flashFront: 34, flashSpec: 2.2,
   // the rim light on the shooter: intensity, radius, depth behind the shooter's plane
   rimIntensity: 2.4, rimRadius: 70, rimBack: 10,
   // particles per shot: sparks, smoke ring puffs; barrel smoke: heat a shot adds, how fast it cools (per s)
