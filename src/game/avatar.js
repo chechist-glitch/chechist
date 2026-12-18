@@ -6,8 +6,11 @@
 //
 // Render interpolation: update() (every simulation step) decides the frame and where the puppet IS; place(alpha)
 // (every drawn frame) puts the sprites between where it was one step ago (snapshot()) and where it is now.
+//
+// FREE AIM (aim.js): while the arms are up and the player has an aim angle (player.aimLocal, up +, relative to the
+// facing), the aiming arms and the gun turn about the SHOULDER to point at the sight; muzzle() follows them.
 
-import { makePlayerSheet } from '../art/player/character.js';
+import { makePlayerSheet, AIM_PARTS } from '../art/player/character.js';
 import { CAM_D } from '../constants.js';
 
 /**
@@ -23,7 +26,12 @@ export function createAvatar(engine, o = {}) {
   // silhouette off the busy street without flattening the neon lighting
   const fill = engine.scene.addLight({ type: 'point', color: [0.62, 0.74, 1.0], intensity: o.fill === undefined ? 0.75 : o.fill, radius: 95, size: 10, castShadow: false, rim: 1.6 });
   fill._noDim = true;
-  const cur = { x: 0, y: 0, z: o.z || 0 }, prev = { ...cur };
+  const cur = { x: 0, y: 0, z: o.z || 0, aim: null }, prev = { ...cur };
+  const aimIdx = sheet.parts.map((n, k) => (AIM_PARTS.includes(n) ? k : -1)).filter((k) => k >= 0);
+  // the shoulder in feet space (facing right) of the current frame: the gun of the aiming pose sits 30.1 px along
+  // the arm from it (character.js skeleton: wrist = shoulder + (15.5, -3.2), muzzle = wrist + (14.6, 2.3))
+  const SH_TO_MUZZLE = [30.1, -0.9];
+  const shoulderLocal = () => { const m = sheet.muzzle(av.clip, av.frame, true); return [m[0] - SH_TO_MUZZLE[0], m[1] - SH_TO_MUZZLE[1]]; };
   const av = {
     fill,
     /** where the fill light sits: depth in front of the puppet's plane (world px; rooms.js brings it closer inside) */
@@ -51,6 +59,7 @@ export function createAvatar(engine, o = {}) {
       av.clip = clip; av.frame = i; av.aim = p.aim < p.tune.aimHold;
       const flip = p.facing < 0;
       cur.x = p.x; cur.y = p.y; cur.facing = p.facing;
+      cur.aim = av.aim && p.aimLocal !== null && p.aimLocal !== undefined ? p.aimLocal : null;
       for (let k = 0; k < sprites.length; k++) {
         const s = sprites[k];
         s.frame = sheet.frame(sheet.parts[k], clip, i, av.aim);
@@ -68,12 +77,31 @@ export function createAvatar(engine, o = {}) {
       layer.z = z;
       const pz = CAM_D / (CAM_D + z);
       fill.x = x - (cur.facing || 1) * 26; fill.y = y + 58; fill.z = z + av.fillDz;
-      for (const s of sprites) { s.x = x * pz; s.y = y * pz; s.scale = av.scale * pz; }   // world px of its plane
+      for (const s of sprites) { s.x = x * pz; s.y = y * pz; s.scale = av.scale * pz; s.ax = undefined; s.ay = undefined; s.rot = 0; }   // world px of its plane
+      // free aim: the arms and the gun turn about the shoulder (the sprite's anchor moved there)
+      if (cur.aim !== null) {
+        const sh = shoulderLocal(), f = cur.facing || 1;
+        for (const k of aimIdx) {
+          const s = sprites[k], fr = s.tex.frames ? s.tex.frames[s.frame] : null;
+          if (!fr) continue;
+          s.ax = (fr.ax || 0) + sh[0]; s.ay = (fr.ay || 0) + sh[1];
+          s.x = (x + sh[0] * f * av.scale) * pz; s.y = (y + sh[1] * av.scale) * pz;
+          s.rot = f > 0 ? cur.aim : -cur.aim;               // (the engine turns a sprite counterclockwise for +rot)
+        }
+      }
     },
     /** World point of the muzzle (plane coordinates) for the current frame. */
     muzzle(p) {
-      const m = sheet.muzzle(av.clip, av.frame, true);
-      return [p.x + m[0] * p.facing * av.scale, p.y + m[1] * av.scale];
+      const m = sheet.muzzle(av.clip, av.frame, true), a = p.aimLocal;
+      if (a === null || a === undefined) return [p.x + m[0] * p.facing * av.scale, p.y + m[1] * av.scale];
+      const sh = shoulderLocal(), c = Math.cos(a), s = Math.sin(a);
+      const vx = SH_TO_MUZZLE[0], vy = SH_TO_MUZZLE[1];
+      return [p.x + (sh[0] + c * vx - s * vy) * p.facing * av.scale, p.y + (sh[1] + s * vx + c * vy) * av.scale];
+    },
+    /** World point of the shoulder (the pivot of the free aim) for the current frame. */
+    shoulder(p) {
+      const sh = shoulderLocal();
+      return [p.x + sh[0] * p.facing * av.scale, p.y + sh[1] * av.scale];
     },
     visible: true,
   };

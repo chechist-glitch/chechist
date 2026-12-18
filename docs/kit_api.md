@@ -153,8 +153,8 @@ cached and shared (3 variants), so many storeys share textures (destruct copies 
 
 ## 9. Structure inside the walls and foundations (src/art/city/structure.js)
 The bones of every storey, hidden in the thickness of the wall (between the facade face and the room's front card,
-dz 4 .. 23 behind `zFacade`), built lazily WITH the floor room: `placeFloorRoom` returns `structure`
-(`{ sprites, pieces, parts, remove() }`; `placeFloorStructure(engine, floor)` builds it alone). Flat slabs with
+dz 26 .. 44 behind `zFacade`), built lazily WITH the floor room: `placeFloorRoom` returns `structure`
+(`{ sprites, pieces, parts, remove() }`; `placeFloorStructure(engine, floor)` builds it alone; depths in WALL_DZ). Flat slabs with
 integer levels; the pieces of a stretch are cached by size and shared by its storeys.
 - Piece names (for the materials of src/destruct): `estructura-pilar-*` (rusty I columns seen web-on, rivets),
   `estructura-viga-*` (I beam under every ceiling), `estructura-forjado-*` (broken slab edge with rebar ends),
@@ -174,9 +174,10 @@ integer levels; the pieces of a stretch are cached by size and shared by its sto
 For breaking walls brick by brick: every wall is a stack of layers at their own z, with air between them, and every
 wall area knows where its joints are.
 - Layers of a storey, front to back (px behind `zFacade`, `WALL_DZ` in structure.js): the SKIN = the facade of the
-  street (placed at load; its window cards sit at 8 / 10) -> the INNER LEAF `muro-bloque|ladrillo|panel-*` at 12 ->
-  the structure 14 .. 32 -> the ROOM-SIDE FINISH `muro-yeso|papel-*` at 35 -> the room (front card at 40 and
-  deeper). The two leaves come with the structure (`placeFloorRoom` / `placeFloorStructure`; `{ walls: false }`
+  street (placed at load; its window rooms sit at 8 and 20 on the towers, 10 on the plinths) -> the INNER LEAF
+  `muro-bloque|ladrillo|panel-*` at 24 -> the structure 26 .. 44 -> the ROOM-SIDE FINISH `muro-yeso|papel-*` at 47 ->
+  the room (front card at 52 and deeper). An opened storey hides the back walls of its own tower windows behind
+  its inner leaf (the furniture stays in front). The two leaves come with the structure (`placeFloorRoom` / `placeFloorStructure`; `{ walls: false }`
   leaves them out); their kinds are in the floor record: `floor.wall = { skin, inner, finish }`.
 - BOND = the joint map of a wall area, as a rule: `{ kind, x, y, w, h, bw, bh, offset, ox, oy, mortar, joint }`.
   kind: ladrillo, bloque, azulejo, chapa, panel, vidrio, papel, enfoscado (no units). x y w h: the area in slab
@@ -195,3 +196,71 @@ wall area knows where its joints are.
   panel / loggia (panel 40..56 x 37, every other course shifted half a panel).
 - Test page: `src/dev/floors_entry.js?cut=1` cuts the wall of every storey in steps (room, finish, structure,
   inner leaf, skin).
+
+## 11. Volume of the towers and the second level (towers.js, attachments.js, market.js)
+Everything that stands proud of a wall is its own slab at its own depth, with air between (no fake relief):
+- Shaft segments (`VOL_DZ` in towers.js, world px in front of the wall face, before the exploded drawing): a grid of
+  fins between the bays and ledges at every floor (`torre-reticula`, -8), the cornice (`torre-cornisa`, -13), a
+  drainpipe standing off (`torre-bajante`, -5), a module standing out over one column of bays for a run of floors
+  with the wall's windows sunk behind it (`torre-modulo`, -20), balconies on another column (-28), AC units on
+  brackets (-14); banderolas now stand 34 .. 56 px off the wall. Lit windows show their room in two layers: the
+  furniture and people (`torre-salas`, 8) and the back wall (`torre-salas-fondo`, 20).
+- `makeGallery(seed, { w, h })`: a gallery on posts with its deck at h, the railing standing off in front, a festoon;
+  `makeMetalStair(seed, { w, h, side })`: a metal stair from the street to a landing at h.
+- market.js: galleries at the first floor of b0, b3 and b5 with their stairs and a stall up there; a rooftop set
+  on every front tower (antennas, tanks, AC cages, beacons, a billboard now and then); laundry lines and cables
+  between the shafts at 470, 820 and 1150; the shafts carry more signs and screens (signs 3, ads 0.9).
+- For the climber (src/game), `buildMarket()` returns, in world px:
+  - `climb: [{ kind, x0, x1, y0, y1, z }]`, what can be grabbed or climbed: `ledge` (the floor line of every upper
+    storey, 74 px apart, and the edge of every gallery deck at 104), `fireEscape` (the metal stairs from the street
+    to the galleries, the fire escapes of the shafts), `pipe` (the drainpipe of every shaft segment). The galleries
+    are within reach from the street: their edge is 104 px up (a grab reaches ~110 above the feet).
+  - `platforms: [{ kind, x0, x1, y, z }]`, what can be stood on: `pasarela` (the gallery decks, y 104) and `balcon`
+    (the balconies of the shafts).
+  - `makeShaft(...).info.climb / .platforms` carry the same in shaft texels (x from its left, y up from its bottom).
+
+## 12. Verticality: the elevated plaza, the motorway and the climbing route (plaza.js, market.js)
+- Kit (src/art/city/plaza.js): `makeDeckEdge` (lit front beam of a raised deck), `makeFountain` (basin and lit
+  sculpture, steam fx), `makeMotorwaySpan` (girder, jersey barrier, lamps, a green 出口 sign now and then; 512 px
+  spans reused, so they batch), `makePier` (concrete pier with cap and posters).
+- The PLAZA (`buildMarket(...).plaza = { x0, x1, y: 320, z0, z1, stairs, spots }`): a wet deck with puddles (a real
+  ground plane at y 320, z -6 .. 37) in front of b3 .. b5, its lit edge and glass railing on the play layer, a
+  fountain, trees, benches, vending machines, a fruit stall, planters, lamp posts and festoons on the props layer,
+  two giant panels on the facades behind; three flights of metal stairs from the street at its left end. `spots`:
+  where to put people (Vida).
+- The MOTORWAY: a deck at y 520, z -66 .. -22 across the whole street (x -1600 .. 3600), its girder on the 'near'
+  layer, three piers (at x -520, the alley, 2700). Lanes for the traffic (Vida):
+  `buildMarket(...).lanes.motorway = [{ z: -56, y: 520, x0, x1, dir: 1 }, { z: -32, y: 520, x0, x1, dir: -1 }]`.
+- The CLIMBING ROUTE up b5: from the gallery (y 104) to y ~1340, one hold every storey (74 px), alternating sides
+  (74 px apart): a balcony (`platforms` kind 'balcon'), an AC unit on its brackets ('aire') or a short fire escape
+  (`climb` 'fireEscape' + `platforms` 'escalera'), at z = facade - 18; the plaza is one of the steps. Laundry lines
+  between some of them.
+- In `climb` / `platforms` (section 11): the plaza deck ('plaza', y 320, z 0) and its edge ('ledge'), its stairs
+  ('fireEscape', 0 .. 320), and every hold of the route.
+
+## 13. Depth for a far camera (market.js)
+- Background rows, far to near (unlit, every card baked and hazed by distance): wall5000, row3400 (new), row2200,
+  row1400 (new), row900, row560 (new), row2 (340, kit buildings with shafts baked, two more at the ends) — seven
+  planes with their own parallax behind the street. Every row now covers about u -1800 .. 2300 (layer px), i.e. the
+  frame of a camera at zoom 0.42 anywhere in x 300 .. 1300.
+- The front row does not end at the frame: five more kit buildings with shafts at both ends, each baked into one
+  pixel-volume card on the facade layer (no lights, no rooms, no floors / climb data); the road, sidewalk, near
+  pavement and kerb run from x -3072 to 5120.
+- Layer 'span' (z -100, in front of the street): two enclosed walkways crossing the frame high up (y 760, 1080) and
+  five cable bundles with festoons (y 420 .. 620).
+
+## 14. Loose things, room materials and connected buildings (interiors.js, floors.js, market.js)
+- LOOSE THINGS: every thing that can fall or break on its own is its own piece in the room's layers (`layer.loose =
+  piece.loose = { material, breaks }`), named `sala-<material>-<thing>`; materials (LOOSE_MATERIALS): vidrio,
+  ceramica, madera, papel, pantalla (break) and metal, plastico, tela (do not: a wrench falls whole). Today:
+  botella, taburete, bombilla, fluorescente, cartel, monitor (all rooms, through the painters), producto (a third of
+  the super's stock), caja-registradora, maceta, cestas, tele, portatil, movil, bote; in the storeys caja, tele,
+  monitor, maceta, herramienta, olla. Each sits 2 .. 4 px in front of its card. `loose(card, material, thing, x, y,
+  w, h, paint)` (interiors.js, also in ROOM_KIT) adds more; Vida names what it adds the same way.
+- ROOM CARDS by material: `sala-<material>-<card>` (shop rooms: ceramica, hormigon, madera, yeso, plastico by kind;
+  storeys: `sala-<material>-pared-<kind>` for the back wall, `-<kind>-medio`, `-<kind>-frente`).
+- CONNECTED: every stretch of every building has a vertical core (stairs or a lift, `floor.core`, x range
+  `floor.coreX`) on every storey, and every partition of a storey has a doorway. `buildMarket(...).cores = [{ id,
+  building, kind, x0, x1, y0, y1, z, floors }]`: one per stretch, from its lowest storey to its top; the plinths'
+  go down to the street (y0 0), so every building can be walked into and up (a shaft's core starts on its lowest
+  storey, over the plinth's top one).

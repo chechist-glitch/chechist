@@ -126,10 +126,11 @@ agujero en esa planta). El kit está en `src/art/city/floors.js`.
 - Cada planta tiene el muro en capas separadas, cada una a su Z (px detrás de `zFacade`, `WALL_DZ` en
   `src/art/city/structure.js`):
   1. la piel exterior, que es la fachada de la calle, puesta al cargar;
-  2. la hoja interior (`muro-bloque-…`, `muro-ladrillo-…` o `muro-panel-…`) a 12;
-  3. la estructura, de 14 a 32;
-  4. el acabado del lado de la sala (`muro-yeso-…` o `muro-papel-…`) a 35;
-  5. la sala, de 40 hacia dentro.
+  2. la hoja interior (`muro-bloque-…`, `muro-ladrillo-…` o `muro-panel-…`) a 24, detrás de las salitas
+     pintadas de las ventanas (8 y 20 en las torres, 10 en las bases);
+  3. la estructura, de 26 a 44;
+  4. el acabado del lado de la sala (`muro-yeso-…` o `muro-papel-…`) a 47;
+  5. la sala, de 52 hacia dentro.
 - Las dos hojas vienen con la estructura de la planta (`placeFloorRoom` o `placeFloorStructure`). Sus tipos van en
   el registro de la planta: `floor.wall = { skin, inner, finish }`.
 - Mapa de juntas: cada pieza de muro lleva `piece.bonds` (la regla del aparejo de cada zona pintada) y
@@ -138,3 +139,20 @@ agujero en esa planta). El kit está en `src/art/city/floors.js`.
   bloque o baldosa.
 - Aparejos según el edificio: ladrillo visto, bloque de hormigón, azulejo, chapa ondulada, panel prefabricado,
   cristal con montantes, papel pintado y enfoscado. El detalle está en `docs/kit_api.md`, sección 10.
+
+## Objetos sueltos, materiales y edificios conectados
+
+- Todo lo que puede caer o romperse por su cuenta es una pieza suelta en las capas de la sala, con
+  `layer.loose = { material, breaks }` y nombre `sala-<material>-<cosa>`.
+  - Materiales que se rompen: vidrio, cerámica, madera, papel y pantalla.
+  - Materiales que caen enteros: metal, plástico y tela (una llave inglesa no se rompe).
+  - Hoy son sueltos: botellas, taburetes, bombillas, fluorescentes, carteles, monitores, productos del súper, caja
+    registradora, macetas, cestas, tele, portátil, móvil y botes; en las plantas altas, cajas, teles, monitores,
+    macetas, herramientas y ollas.
+- Las capas de la sala llevan su material en el nombre: `sala-<material>-…`. En las plantas altas, la del fondo es
+  `sala-<material>-pared-<tipo>`.
+- Cada tramo de cada edificio tiene un núcleo de escalera o ascensor en todas sus plantas: `floor.core` y
+  `floor.coreX`. Todos los tabiques de una planta tienen puerta.
+- `buildMarket(engine).cores`: un núcleo por tramo, de la planta más baja a la más alta. El de las bases baja hasta
+  la calle, así que se puede entrar y subir por todos los edificios. El detalle está en `docs/kit_api.md`,
+  sección 14.

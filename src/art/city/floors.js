@@ -25,7 +25,7 @@ import { ROOM_KIT } from './interiors.js';
 import { pillarsOf, placeFloorStructure } from './structure.js';
 import { parallax } from '../../constants.js';
 
-const { Card, lit, sil, person, tubeLamp, bulb, poster, tiles, wisps, monitor, capsule, pack, cityScreen, tileTex } = ROOM_KIT;
+const { Card, lit, sil, person, tubeLamp, bulb, poster, tiles, wisps, monitor, capsule, pack, cityScreen, tileTex, loose } = ROOM_KIT;
 
 /** The kinds of floor room. */
 export const FLOOR_KINDS = ['vivienda', 'abarrotada', 'oficina', 'almacen', 'hotel', 'capsulas', 'taller', 'servidores', 'gimnasio',
@@ -54,13 +54,17 @@ const pick = (rnd, a) => a[rnd.int(0, a.length - 1)];
 
 /** a box of stock: carton, a label */
 function box(c, x, y, w, h, rnd, k = 0.12) {
-  c.r(x, y, w, h, lit(pick(rnd, [mix(PAL.albero[2], PAL.coat[1], 0.3), PAL.albero[1], PAL.paper[2], PAL.terracotta[1]]), k, 2));
-  if (w > 5 && h > 4) c.r(x + 1, y + h - 3, Math.min(4, w - 2), 2, lit(PAL.paper[3], k * 1.5, 3));
+  const m = lit(pick(rnd, [mix(PAL.albero[2], PAL.coat[1], 0.3), PAL.albero[1], PAL.paper[2], PAL.terracotta[1]]), k, 2);
+  loose(c, 'papel', 'caja', x, y, w, h, (t, ox, oy) => {
+    t.r(ox, oy, w, h, m);
+    if (w > 5 && h > 4) t.r(ox + 1, oy + h - 3, Math.min(4, w - 2), 2, lit(PAL.paper[3], k * 1.5, 3));
+  }, 1);
 }
 /** a desk with a monitor and a chair, the screen lit */
 function desk(c, x, rnd, G, sat = true) {
   c.r(x, 0, 2, 22, lit(M.metal[1], 0.1, 2)).r(x + 24, 0, 2, 22, lit(M.metal[1], 0.1, 2)).r(x - 1, 22, 28, 2, lit(M.wood[2], 0.16, 3, GLOSS.wood));
-  c.r(x + 7, 24, 12, 9, lit(PAL.coat[1], 0.08, 4)).r(x + 8, 25, 10, 7, { c: PAL.winCool[1], e: dim(rnd.chance(0.8) ? PAL.winCool[2] : PAL.neonGreen[1], 0.9), h: 5, g: GLOSS.glass });
+  const sc = dim(rnd.chance(0.8) ? PAL.winCool[2] : PAL.neonGreen[1], 0.9);
+  loose(c, 'pantalla', 'monitor', x + 7, 24, 12, 9, (t, ox, oy) => t.r(ox, oy, 12, 9, lit(PAL.coat[1], 0.08, 4)).r(ox + 1, oy + 1, 10, 7, { c: PAL.winCool[1], e: sc, h: 5, g: GLOSS.glass }));
   if (sat) person(c, x + 13, 0, 54, sil(G[1], 0.18, 3), { seated: true, rim: { e: dim(PAL.winCool[2], 0.5), atop: true } });
 }
 
@@ -85,9 +89,10 @@ const PAINT = {
       if (rnd.chance(0.6)) person(C.md, sx + 16, 4, 50, sil(G[1], 0.16, 3), { seated: true, rim: { e: dim(PAL.winCool[2], 0.5), atop: true } });
     }
     const tx = b - 24;
-    C.md.r(tx, 0, 18, 14, lit(M.wood[1], 0.1, 2)).r(tx + 1, 14, 16, 11, lit(PAL.coat[0], 0.05, 3)).r(tx + 2, 15, 14, 9, { c: PAL.winCool[1], e: PAL.winCool[2], h: 4, g: GLOSS.glass });
+    C.md.r(tx, 0, 18, 14, lit(M.wood[1], 0.1, 2));
+    loose(C.md, 'pantalla', 'tele', tx + 1, 14, 16, 11, (t, ox, oy) => t.r(ox, oy, 16, 11, lit(PAL.coat[0], 0.05, 3)).r(ox + 1, oy + 1, 14, 9, { c: PAL.winCool[1], e: PAL.winCool[2], h: 4, g: GLOSS.glass }));
     C.fr.r(a + Math.round(w * 0.55), 0, 2, 16, lit(M.wood[1], 0.1, 2)).r(a + Math.round(w * 0.55) + 10, 0, 2, 16, lit(M.wood[1], 0.1, 2)).r(a + Math.round(w * 0.55) - 1, 14, 14, 3, lit(M.wood[2], 0.12, 3));
-    if (rnd.chance(0.6)) { const px = a + 4; C.fr.r(px, 0, 8, 8, lit(PAL.terracotta[1], 0.12, 3)); for (let k = 0; k < 10; k++) C.fr.ln(px + 4, 8, px + 4 + rnd.int(-7, 7), 8 + rnd.int(6, 18), lit(PAL.leaf[rnd.int(1, 3)], 0.12, 4)); }
+    if (rnd.chance(0.6)) loose(C.fr, 'ceramica', 'maceta', a + 1, 0, 15, 27, (t, ox, oy) => { const px = ox + 3; t.r(px, oy, 8, 8, lit(PAL.terracotta[1], 0.12, 3)); for (let k = 0; k < 10; k++) t.ln(px + 4, oy + 8, px + 4 + rnd.int(-7, 7), oy + 8 + rnd.int(6, 18), lit(PAL.leaf[rnd.int(1, 3)], 0.12, 4)); });
     bulb(C.md, a + Math.round(w * 0.5), H - 16, G);
     return [{ x: (a + b) / 2, d: 0.5, pose: 'sentado' }];
   },
@@ -169,7 +174,7 @@ const PAINT = {
   taller(C, a, b, H, rnd, G) {
     const w = b - a, pw = Math.min(60, w - 20);
     C.bk.r(a + 6, 28, pw, 34, lit(mix(PAL.albero[1], PAL.coat[1], 0.4), 0.12, 1));
-    for (let x = a + 9; x < a + 6 + pw - 3; x += rnd.int(5, 8)) C.bk.r(x, rnd.int(36, 52), rnd.int(1, 3), rnd.int(6, 10), lit(pick(rnd, [M.metalPale[3], PAL.neonRed[1], PAL.plasticYellow[2]]), 0.2, 2));
+    for (let x = a + 9; x < a + 6 + pw - 3; x += rnd.int(5, 8)) { const tw = rnd.int(1, 3), th = rnd.int(6, 10), tm = lit(pick(rnd, [M.metalPale[3], PAL.neonRed[1], PAL.plasticYellow[2]]), 0.2, 2); loose(C.bk, 'metal', 'herramienta', x, rnd.int(36, 52), tw, th, (t, ox, oy) => t.r(ox, oy, tw, th, tm), 1); }
     for (const y of [56, 66]) if (b - a > 80) { C.bk.r(b - 36, y - 2, 30, 2, lit(M.metal[2], 0.15, 2)); for (let x = b - 35; x < b - 8; x += 5) C.bk.r(x, y, 4, rnd.int(3, 6), lit(pick(rnd, [PAL.neonGreen[0], M.metal[2], PAL.paper[2]]), 0.2, 3)); }
     const bx = a + 8, bw = Math.min(70, w - 16);
     C.md.r(bx, 0, 3, 26, lit(M.metal[1], 0.1, 2)).r(bx + bw - 3, 0, 3, 26, lit(M.metal[1], 0.1, 2)).r(bx - 2, 26, bw + 4, 3, lit(M.wood[2], 0.18, 3, GLOSS.wood));
@@ -234,7 +239,7 @@ const PAINT = {
     C.md.r(a + 4, 0, w - 8, 30, lit(M.metalPale[1], 0.14, 2, GLOSS.metal)).r(a + 2, 30, w - 4, 3, lit(M.metalPale[3], 0.22, 3, GLOSS.metal));
     const spots = [];
     for (let x = a + 12; x < b - 20; x += rnd.int(24, 36)) {
-      C.md.r(x, 33, 12, 9, lit(M.metal[2], 0.15, 4, GLOSS.metal)).hl(x - 1, 42, 14, lit(M.metal[3], 0.2, 4));
+      loose(C.md, 'metal', 'olla', x - 1, 33, 14, 10, (t, ox, oy) => t.r(ox + 1, oy, 12, 9, lit(M.metal[2], 0.15, 4, GLOSS.metal)).hl(ox, oy + 9, 14, lit(M.metal[3], 0.2, 4)));
       wisps(C.md, x + 6, 44, 20, rnd, PAL.winWarm[2]);
     }
     for (let k = rnd.int(1, 2); k > 0; k--) { const px = a + rnd.int(16, Math.max(17, w - 16)); person(C.md, px, 0, 66, sil(G[1], 0.18, 1), { shirt: lit(PAL.clothWhite[2], 0.12, 1) }); spots.push({ x: px, d: 0.55, pose: 'cocinero' }); }
@@ -284,6 +289,8 @@ const PAINT = {
 // ---------------------------------------------------------------------------------------------------------
 
 const D_FR = 0.22, D_MD = 0.55;
+// what the walls of a storey are made of (card names 'sala-<material>-...')
+const FLOOR_WALL = { cocina: 'ceramica', consulta: 'ceramica', almacen: 'hormigon', taller: 'hormigon', servidores: 'hormigon', escalera: 'hormigon' };
 // the room-side finish of the wall by kind (the rest: plaster)
 const FINISH = { vivienda: 'papel', abarrotada: 'papel', hotel: 'papel', karaoke: 'papel', capsulas: 'papel' };           // depths of the front and middle cards, share of the room's depth
 const cache = new Map();
@@ -295,7 +302,7 @@ function cardsFor(kind, w, h, variant) {
   const [wallC, , , unitW] = LOOK[kind];
   const rnd = new Rng(hashStr(key));
   const G = glowOf(kind);
-  const out = ROOM_KIT.inRoom(h, () => {
+  const painted = ROOM_KIT.inRoom(h, () => {
     const C = { bk: new Card('sala-' + kind + '-fondo', w, 100, { ceil: h - 2 }), md: new Card('sala-' + kind + '-medio', w, 55, { ceil: h - 2 }), fr: new Card('sala-' + kind + '-frente', w, 22, { ceil: h - 2 }) };
     // back wall, ceiling band and skirting
     C.bk.s.rect(0, 0, C.bk.b.w, C.bk.b.h, lit(wallC, 0.12, 0, 0.25));
@@ -317,12 +324,17 @@ function cardsFor(kind, w, h, variant) {
       C.bk.r(x - 2, 0, 4, h, lit(mix(wallC, PAL.coat[0], 0.5), 0.08, 1));
       C.md.r(x - 3, 0, 6, h, part).vl(x + 2, 0, h, { sh: -0.8, atop: true });
       C.fr.r(x - 3, 0, 7, h, part).vl(x - 3, 0, h, { sh: 0.6, atop: true });
-      if (rnd.chance(0.5)) C.md.r(x - 3, 0, 6, 62, { erase: true });          // a doorway in the partition
+      C.md.r(x - 3, 0, 6, 62, { erase: true }); C.fr.r(x - 3, 0, 7, 62, { erase: true });     // a doorway in every partition
     }
     // a beam under the ceiling at the front: the cut slab of the storey above
     C.fr.r(0, h - 4, w, 4, lit(mix(wallC, PAL.coat[0], 0.55), 0.06, 3)).hl(0, h - 4, w, { sh: -0.6, atop: true });
-    return { pieces: [C.bk.done(), C.md.done(), C.fr.done()], spots };
+    // the cards by material: the back is the wall ('pared'), the others what stands in the room
+    const mat = FLOOR_WALL[kind] || 'yeso';
+    C.bk.b.name = 'sala-' + mat + '-pared-' + kind; C.md.b.name = 'sala-' + mat + '-' + kind + '-medio'; C.fr.b.name = 'sala-' + mat + '-' + kind + '-frente';
+    return { pieces: [C.bk.done(), C.md.done(), C.fr.done()], spots, cards: [C.bk, C.md, C.fr] };
   });
+  const { pieces, spots, cards } = painted.result;
+  const out = { pieces, spots, loose: painted.loose.map((q) => ({ piece: q.piece, x: q.x, y: q.y, ci: cards.indexOf(q.card), dd: q.dd })) };
   cache.set(key, out);
   return out;
 }
@@ -340,12 +352,13 @@ export function makeFloorRoom(kind, slot, seed = 1) {
   const X0 = Math.round(slot.x0), W = Math.max(30, Math.round(slot.x1) - X0);
   const Y0 = slot.y0, H = Math.max(50, Math.round(slot.y1 - slot.y0));
   const D = Math.max(80, Math.min(260, Math.round(slot.depth || 150)));
-  const { pieces, spots } = cardsFor(kind, W, H, ((seed % 3) + 3) % 3);
-  const zs = [D, Math.round(D * D_MD), Math.max(40, Math.round(D * D_FR))];   // the front card behind the wall leaves (structure.js WALL_DZ)
+  const { pieces, spots, loose: things } = cardsFor(kind, W, H, ((seed % 3) + 3) % 3);
+  const zs = [D, Math.round(D * D_MD), Math.max(52, Math.round(D * D_FR))];   // the front card behind the wall leaves (structure.js WALL_DZ)
   const [, ft, ftint, , lname] = LOOK[kind];
   const zF = slot.zFacade === undefined ? 38.4 : slot.zFacade;
   return {
-    layers: pieces.map((piece, i) => ({ piece, x: X0, y: Y0, zRel: zs[i] })),
+    layers: [...pieces.map((piece, i) => ({ piece, x: X0, y: Y0, zRel: zs[i] })),
+      ...things.map((q) => ({ piece: q.piece, x: X0 + q.x, y: Y0 + q.y, zRel: Math.max(1, zs[q.ci] - 2 * q.dd), loose: q.piece.loose }))],
     lights: [{ type: 'point', x: X0 + W / 2, y: Y0 + H - 12, zRel: Math.round(D * 0.4), color: LIGHT[lname] || LIGHT.warm, intensity: 0.7,
       radius: Math.max(80, W * 0.6), castShadow: false, tag: 'lamp' }],
     planes: { grounds: [{ x0: X0, x1: X0 + W, z0: zF + 2, z1: zF + D, y: Y0, tex: tileTex(ft, 3), tileW: 32, tileD: 32, gloss: 0.5, puddles: 0, seed: 9, tint: ftint.map((v) => v * 0.85), lit: false, reflective: false }], walls: [] },
@@ -408,7 +421,8 @@ export function placeFloorRoom(engine, slot, o = {}) {
 export function floorSlots(o) {
   const out = [];
   const rnd = new Rng(o.seed || hashStr(o.id));
-  const core = [null, 'escalera', 'ascensor'][hashStr(o.id) % 3];
+  // every stretch has its vertical core (stairs or a lift), the same on every storey: the storeys are connected
+  const core = ['escalera', 'ascensor'][hashStr(o.id) % 2];
   for (let k = 0; k < o.floors; k++) {
     const floor = (o.firstFloor || 1) + k;
     const kind = typeof o.kinds === 'function' ? o.kinds(floor, rnd) : pick(rnd, o.kinds);
@@ -421,6 +435,7 @@ export function floorSlots(o) {
         id: `${o.id}-p${floor}${spans.length > 1 ? String.fromCharCode(97 + i) : ''}`, building: o.building, floor,
         x0: +x0.toFixed(1), x1: +x1.toFixed(1), y0, y1, zFacade: o.zFacade, depth: o.depth || 150, kind, seed: rnd.int(1, 999999),
         core: spans.length > 1 ? null : core,
+        coreX: spans.length > 1 ? null : [+(x0 + (x1 - x0) * 0.68).toFixed(1), +(x0 + (x1 - x0) * 0.68 + (core === 'ascensor' ? 26 : 44)).toFixed(1)],
         wall: { skin: (o.wall && o.wall.skin) || null, inner: (o.wall && o.wall.inner) || 'bloque', finish: FINISH[kind] || 'yeso' },
       };
       rec.pillars = pillarsOf(rec);

@@ -1,6 +1,6 @@
 // AZAHAR game - ENTERING THE SHOPS (ref/interiores/CONTRATO.md, "Entrar"). For every slot of the street a room is
 // built behind the shop window (makeRoom of the interiors kit, src/art/city/interiors.js); standing in a door and
-// pressing UP walks the player in:
+// pressing E (the use key) or UP walks the player in:
 //   1. control is taken, the player walks to the door's centre and then from z = 0 to the room's walk plane
 //      (z = 38.4 + walk.zRel) in ~0.6 s - the perspective shrinks the character by itself;
 //   2. the door of the slot opens (its `door` sprites fade first), the `cutaway` wall in front of the room fades
@@ -9,7 +9,7 @@
 //      room and keeps the player and the whole room in focus (the street in front goes soft and clears);
 //   3. inside, the physics world is the room's (walk plane, mezzanines as ledges, stairs as ramps); going up the
 //      stairs the player also moves back in depth, to the mezzanine's plane (levels[].zRel / stairs[].zRel);
-//   4. DOWN at the door walks back out and undoes it all.
+//   4. DOWN (or E, the use key) at the door walks back out and undoes it all.
 //
 // WHY EVERY CARD GETS ITS OWN LAYER. The engine paints layers far to near (no depth test). The kit's placeRoom puts
 // all the cards on the facade layer (z 38.4), which is right for a room seen from the street but would paint the
@@ -170,12 +170,12 @@ function standingZRel(b, p) {
  *                                  stand-in boxes { id, sprites, planes, light } (removed)
  * @param {Object} [o.bus] @param {Object} [o.director]
  * @param {Function} [o.floor]      (builtRoom) => void: extra planes for rooms without their own (test rooms)
- * @param {Object} [o.tune]         { enterTime, dimStreet, zoomIn, streetLights, streetShadows, insideExposure,
+ * @param {Object} [o.tune]         { enterTime, dimStreet, roomZoom, streetLights, streetShadows, insideExposure,
  *                                  insideLight, insideFill, insideZone, adapt }
  */
 export function createRooms(engine, o) {
   const T = {
-    enterTime: 0.6, dimStreet: 0.55, zoomIn: 1.25, streetLights: 2, streetShadows: false,
+    enterTime: 0.6, dimStreet: 0.55, roomZoom: 1.95, streetLights: 2, streetShadows: false,   // roomZoom: the shot of a room (the street's is far wider)
     insideExposure: 0.8,    // exposure inside a shop (x the street's): the rooms are small and bright
     insideLight: 0.8,       // the room's lights x this while the player is inside
     insideFill: 4,          // the player's fill light x this inside, and closer to the player (insideFillDz): the
@@ -262,7 +262,7 @@ export function createRooms(engine, o) {
       rooms.exposure += (ex - rooms.exposure) * approach(dt, T.adapt);
       if (phase === 'street') {
         const b = rooms.doorHere(player);
-        if (b && A.up.pressed && player.control) {
+        if (b && (A.up.pressed || (A.use && A.use.pressed)) && player.control) {
           cur = b; phase = 'entering'; t = 0; fromX = player.x; streetWorld = player.world; dimmed.length = 0;
           player.control = false; player.vx = 0;
           setLights(b, true);
@@ -301,7 +301,7 @@ export function createRooms(engine, o) {
       if (zr !== null) rooms.z += (FACADE_Z + zr - rooms.z) * approach(dt, 0.06);
       if (o.director) o.director.frame(rooms.framing(b, true, rack, player.y));
       const atDoor = Math.abs(player.x - dx) < b.slot.doorW / 2 + 4 && player.y < 2 && player.grounded;
-      if (atDoor && A.down.pressed && player.control) {
+      if (atDoor && (A.down.pressed || (A.use && A.use.pressed)) && player.control) {
         phase = 'leaving'; t = 0; player.control = false; player.vx = 0; player.crouching = false;
         player.world = streetWorld;
       }
@@ -316,7 +316,7 @@ export function createRooms(engine, o) {
       const zIn = FACADE_Z + b.room.walk.zRel;
       const cx = (b.slot.roomX0 + b.slot.roomX1) / 2;
       const tall = b.slot.roomH > 120;
-      const f = { x: cx, y: (tall ? 100 : 74) + Math.max(0, py) * 0.6, zoom: (o.director ? o.director.tune.zoom : 1) * T.zoomIn * (tall ? 0.9 : 1), follow: 0.45, pitch: 3.5 };
+      const f = { x: cx, y: (tall ? 100 : 74) + Math.max(0, py) * 0.6, zoom: T.roomZoom * (tall ? 0.9 : 1), follow: 0.45, pitch: 3.5 };
       const moving = phase === 'entering' || phase === 'leaving';
       // the focus: the middle of the room, the zone from the glass to the back wall (director: focusNear 26 x zone)
       const mid = FACADE_Z + b.room.info.depth / 2, zone = Math.max(T.insideZone, (mid - FACADE_Z + 4) / 26);

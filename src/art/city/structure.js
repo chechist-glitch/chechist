@@ -323,8 +323,8 @@ export function linkSupports(floors) {
 }
 
 // depth (px behind the facade face) of every layer, front to back. In front of the inner leaf: the window cards
-// of the facades (towers 8, plinths 10); behind the room-side finish: the room (its front card at 40 and deeper).
-const DZ = { bloque: 12, ferralla: 14, cable: 15, forjado: 16, caja: 17, pilar: 18, viga: 20, malla: 21, bandeja: 24, tubo: 26, conducto: 29, nucleo: 32, yeso: 35 };
+// of the facades (towers 8 and 20, plinths 10); behind the room-side finish: the room (front card at 52 and deeper).
+const DZ = { bloque: 24, ferralla: 26, cable: 27, forjado: 28, caja: 29, pilar: 30, viga: 32, malla: 33, bandeja: 36, tubo: 38, conducto: 41, nucleo: 44, yeso: 47 };
 /** Depth of every layer of a storey's wall behind the facade face (world px). */
 export const WALL_DZ = Object.freeze({ ...DZ });
 

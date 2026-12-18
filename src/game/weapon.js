@@ -86,7 +86,9 @@ export function createWeapon(engine, o) {
 
   function fire(player, avatar, dir) {
     const z = o.getZ(), [mx, my] = avatar.muzzle(player);
-    const ang = (dir > 0 ? 0 : Math.PI) + (rnd() - 0.5) * 2 * T.spread;
+    // free aim (aim.js): the angle of the sight, else the facing
+    const base = player.aimAng === null || player.aimAng === undefined ? (dir > 0 ? 0 : Math.PI) : player.aimAng;
+    const ang = base + (rnd() - 0.5) * 2 * T.spread;
     const dx = Math.cos(ang), dy = Math.sin(ang);
     let hit = raycast(o.getWorld(), mx, my, dx, dy, T.range);
     if (w.hitTest) {
@@ -95,6 +97,12 @@ export function createWeapon(engine, o) {
         const n = h.normal || [-dx, -dy];
         hit = { t: h.t, x: h.x, y: h.y, z: h.z, nx: n[0], ny: n[1], shape: null, target: h.target, ext: true };
       }
+    }
+    // the sight: a shot that gets to the point under it without meeting anything strikes what is there, at its depth
+    const S = player.aimHit, Q = player.aimPlane;
+    if (S && Q) {
+      const tq = Math.hypot(Q[0] - mx, Q[1] - my);
+      if (tq < T.range && (!hit || hit.t > tq)) hit = { t: tq, x: S.x, y: S.y, z: S.z, nx: -dx, ny: -dy, shape: null, target: S.hit && S.hit.target, ext: true };
     }
     const len = hit ? hit.t : T.range;
     const tr = tracers.find((t) => !t.live) || tracers[shots % tracers.length];

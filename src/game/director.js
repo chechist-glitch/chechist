@@ -2,9 +2,16 @@
 // Every channel is a damped spring (springs.js) chasing a target, so nothing snaps; every number is in
 // DIRECTOR_TUNING and can be changed live (director.tune).
 //
-//   FOLLOW   x chases the player plus a LEAD (anticipation): the frame drifts ahead of where we are going, slowly,
-//            so a change of direction is felt before it is seen. y follows the ground lazily (and only partly
-//            during a jump, so jumps read as jumps).
+//   FOLLOW   an OPERATOR a step behind: x chases the player on a slow spring, so the frame lets the player get
+//            ahead when they set off and catches up (a hint past) when they stop - never losing them: the player is
+//            kept within keepIn of the half width from the centre. A small lead towards the facing; y follows the
+//            ground lazily (and only partly during a jump, so jumps read as jumps).
+//   WIDE     the base shot is far back and looks up (zoom ~0.9): the street is small in a tall city.
+//   INTEREST the OPERATOR'S ZOOM plays by itself, slowly: things happening (a jump, a burst, a hit, a blast)
+//            raise an interest that fades in ~1.4 s and pushes in; standing still by something interesting pushes
+//            in; running pulls out. It moves on a slow spring, never in a jump.
+//   HANDHELD a camera on a shoulder, very light: slow wander of roll, pitch, sideways (travelling) and up and down
+//            (pedestal) and a breath of zoom, from incommensurate sines; handheld = its intensity (0 = locked off).
 //   DUTCH    a small resting tilt of the horizon towards the side the player faces (a dutch angle); it swings over
 //            through the spring when the player turns round.
 //   ROLL     on top of it the horizon leans into the motion (roll towards the side we move to) and swings back with
@@ -21,6 +28,9 @@
 //            interesting thing nearby (a point of interest, else the shop windows), moving again racks back;
 //            entering a shop racks from the player to the room. Running also opens the far blur (more bokeh).
 //   LENS     the house style: a low camera (about knee height) looking up (contrapicado), soft fisheye.
+//   SIGHT    with the mouse / right stick (aim.js) the frame drifts a little towards the sight (no more than ~3 m,
+//            slowly: it must not swim) and the focus goes to the depth of what is under it, the zone wide enough to
+//            keep the player in focus too; the rest moves (crane, rack) wait while the sight moves.
 //   CRANE    standing still for a while the camera sinks a little, tilts further up and widens, slowly, to show the
 //            towers over the street; it comes back as soon as the player moves.
 //
@@ -39,17 +49,23 @@ import { CAM_D } from '../constants.js';
 const DEG = Math.PI / 180;
 
 export const DIRECTOR_TUNING = {
-  // framing (the base camera: low, looking up, soft fisheye)
-  y: 36, shiftY: -46, zoom: 1.58, pitch: 11, fisheye: 0.16,
-  followFreq: 1.6, followZeta: 0.95,           // x follow spring (Hz, damping)
-  lead: 52, leadIdle: 22, leadFreq: 0.45,      // look-ahead px when moving / standing (towards facing)
-  yFollow: 0.55, yFollowAir: 0.25, yFreq: 0.9, // share of the player's height the camera follows
+  // framing (the base camera: far back, low, looking up at the city, soft fisheye)
+  y: 40, shiftY: -12, zoom: 0.92, pitch: 12, fisheye: 0.16,
+  followFreq: 0.75, followZeta: 0.85,          // x follow spring (Hz, damping): the operator a step behind
+  keepIn: 0.34,                                // the player never further from the centre than this x half width
+  lead: 18, leadIdle: 10, leadFreq: 0.45,      // look-ahead px when moving / standing (towards facing)
+  yFollow: 0.55, yFollowAir: 0.25, yFreq: 0.55, // share of the player's height the camera follows
+  // the operator's zoom (fractions of the zoom): interest pushes in, standing by a point of interest pushes in,
+  // running pulls out; interest kicks (0..1) and its fade (s); the spring's speed (Hz)
+  opIn: 0.22, opPoi: 0.16, opRun: 0.12, opJump: 0.35, opShoot: 0.3, opHit: 0.7, opDecay: 1.4, opFreq: 0.28,
+  // handheld: intensity, and at 1 the wander of roll / pitch (degrees), sideways / up-down (px) and zoom (fraction)
+  handheld: 1, hhRoll: 0.4, hhPitch: 0.25, hhX: 4, hhY: 3, hhZoom: 0.006,
   // dutch angle at rest (degrees, towards the facing) and roll into the motion (degrees at full run speed)
   dutch: 1.8, roll: 2.2, rollFreq: 0.7, rollZeta: 0.6,
   // orbit (degrees of yaw at full run speed; the camera slides back so the player's plane stays put)
   orbit: 4.2, orbitFreq: 0.45, orbitZeta: 0.85, orbitPivotZ: 0,
   // zoom (fractions of the base zoom)
-  zoomRun: -0.04, zoomAir: 0.035, zoomAim: 0.05, zoomFreq: 1.1, zoomZeta: 0.9,
+  zoomRun: 0, zoomAir: 0.035, zoomAim: 0.03, zoomFreq: 1.1, zoomZeta: 0.9,
   punchJump: 1.3, punchShoot: 0.6, punchLand: -0.8, punchFreq: 3.0, punchZeta: 0.5,   // kicks (~4 %, ~1.5 %, ~-2.5 % of zoom)
   burstGap: 0.3,                               // seconds without shooting before a shot kicks the zoom again
   // shake (trauma 0..1)
@@ -61,10 +77,11 @@ export const DIRECTOR_TUNING = {
   rackAfter: 1.1, rackFreq: 0.55, rackBack: 1.5, rackZone: 0.7, // seconds still before racking; rack speed out / back;
   rackNear: 0.3,                               // zone x rackZone at the target; near blur x rackNear while racked
   poiRange: 260,                               // px: points of interest closer than this compete for the rack
+  sightLead: 0.28, sightLeadMax: 120, sightLeadY: 0.2, sightFocus: 0.75,   // the frame towards the sight; focus share
   idleFocusZ: 38.4,                            // rack target with no point of interest: the shop windows
   fisheyeRun: 0.02,
   // crane at rest: seconds still before it starts, how far it goes (degrees of pitch, zoom fraction, px down)
-  craneAfter: 1.6, cranePitch: 5.5, craneZoom: 0.12, craneY: 10, craneFreq: 0.22, craneBack: 0.7,
+  craneAfter: 1.6, cranePitch: 4, craneZoom: 0, craneY: 8, craneFreq: 0.22, craneBack: 0.7,
 };
 
 /** what a pose carries (dir.pose / dir.write) */
@@ -99,7 +116,12 @@ export function createDirector(engine, o = {}) {
     aim: spring(0, { freq: 1.6, zeta: 1 }),
     crane: spring(0, { freq: T.craneFreq, zeta: 1 }),
     frameMix: spring(0, { freq: 0.9, zeta: 1 }),
+    op: spring(0, { freq: T.opFreq, zeta: 1 }),
   };
+  let interest = 0, poiNear = 0;
+  // the handheld wander: three slow incommensurate sines per channel, phases from the seed
+  const ph = (i) => (((Math.sin((o.seed || 7) * 12.9898 + i * 78.233) * 43758.5453) % 1) + 1) % 1 * 6.2832;
+  const wander = (t, ch) => Math.sin(t * 0.31 + ph(ch * 3)) * 0.55 + Math.sin(t * 0.67 + ph(ch * 3 + 1)) * 0.3 + Math.sin(t * 1.13 + ph(ch * 3 + 2)) * 0.15;
   const shaker = createShake({ seed: o.seed || 7, px: T.shakePx, roll: T.shakeRoll });
   let override = null, last = null, time = 0, shakeNow = { x: 0, y: 0, roll: 0, pitch: 0 };
   let poiNow = null, lastShot = -99;
@@ -117,7 +139,8 @@ export function createDirector(engine, o = {}) {
     snap(sub) {
       const lead = sub.facing * T.leadIdle;
       S.lead.snap(lead); S.x.snap(sub.x + lead); S.y.snap(T.y + sub.y * T.yFollow);
-      for (const k of ['orbit', 'zoom', 'punch', 'pitch', 'run', 'air', 'aim', 'crane']) S[k].snap(0);
+      for (const k of ['orbit', 'zoom', 'punch', 'pitch', 'run', 'air', 'aim', 'crane', 'op']) S[k].snap(0);
+      interest = 0;
       S.roll.snap(T.dutch * (sub.facing || 1));
       S.focus.snap(sub.z || 0); S.zone.snap(1);
       last = sub;
@@ -125,18 +148,19 @@ export function createDirector(engine, o = {}) {
     /** Zoom punch: kind 'jump' | 'shoot' | 'land' (k scales it, default 1). */
     punch(kind, k = 1) {
       let v = kind === 'jump' ? T.punchJump : kind === 'shoot' ? T.punchShoot : kind === 'land' ? T.punchLand : 0;
-      if (kind === 'shoot') { if (time - lastShot < T.burstGap) v = 0; lastShot = time; }
+      if (kind === 'shoot') { if (time - lastShot < T.burstGap) v = 0; else interest += T.opShoot; lastShot = time; }
+      if (kind === 'jump') interest += T.opJump * k;
       S.punch.kick(v * k);
       if (kind === 'shoot') shaker.add(T.shakeShoot * k);
       if (kind === 'land') shaker.add(T.shakeLand * k);
     },
     /** Add camera trauma (0..1). */
-    shake(k) { shaker.add(k); },
+    shake(k) { shaker.add(k); interest += Math.min(1, k) * 0.5; },
     /**
      * A camera hit for big moments (powers, blasts): trauma 0..1 and a zoom punch, as a fraction of the zoom
      * (0.05 = 5 % in for a moment; it overshoots and settles; negative = a kick out).
      */
-    hit(shake = 0, zoom = 0) { if (shake > 0) shaker.add(shake); if (zoom) S.punch.kick(zoom * 32); },
+    hit(shake = 0, zoom = 0) { if (shake > 0) { shaker.add(shake); interest += T.opHit * Math.min(1, shake); } if (zoom) S.punch.kick(zoom * 32); },
     /** Framing override (a shop interior): { x, y, zoom, focusZ, pitch, follow (0..1 of the player's x kept) }. */
     frame(f) { override = f ? { follow: 0.35, ...f } : null; },
     /**
@@ -150,23 +174,33 @@ export function createDirector(engine, o = {}) {
       const runSpeed = 212;
       const vn = clamp(sub.vx / runSpeed, -1, 1);
       // anticipation: lead towards the facing, longer the faster we go
-      S.lead.target = sub.facing * lerp(T.leadIdle, T.lead, Math.min(1, Math.abs(vn) * 1.4));
+      S.lead.target = sub.sight ? clamp((sub.sight.x - sub.x) * T.sightLead, -T.sightLeadMax, T.sightLeadMax)
+        : sub.facing * lerp(T.leadIdle, T.lead, Math.min(1, Math.abs(vn) * 1.4));
       S.x.target = sub.x + S.lead.value;
       // vertical: follow the ground, less while airborne
       const yk = sub.grounded ? T.yFollow : T.yFollowAir;
-      S.y.target = T.y + sub.y * yk;
+      S.y.target = T.y + sub.y * yk + (sub.sight ? clamp((sub.sight.y - sub.y - 40) * T.sightLeadY, -25, 45) : 0);
       S.roll.target = T.dutch * sub.facing + T.roll * vn;
       S.orbit.target = T.orbit * vn;
       S.run.target = Math.min(1, Math.abs(vn) * (sub.running ? 1.2 : 0.6));
       S.air.target = sub.grounded ? 0 : 1;
       S.aim.target = sub.aiming ? 1 : 0;
       S.zoom.target = T.zoomRun * S.run.value + T.zoomAir * S.air.value + T.zoomAim * S.aim.value;
+      // the operator's zoom: interest (fading), a point of interest close while standing still, running
+      interest = Math.min(1.5, interest) * Math.exp(-dt / T.opDecay);
+      if (sub.still > 0.8) {
+        poiNear = 0;
+        for (const p of dir.pois) { const r = p.r || T.poiRange, d = Math.abs(p.x - sub.x); if (d < r) poiNear = Math.max(poiNear, (p.weight || 1) * (1 - d / r)); }
+        poiNear = Math.min(1, poiNear) * Math.min(1, (sub.still - 0.8) / 1.5);
+      } else poiNear = 0;
+      S.op.target = T.opIn * Math.min(1, interest) + T.opPoi * poiNear - T.opRun * S.run.value;
       S.pitch.target = clamp(sub.vy / 1000, -1, 1) * T.pitchVy;
       const resting = !override && sub.still > T.craneAfter;
       S.crane.target = resting ? 1 : 0;
       S.crane.freq = resting ? T.craneFreq : T.craneBack;
       // focus: player's plane, or a rack to the most interesting thing nearby once we stand still
       let fz = sub.z || 0, zone = 1;
+      if (sub.sight) { fz = lerp(fz, sub.sight.z, T.sightFocus); zone = 1 + Math.abs(sub.sight.z - (sub.z || 0)) / 45; }
       poiNow = null;
       if (override && override.focusZ !== undefined) { fz = override.focusZ; zone = override.zone || T.rackZone; }
       else if (sub.still > T.rackAfter) {
@@ -207,8 +241,22 @@ export function createDirector(engine, o = {}) {
       const pivotD = CAM_D + T.orbitPivotZ + (sub.z || 0);
       let x = S.x.value - Math.sin(a) * pivotD;
       const cr = S.crane.value;
-      let y = S.y.value - T.craneY * cr, zoom = T.zoom * (1 + S.zoom.value) * (1 + S.punch.value) * (1 - T.craneZoom * cr);
+      let y = S.y.value - T.craneY * cr, zoom = T.zoom * (1 + S.zoom.value) * (1 + S.punch.value) * (1 - T.craneZoom * cr) * (1 + S.op.value);
       let pitch = T.pitch + S.pitch.value + T.cranePitch * cr;
+      // the operator never loses the player: within keepIn of the half width from the centre (street only)
+      if (m < 0.5) {
+        const halfW = (160 / zoom) * (engine.camera.aspect || 2.39) * (CAM_D + (sub.z || 0)) / CAM_D, keep = T.keepIn * halfW;
+        x = Math.max(sub.x - keep, Math.min(sub.x + keep, x));
+      }
+      // handheld: a light shoulder camera (less of it on a shop's framing)
+      const hh = T.handheld * (1 - 0.5 * m);
+      let hr = 0, hp = 0;
+      if (hh > 0) {
+        x += T.hhX * hh * wander(time, 0); y += T.hhY * hh * wander(time, 1);
+        hr = T.hhRoll * hh * wander(time, 2); hp = T.hhPitch * hh * wander(time, 3);
+        zoom *= 1 + T.hhZoom * hh * wander(time, 4);
+      }
+      pitch += hp;
       if (f && m > 1e-4) {
         const fx = lerp(f.x, sub.x, f.follow);
         x = lerp(x, fx, m); y = lerp(y, f.y === undefined ? y : f.y, m);
@@ -220,7 +268,7 @@ export function createDirector(engine, o = {}) {
       cam.shiftY = T.shiftY;
       cam.pitch = (pitch + shakeNow.pitch / DEG) * DEG;
       cam.yaw = a * (1 - m * 0.7);
-      cam.roll = S.roll.value * (1 - m * 0.6) * DEG + shakeNow.roll;
+      cam.roll = (S.roll.value * (1 - m * 0.6) + hr) * DEG + shakeNow.roll;
       cam.fisheye = T.fisheye + T.fisheyeRun * S.run.value;
       // focus zone: around the focus depth; narrower while racked; running shortens it behind
       const fz = S.focus.value, zk = S.zone.value, run = S.run.value;
