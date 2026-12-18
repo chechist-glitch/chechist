@@ -30,6 +30,7 @@ import { FONT_TINY, FONT_SMALL, FONT_TALL, toGlyphs } from '../font.js';
 import { M, LIGHT, GLOWS, Rng, Slab, dim, revolve, ball, neonText, placePiece } from './core.js';
 import { makeGroundTile } from './ground.js';
 import { parallax } from '../../constants.js';
+import { makeWallLeaf } from './structure.js';
 
 /** The interior kinds. */
 export const INTERIOR_KINDS = ['bar', 'fideos', 'taller', 'recreativos', 'lavanderia', 'farmacia'];
@@ -66,6 +67,7 @@ class Card {
       this.ceil = o.ceil || Math.min(ROOM.h - 4, ROOM.h > 120 ? ROOM.h - 6 : 86);
       this.top = ROOM.h;
       this.fl = o.below || 0;
+      this.oy = 0;                         // painting origin raised by oy (floors.js: the level of a mezzanine)
     } else {
       this.mx = 6 + Math.round(d * 0.9);
       this.sy = ROOM_SY;
@@ -79,9 +81,10 @@ class Card {
   /** surface x of room x */
   X(x) { return Math.round(this.mx + x); }
   /** surface row of the TOP of a texel at height y (its bottom edge is at y), room units squeezed by ROOM_SY */
-  Y(y) { return this.top - Math.round(y * this.sy) - 1; }
+  Y(y) { return this.top - Math.round((y + (this.oy || 0)) * this.sy) - 1; }
   /** rows [y0, y1) of the surface covered by room heights y .. y + h (at least one row when h >= 1) */
   span(y, h) {
+    y += this.oy || 0;
     const a = Math.round(y * this.sy);
     const b = Math.max(a + (h >= 1 ? 1 : 0), Math.round((y + h) * this.sy));
     return [this.top - b, b - a];
@@ -160,7 +163,7 @@ export function loose(c, material, thing, x, y, w, h, paint, dd = 2) {
   paint(it, pad, pad);
   const piece = it.done();
   piece.loose = { material, breaks: (LOOSE_MATERIALS[material] || { breaks: true }).breaks };
-  LOOSE.push({ piece, x: Math.round(x) - pad, y: Math.round(y) - pad, w: it.w, card: c, dd });
+  LOOSE.push({ piece, x: Math.round(x) - pad, y: Math.round(y + (c.oy || 0)) - pad, w: it.w, card: c, dd });
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -1462,6 +1465,13 @@ export function makeRoom(kind, slot, seed = 1) {
     delete piece.lights;
     layers.push({ piece, x: X0, y: 0, zRel });
   }
+  // HIDDEN until the room opens (placeRoomHidden): the walls between this shop and the next, running in depth (strips
+  // of brick at three depths, pieces that break; the side planes stay, for the light) and a fill of concrete behind
+  // the back wall, so a hole never shows the far rows. Behind the facade and the back card they are never seen whole,
+  // and at load they would only cost draws.
+  const hidden = [];
+  for (const x of [X0, X1]) for (const z of [Math.round(D * 0.3), Math.round(D * 0.62), D - 3]) hidden.push({ piece: partyWall(H), x: x - 4, y: 0, zRel: z });
+  hidden.push({ piece: backFill(W, H), x: X0, y: 0, zRel: D + 30 });
   layers.push(...looseLayers);
   // the light of the room falling out onto the pavement
   const main = outLights[0];
@@ -1486,13 +1496,35 @@ export function makeRoom(kind, slot, seed = 1) {
   const fx = ctx.fx.map((f) => ({ type: f.type, x: Math.round(X0 + f.x * W), y: f.y, zRel: zOf(f.d) }));
   for (const [type, x, y, d] of FX[kind] || []) fx.push({ type, x: Math.round(X0 + x * W), y, zRel: zOf(d) });
   return {
-    layers, lights: outLights, planes, spots, fx,
+    layers, hidden, lights: outLights, planes, spots, fx,
     walk: { zRel: walkZ, x0: X0 + 6, x1: X1 - 6, floorY: 0 },
     frame: { zRel: frame.z },
     levels, stairs: ctx.stairs.map((s) => ({ x0: X0 + s.x0, x1: X0 + s.x1, fromY: s.fromY, toY: s.toY, zRel: zOf(s.d) })),
     door: { x: slot.doorX, w: slot.doorW },
     info: { kind, width: W, depth: D, storeys: H >= 150 ? 2 : 1, cards: layers.map((l) => ({ name: l.piece.name, zRel: l.zRel })) },
   };
+}
+
+const WALLS = new Map();
+/** A party wall strip, brick, 8 x h ('sala-ladrillo-medianera'). Cached. */
+function partyWall(h) {
+  if (!WALLS.has('m' + h)) {
+    const src = makeWallLeaf('ladrillo', 8, h, 1);
+    WALLS.set('m' + h, Object.assign(Object.create(Object.getPrototypeOf(src)), src, { name: 'sala-ladrillo-medianera' }));
+  }
+  return WALLS.get('m' + h);
+}
+/** The fill behind a room's back wall: dark cast concrete, w x h ('sala-hormigon-relleno'). Cached. */
+function backFill(w, h) {
+  const key = 'f' + w + ':' + h;
+  if (!WALLS.has(key)) {
+    const b = new Slab('sala-hormigon-relleno', w, h);
+    b.s.rect(0, 0, w, h, { c: mix(PAL.concrete[0], PAL.coat[0], 0.6), h: 2, g: GLOSS.concrete, e: 0 });
+    b.s.noise(0, 0, w, h, [null, null, { sh: -0.3, atop: true }, { sh: 0.15, atop: true }], { scale: 14, seed: w * 7 + h });
+    for (let y = 20; y < h; y += 24) b.s.hline(0, y, w, { sh: -0.4, atop: true });
+    WALLS.set(key, b.done());
+  }
+  return WALLS.get(key);
 }
 
 /**
@@ -1533,6 +1565,22 @@ export function placeRoom(scene, layer, room, o = {}) {
     out.lights.push(light);
   }
   return out;
+}
+
+/**
+ * Put the HIDDEN pieces of a room (room.hidden: its party walls and the fill behind its back wall) in the scene, on
+ * demand, when the room opens (a blast, a hole in its back wall). Same layer and conventions as placeRoom.
+ * @param {Object} layer  the facade layer @param {Object} room  makeRoom() @param {{tags?: Object}} [o]
+ * @returns {{sprites: Object[], remove: Function}}
+ */
+export function placeRoomHidden(layer, room, o = {}) {
+  const p = parallax(layer.z), sprites = [];
+  for (const L of room.hidden || []) {
+    const r = placePiece(layer, L.piece, L.x * p, L.y * p, { dz: L.zRel - (layer.z - 38.4), scale: p, lights: false, sprite: o.tags ? { tags: o.tags } : undefined });
+    if (L.piece.bonds) for (const s of r.sprites) { s.kitBonds = L.piece.bonds; s.kitTrim = { x: 0, y: 0 }; }
+    sprites.push(...r.sprites);
+  }
+  return { sprites, remove() { for (const s of sprites) if (s.layer) s.layer.remove(s); sprites.length = 0; } };
 }
 
 /**

@@ -156,3 +156,18 @@ agujero en esa planta). El kit está en `src/art/city/floors.js`.
 - `buildMarket(engine).cores`: un núcleo por tramo, de la planta más baja a la más alta. El de las bases baja hasta
   la calle, así que se puede entrar y subir por todos los edificios. El detalle está en `docs/kit_api.md`,
   sección 14.
+
+## Salas por zonas, naves y muros entre salas (para Destrucción)
+
+- Cada planta de cada tramo se reparte a su manera en salas chicas, medianas y grandes, cada una con su registro
+  en `floors` y su tipo. A veces la planta entera es una sola sala.
+- Las naves (`size: 'nave'`) ocupan dos o tres plantas (`storeys`), con un altillo por planta (`floor.mezz`), su
+  barandilla y una escalera desde el suelo. `walk.levels` y `walk.stairs` dicen por dónde se anda arriba.
+- Entre dos salas hay un tabique con puerta (`sala-bloque-tabique`); en los extremos del tramo, una medianera de
+  ladrillo maciza (`sala-ladrillo-medianera`). Llevan su mapa de juntas.
+- Detrás de cada sala de planta hay un pasillo (`sala-<material>-pasillo-<tipo>`) y un relleno de hormigón
+  (`sala-hormigon-relleno`), así que un agujero en el fondo nunca enseña las filas lejanas.
+- Las tiendas de la calle guardan sus medianeras y su relleno en `room.hidden`. No se ponen al cargar; Destrucción
+  los pone con `placeRoomHidden(layer, room, { tags })` cuando abre el local.
+- Puertas en altura: `buildMarket(engine).entrances`, cada una con la sala a la que da (`floor`). El detalle está en
+  `docs/kit_api.md`, sección 15.

@@ -311,7 +311,7 @@ export function pillarsOf(slot) {
  */
 export function linkSupports(floors) {
   const by = new Map();
-  for (const f of floors) { const k = f.building + ':' + f.floor; if (!by.has(k)) by.set(k, []); by.get(k).push(f); }
+  for (const f of floors) { const k = f.building + ':' + (f.floor + (f.storeys || 1) - 1); if (!by.has(k)) by.set(k, []); by.get(k).push(f); }
   for (const f of floors) {
     const below = by.get(f.building + ':' + (f.floor - 1)) || [];
     const cols = below.flatMap((b) => b.pillars || []);
@@ -369,7 +369,7 @@ export function makeFloorStructure(slot, o = {}) {
   for (let k = rnd.int(1, 3); k > 0; k--) add(makeLooseRebar(rnd.int(0, 3)), X0 + rnd.int(0, Math.max(0, W - 30)), Y0 - 2, 'ferralla', { extra: { loose: true } });
   // a piece of the stair core or of the lift shaft, the same on every storey of the stretch
   if (slot.core) {
-    const cw = slot.core === 'ascensor' ? 26 : 44, cx = X0 + Math.round(W * 0.68);
+    const cw = slot.core === 'ascensor' ? 26 : 44, cx = slot.coreX ? Math.round(slot.coreX[0]) : X0 + Math.round(W * 0.68);
     add(slot.core === 'ascensor' ? makeLiftShaft(cw, H, v) : makeStairCore(cw, H), cx, Y0, slot.core === 'ascensor' ? 'ascensor' : 'escalera', { dz: 'nucleo' });
   }
   return { parts };

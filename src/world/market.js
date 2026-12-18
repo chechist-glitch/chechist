@@ -37,8 +37,8 @@ import { makeBuilding, GROUND_H, FLOOR_H } from '../art/city/buildings.js';
 import { flattenPiece, pieceFx, LIGHT, M, Rng } from '../art/city/core.js';
 import { makeShaft, makeSkybridge, makeGlowDot } from '../art/city/towers.js';
 import { makeSkyline, makeTower, makeMegablock, makeGiantAd } from '../art/city/skyline.js';
-import { makeAdPanel } from '../art/city/signs.js';
-import { makeCableSpan, makeLaundryLine, makeGallery, makeMetalStair, makeBalcony, makeACUnit, makeFireEscape, makeRailing } from '../art/city/attachments.js';
+import { makeAdPanel, makeBladeSign, SIGN_TEXTS } from '../art/city/signs.js';
+import { makeCableSpan, makeLaundryLine, makeGallery, makeMetalStair, makeBalcony, makeACUnit, makeFireEscape, makeRailing, makeBay, makeHighDoor, makeSignPole } from '../art/city/attachments.js';
 import { makeDeckEdge, makeFountain, makeMotorwaySpan, makePier } from '../art/city/plaza.js';
 import { makeRoofSet, ROOF_DZ } from '../art/city/roofs.js';
 import {
@@ -183,11 +183,13 @@ function haze(sd, rgb, k, kb, e) {
  * Build the night market canyon into an engine.
  * @param {Object} engine  from createEngine
  * @returns {Object} { camera, bounds, shots, anchors, shops, cutaways, doors, lanes, rooms, floors, placeFloorRoom }
- *          floors: one record per storey and stretch of facade of every front building (floors.js floorSlots);
+ *          floors: one record per room of every storey and stretch of facade of every front building (floors.js
+ *          floorSlots: rooms of mixed sizes, halls two or three storeys high with mezzanines);
  *          placeFloorRoom(engine, floor, o): builds the room behind that storey and the structure inside its walls,
  *          on demand -> { sprites, pieces, structure, remove() }; foundations: the cimiento-<building> band of every
  *          front building (always there); climb: [{ kind: 'ladder'|'ledge'|'pipe'|'fireEscape'|'wall', x0, x1, y0, y1, z }]
  *          what can be grabbed or climbed; platforms: [{ x0, x1, y, z, kind }] what can be stood on (world px)
+ *          entrances: [{ x0, x1, y, z, floor }] the doors at height (galleries, plinth roofs) and the room they open into
  * o.onProgress(p, step): called between the steps of the build, p 0..1 (a loading screen; marketSteps lets it draw
  * between them)
  */
@@ -374,6 +376,8 @@ export function* marketSteps(engine) {
   const front = [], shops = [], rooms = [], cutaways = [], doors = [], floors = [], foundations = [];
   // for the climber (src/game): what can be grabbed or climbed, and what can be stood on up there (world px)
   const climb = [], platforms = [];
+  // doors at height (galleries, terraces) into a storey: [{ x0, x1, y, z, floor }]; the plinth roofs
+  const entrances = [], terraces = [];
   // the foundation band of a front building: at ground level, hidden behind its ground storey, it stays when all falls
   const foundation = (id, u0, W) => {
     const h = A.place(facade, makeFoundation(id, W), u0, 0, { dz: 3, lights: false, each: () => ({ tags: { foundation: id } }) });
@@ -447,6 +451,7 @@ export function* marketSteps(engine) {
     const tw = tower(d, b, u, d.id === 'b1' || d.id === 'b3' || d.id === 'b5' ? 1 : 0);
     front.push({ ...d, u0: u, u1: u + W, x0: u / pF, x1: (u + W) / pF, h: b.h, tower: tw });
     foundation(d.id, u, W);
+    terraces.push({ id: d.id, u, W, top: b.h });
     addFloors(d.id, u, W, b.info.floors - 1, tw, segs.filter((g) => g.t === 'slot' && g.h > GROUND_H).map((g) => [(u + g.x) / pF, (u + g.x + g.w) / pF]), d.style);
     u += W;
   }
@@ -467,7 +472,7 @@ export function* marketSteps(engine) {
   const cores = [];
   for (const f of floors) {
     if (!f.coreX) continue;
-    const id = f.id.replace(/-p[0-9]+[ab]?$/, '');
+    const id = f.id.replace(/-p[0-9]+[a-z]?$/, '');
     let c = cores.find((q) => q.id === id);
     if (!c) cores.push(c = { id, building: f.building, kind: f.core, x0: f.coreX[0], x1: f.coreX[1], y0: /-base$/.test(id) ? 0 : f.y0, y1: f.y1, z: f.zFacade + 32, floors: [] });
     c.y0 = Math.min(c.y0, /-base$/.test(id) ? 0 : f.y0); c.y1 = Math.max(c.y1, f.y1); c.floors.push(f.id);
@@ -489,6 +494,8 @@ export function* marketSteps(engine) {
     });
   }
   const F = (id) => front.find((f) => f.id === id);
+  // the climbing routes up the plinths and shafts: [building, x from its left edge, first step y, top y]
+  const ROUTES = [['b5', 60, 104, 1360], ['b1', 50, 178, 1500], ['b3', 210, 320, 1240]];
   const alley = { x0: F('b2').x1, x1: F('b3').x0 };
   const alleyMid = (alley.x0 + alley.x1) / 2;
 
@@ -537,17 +544,58 @@ export function* marketSteps(engine) {
   // ---- the second level over the street: galleries on posts at the first floor of three plinths, the metal stairs
   //      that climb to them, a stall up there with its light
   {
-    const pP = P(props.z), GAL_Y = 104;
-    [['b0', 0.06, 0.66, 0.34, 'noodles'], ['b3', 0.12, 0.92, 0.6, 'grill'], ['b5', 0.04, 0.9, null, null]].forEach(([id, a, z, sx, kind], i) => {
+    const pP = P(props.z);
+    const door = makeHighDoor(340), doorAt = (X, Y) => {
+      A.place(facade, door, X * pF, Y * pF, { dz: -2, lights: false });
+      const fl = floors.find((f) => X >= f.x0 && X <= f.x1 && Math.abs(f.y0 - Y) < 40);
+      entrances.push({ x0: X + 4, x1: X + 30, y: Y, z: facade.z - 2, floor: fl ? fl.id : null });
+    };
+    // [building, from, to, stall at, stall kind, deck height, stairs on the left]
+    const galY = {};
+    [['b0', 0.06, 0.66, 0.34, 'noodles', 104, true], ['b3', 0.12, 0.92, 0.6, 'grill', 104, false], ['b5', 0.04, 0.9, null, null, 104, true],
+      ['b1', 0.1, 0.8, null, null, 178, true], ['b4', 0.05, 0.95, 0.5, 'noodles', 178, false], ['b6', 0.1, 0.7, null, null, 252, true],
+      ['b2', 0.15, 0.85, null, null, 252, false]].forEach(([id, a, z, sx, kind, GY, left], i) => {
       const f = F(id), X0 = f.x0 + (f.x1 - f.x0) * a, X1 = f.x0 + (f.x1 - f.x0) * z;
-      const gal = makeGallery(310 + i, { w: (X1 - X0) * pP, h: GAL_Y * pP });
-      put(props, gal, X0, 0, { lights: strongest(gal, 1), dz: -6 });
-      const left = i !== 1, stX = left ? X0 - 70 / pP : X1;
-      put(props, makeMetalStair(320 + i, { h: GAL_Y * pP, w: 70, side: left ? 'right' : 'left' }), stX, 0, { lights: false, dz: -6 });
-      platforms.push({ kind: 'pasarela', x0: X0, x1: X1, y: GAL_Y, z: props.z - 6 });
-      climb.push({ kind: 'fireEscape', x0: stX, x1: stX + 70 / pP, y0: 0, y1: GAL_Y, z: props.z - 6 });
-      climb.push({ kind: 'ledge', x0: X0, x1: X1, y0: GAL_Y - 4, y1: GAL_Y, z: props.z - 6 });
-      if (kind) { const st = makeFoodStall(330 + i, { kind, w: 96 }); put(props, st, X0 + (X1 - X0) * sx, GAL_Y, { lights: strongest(st, 1), dz: -10 }); }
+      galY[id] = GY;
+      const gal = makeGallery(310 + i, { w: (X1 - X0) * pP, h: GY * pP });
+      put(props, gal, X0, 0, { lights: i < 3 ? strongest(gal, 1) : false, dz: -6 });
+      const stX = left ? X0 - 70 / pP : X1;
+      put(props, makeMetalStair(320 + i, { h: GY * pP, w: 70, side: left ? 'right' : 'left' }), stX, 0, { lights: false, dz: -6 });
+      platforms.push({ kind: 'pasarela', x0: X0, x1: X1, y: GY, z: props.z - 6 });
+      climb.push({ kind: 'fireEscape', x0: stX, x1: stX + 70 / pP, y0: 0, y1: GY, z: props.z - 6 });
+      climb.push({ kind: 'ledge', x0: X0, x1: X1, y0: GY - 4, y1: GY, z: props.z - 6 });
+      if (kind) { const st = makeFoodStall(330 + i, { kind, w: 96 }); put(props, st, X0 + (X1 - X0) * sx, GY, { lights: strongest(st, 1), dz: -10 }); }
+      for (const t of [0.22, 0.78]) doorAt(X0 + (X1 - X0) * t, GY);
+    });
+    // the plinth roofs are terraces: a railing at the edge, a door into the shaft, a platform and its ledge
+    const tRail = new Map();
+    for (const t of terraces) {
+      const fr = F(t.id), Y = t.top / pF;
+      if (!tRail.has(t.W)) tRail.set(t.W, makeRailing(t.W, 20, 'bars', new Rng(t.W), { name: 'azotea-barandilla' }));
+      A.place(facade, tRail.get(t.W), t.u, t.top, { dz: -4, lights: false });
+      platforms.push({ kind: 'terraza', x0: t.u / pF, x1: (t.u + t.W) / pF, y: Y, z: facade.z + 4 });
+      climb.push({ kind: 'ledge', x0: t.u / pF, x1: (t.u + t.W) / pF, y0: Y - 4, y1: Y, z: facade.z - 4 });
+      if (fr && fr.tower) {
+        const X = fr.tower.x0 / pF + 12;
+        A.place(facade, door, X * pF, t.top - 8, { dz: fr.tower.dz - 2, lights: false });
+        const fl = floors.find((q) => q.building === t.id && /-t0-/.test(q.id) && X >= q.x0 && X <= q.x1 && Math.abs(q.y0 - Y) < 60);
+        entrances.push({ x0: X + 4, x1: X + 30, y: Y, z: facade.z + fr.tower.dz - 2, floor: fl ? fl.id : null });
+      }
+    }
+    // bay windows (miradores) standing out of the plinths above the galleries, their caps to stand on; none where
+    // a climbing route goes up (ROUTES, below)
+    FRONT.forEach((d, i) => {
+      const f = F(d.id), lo = (galY[d.id] || 0) * pF + 32;
+      const free = (X) => !ROUTES.some(([id, dx]) => { const R = F(id).x0 + dx; return X + 66 > R - 32 && X < R + 106; });
+      let k = 2;
+      while (GROUND_H + (k - 1) * FLOOR_H + 10 < lo) k++;
+      [0.2, 0.66].forEach((t, j) => {
+        const kk = GROUND_H + k * FLOOR_H + 66 < f.h - 12 ? k + j : k, by = GROUND_H + (kk - 1) * FLOOR_H + 10;
+        const X = f.x0 + (f.x1 - f.x0) * t;
+        if (by + 56 > f.h - 10 || !free(X)) return;
+        A.place(facade, makeBay(350 + i * 3 + j, { w: 60, h: 56 }), X * pF, by, { dz: -16, lights: false });
+        platforms.push({ kind: 'mirador', x0: X, x1: X + 60 / pF, y: (by + 56) / pF, z: facade.z - 16 });
+      });
     });
   }
 
@@ -589,12 +637,13 @@ export function* marketSteps(engine) {
   })();
 
   yield [at('roofs'), 'roofs'];
-  // ---- the climbing route up b5, from the gallery (y 104) to y ~1340: a balcony, an AC unit on its brackets or a
-  //      short fire escape every storey (74 px), alternating sides, every one a platform or a hold (climb)
-  {
-    const RX = F('b5').x0 + 60, dzR = -18, zR = facade.z + dzR;
-    const bal = makeBalcony(910, { w: 56, clutter: 0.5 }), ac = makeACUnit(911, { size: 'small' }), fe = makeFireEscape(912, { floors: 1, floorH: 74, w: 60 });
-    for (let k = 1, y = 104 + 74; y < 1360; k++, y += 74) {
+  // ---- the climbing routes (ROUTES: up b5 from its gallery, b1 from its gallery, b3 from the plaza): a balcony,
+  //      an AC unit on its brackets or a short fire escape every storey (74 px), alternating sides, every one a
+  //      platform or a hold (climb)
+  const bal = makeBalcony(910, { w: 56, clutter: 0.5 }), ac = makeACUnit(911, { size: 'small' }), fe = makeFireEscape(912, { floors: 1, floorH: 74, w: 60 });
+  for (const [id, dx, Y0, Y1] of ROUTES) {
+    const RX = F(id).x0 + dx, dzR = -18, zR = facade.z + dzR;
+    for (let k = 1, y = Y0 + 74; y < Y1; k++, y += 74) {
       if (Math.abs(y - PLAZA_Y) < 30) continue;                                 // the plaza is this step
       const X = RX + (k % 2 ? 0 : 74), kind = k % 3;
       if (kind === 0) { A.place(facade, bal, (X - 28) * pF, y * pF, { dz: dzR, lights: false }); platforms.push({ kind: 'balcon', x0: X - 28, x1: X + 28, y, z: zR }); }
@@ -602,6 +651,24 @@ export function* marketSteps(engine) {
       else { A.place(facade, fe, (X - 30) * pF, (y - 74) * pF, { dz: dzR, lights: false }); climb.push({ kind: 'fireEscape', x0: X - 30, x1: X + 30, y0: y - 74, y1: y, z: zR }); platforms.push({ kind: 'escalera', x0: X - 30, x1: X + 30, y, z: zR }); }
       if (k % 4 === 0) put(wiresHigh, makeLaundryLine(930 + k, { w: Math.round(74 * P(wiresHigh.z)), drop: 6, fill: 0.6 }), RX, y + 30, { lights: false });
     }
+  }
+
+  // ---- signs that cross the street towards the camera: blade signs out on poles in front of the facade (layer kerb,
+  //      z -16), the pole a row of short bars at the depths between; and from the near pavement (behind the camera)
+  //      signs on poles reaching back over the street (layer span, z -100). The parallax shows the depth.
+  {
+    const words = SIGN_TEXTS.blade, rod = makeSignPole(960);
+    const pole = (X, Y, zs) => { for (const [layer, dz] of zs) put(layer, rod, X, Y, { dz, lights: false }); };
+    const FROM_FACADE = [[facade, -6], [facade, -16], [props, 2], [props, -8], [play, 4], [play, -6], [kerb, 6]];
+    // (not on fg1: up there a kit piece costs some forty draws in the far view)
+    const FROM_NEAR = [[spanL, -10], [spanL, -20], [spanL, -30], [spanL, -40]];
+    const hang = (layer, X, Y, k, zs, lit) => {
+      const sign = makeBladeSign(960 + k, { text: words[(k * 5 + 3) % words.length], style: k % 3 ? 'neon' : 'box', side: 'left' });
+      put(layer, sign, X, Y, { lights: lit ? strongest(sign, 1) : false });
+      pole(X, Y + Math.max(0, (sign.h || 60) - 16) / P(layer.z), zs);
+    };
+    [[-60, 200], [330, 236], [720, 192], [1130, 228], [1560, 204], [1990, 240], [2420, 210]].forEach(([X, Y], k) => hang(kerb, X, Y, k, FROM_FACADE, k === 2 || k === 5));
+    [[140, 372], [900, 408], [1700, 390]].forEach(([X, Y], k) => hang(spanL, X, Y, 7 + k, FROM_NEAR, false));
   }
 
   // ---- crossing the frame in front of the street (layer 'span', z -100): two enclosed walkways high up and
@@ -812,7 +879,7 @@ export function* marketSteps(engine) {
     anchors: { alley: [alleyMid, 0, 60] },
     shops, rooms, plaza,
     lanes: { ...LANES, motorway: [{ z: -56, y: MOTOR_Y, x0: -1600, x1: 3600, dir: 1 }, { z: -32, y: MOTOR_Y, x0: -1600, x1: 3600, dir: -1 }] },
-    climb, platforms, cores, floors, foundations, placeFloorRoom: (eng, fl, o = {}) => placeFloorRoom(eng, fl, { layer: facade, ...o }),
+    climb, platforms, entrances, cores, floors, foundations, placeFloorRoom: (eng, fl, o = {}) => placeFloorRoom(eng, fl, { layer: facade, ...o }),
     cutaways: cutaways.map((c) => ({ id: c.id, sprites: c.sprites })),
     doors: doors.map((c) => ({ id: c.id, sprites: c.sprites })),
   };
