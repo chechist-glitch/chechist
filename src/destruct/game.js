@@ -25,7 +25,8 @@ import { raycast } from '../game/physics.js';
 import { makeCar } from '../art/city/vehicles.js';
 import { parallax } from '../constants.js';
 
-const BULLET = 30, EXPLODE = 100 / 3;
+// the game already speaks destruct units (energy 30 = a bullet, 100 = a hand grenade), so nothing is rescaled
+const BULLET = 30, EXPLODE = 100;
 
 /**
  * @param {Object} engine
@@ -71,7 +72,7 @@ export function attachDestruction(engine, game, o = {}) {
   bus.on('explode', (e) => {
     if (e.source === 'destruct') return;
     quiet++;
-    try { destruct.explode({ x: e.x, y: e.y, z: e.z || 0, radius: e.radius, energy: (e.energy === undefined ? 3 : e.energy) * EXPLODE }); } finally { quiet--; }
+    try { destruct.explode({ x: e.x, y: e.y, z: e.z || 0, radius: e.radius, energy: e.energy === undefined ? EXPLODE : e.energy }); } finally { quiet--; }
   });
   const skips = [];             // game impacts to ignore: shots that a destructible stopped first
   bus.on('impact', (e) => {
@@ -79,7 +80,7 @@ export function attachDestruction(engine, game, o = {}) {
     const k = skips.findIndex((s) => Math.abs(s - now) < 0.05);
     if (k >= 0) { skips.splice(k, 1); return; }
     const d = e.dir || [1, 0];
-    destruct.impact({ x: e.x, y: e.y, z: e.z || 0, dir: [d[0], d[1], 0], energy: (e.energy || 1) * BULLET });
+    destruct.impact({ x: e.x, y: e.y, z: e.z || 0, dir: [d[0], d[1], 0], energy: e.energy || BULLET });
   });
   bus.on('shoot', (e) => {
     const T = game.weapon.tune, d = e.dir || [1, 0], z = e.z || 0;
@@ -89,7 +90,7 @@ export function attachDestruction(engine, game, o = {}) {
     if (!hit) return;
     const now = game.time;
     if (h) skips.push(now + tGame / T.speed);
-    timers.push({ t: now + hit.t / T.speed, fn: () => destruct.impact({ x: hit.x, y: hit.y, z: hit.z, dir: [d[0], d[1], 0], energy: T.energy * BULLET, target: hit.target }) });
+    timers.push({ t: now + hit.t / T.speed, fn: () => destruct.impact({ x: hit.x, y: hit.y, z: hit.z, dir: [d[0], d[1], 0], energy: T.energy || BULLET, target: hit.target }) });
   });
 
   // ---- events: destruction -> game
