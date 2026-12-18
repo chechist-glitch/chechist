@@ -182,9 +182,15 @@ Pendiente:
   `DIRECTOR_TUNING` para el menú de opciones.
 
 **Encargos añadidos el 18-12-2026 (segunda ronda de notas del propietario):**
-- **Óptica:** investigar las mejores técnicas de DOF cinematográfico (y optimizarlo); arreglar que los objetos no se
-  desenfoquen igual que el suelo a la misma distancia; y bokeh ORGÁNICO y redondo, con texturas de diafragma (deja de
-  ser cuadrado).
+- **Óptica: HECHO y unido (95674dd y a12de5f).**
+  - Investigación: el informe está en `optica_investigacion_dof.md`, en la carpeta de notas. La conclusión es seguir
+    por capas, con sprites para los brillos.
+  - Fallo arreglado: suelo, piezas y primer plano comparten los mismos radios, y los reflejos se desenfocan con el
+    suelo (`reflectionDof 0`).
+  - Bokeh redondo y orgánico por defecto: borde irregular, anillos, polvo, rayas (`post.scratches`) y una semilla de
+    objetivo (`post.lensSeed`). El cuadrado sigue disponible.
+  - Las chispas, las trazadoras y las balas se desenfocan según su propia profundidad.
+  - Cuesta algo menos que antes.
 - **Jugabilidad:** cámara más desde abajo, en contrapicado más marcado. Mecánica nueva: al apuntar por debajo del
   personaje, el tiro se curva hacia la cámara (z negativa), más cuanto más abajo, y las balas pasan silbando por el
   primer plano con estela, desenfoque y zumbido. Destrucción tiene que cubrir esas profundidades en su `hitTest`.
