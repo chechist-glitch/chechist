@@ -47,8 +47,10 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
   - edificios conectados por núcleos de escalera o ascensor;
   - rótulos en japonés y glifos inventados (`src/art/font.js`).
 - **Juego:**
-  - cámara de operador lejana: retraso, zoom dinámico y cámara al hombro (`DIRECTOR_TUNING.handheld`, o
-    `cam=handheld:x` en la URL);
+  - cámara de operador lejana (zoom 0,78, se ven cinco plantas): retraso, zoom dinámico y cámara al hombro
+    (`DIRECTOR_TUNING.handheld`, o `cam=handheld:x` en la URL);
+  - menú radial a cámara lenta (`src/game/wheel.js`): se abre manteniendo Tab, el botón central o LB; los
+    poderes que se registran en el arsenal salen solos (con `entry.desc` como descripción);
   - apuntado libre con el ratón (`src/game/aim.js`), una mira animada por arma (`sights.js`) y ayuda con H;
   - arsenal único (`arsenal.js`): 0 carabina, 1–6 poderes, 7 arpón, 8 imán, 9 mazo, y la onda y la sierra con
     la rueda; clic derecho, granada a la mira;
@@ -57,7 +59,10 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
 - **Destrucción:**
   - ladrillo a ladrillo, con escombros horneados;
   - desgarro progresivo (`destruct.tear`), fragmentación en vuelo y `crush`;
-  - seis poderes que apuntan a la mira (`powers.js`).
+  - seis poderes que apuntan a la mira (`powers.js`);
+  - explosiones con humo de fluido en GPU (rejilla de vóxeles) que sube entre las torres, onda de polvo, brasas
+    y fuego que se propaga y chamusca; se pinta antes del DOF mediante `r.forwardHooks` de `atmos.js`, que
+    además exporta `PLIGHTS_GLSL`. Como mucho dos rejillas de humo a la vez;
   - API en la cabecera de `src/destruct/index.js`.
 - **Vida:**
   - gente, tráfico, coches voladores, animales, lluvia y asfalto;
@@ -68,13 +73,13 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
 ## Qué falta por terminar (en marcha)
 
 - **Óptica:** profundidad de campo más definida, bokeh cuadrado y brillos especulares que se conviertan en bokeh.
-- **Destrucción:**
-  - explosiones volumétricas con humo en rejilla de vóxeles y fuego que se propaga;
-  - romper las cosas dentro de los locales (cada objeto con su física);
-  - seis poderes más.
-- **Jugabilidad:**
-  - menú radial a cámara lenta para elegir arma o poder;
-  - quitar el bloqueo de las armas dentro de los locales (cuando Destrucción lo tenga).
+- **Destrucción**, por este orden:
+  1. romper las cosas dentro de los locales (cada objeto con su física);
+  2. cráteres en el suelo;
+  3. seis poderes más;
+  4. volutas en lo alto de la columna de humo (ahora arriba parece un velo).
+- **Jugabilidad:** quitar el bloqueo de las armas dentro de los locales (cuando Destrucción lo tenga) y enganchar
+  el brazo al personaje nuevo de Movimiento.
 - **Movimiento:**
   - personaje redibujado a unos 58 px, que quepa por una puerta de 68;
   - saltos (doble, de pared y largo), agacharse, deslizarse, rodar y escalar;
