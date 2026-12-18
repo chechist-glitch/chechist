@@ -32,14 +32,18 @@
 //   ui=0               no arsenal HUD, no sight, no help panel (films)
 //   rooms=0            keep the street's placeholder rooms (no walk-in rooms; to compare costs)
 //   roomLights=<n>     lights of a room that stay on seen from the street (default 2); roomShadows=1: with shadows
+//   loader=0           no loading screen (src/ui/loader.js; never with manual=1); loader=page: drawn on the page, not
+//                      in a worker; loader=demo: only the loading screen, the load faked (demo:0.47 frozen at 47 %);
+//                      loaderDebug=1: window.__loader tells its state and frame rate (scripted captures)
 //
 // window.__azahar = { engine, game, info, at(t) } ; at(t) advances the simulation to time t (never backwards),
-// draws that frame and returns engine.stats. window.__ready = true after the first frame.
+// draws that frame and returns engine.stats. window.__ready = true after the first frame (and once the loading screen
+// has gone, when there is one).
 //
 // Playable single-file build:  node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html --out dist/play.html
 
 import { createEngine, clampAspect } from '../engine/index.js';
-import { buildMarket } from '../world/market.js';
+import { marketSteps } from '../world/market.js';
 import { createGame } from '../game/game.js';
 import { makeRoom } from '../art/city/interiors.js';
 import { placePiece } from '../art/city/core.js';
@@ -49,6 +53,7 @@ import { attachPowers } from '../destruct/powers.js';
 import { attachPhysicalWeapons } from '../game/physical.js';
 import { attachDress } from '../life/dress.js';
 import { buildCourse } from '../game/course.js';
+import { createLoader } from '../ui/loader.js';
 
 /** Weapon picks of the recorded scripts: [time, arsenal id]. */
 export const PICKS = {
@@ -104,10 +109,22 @@ export const SCRIPTS = {
   }),
 };
 
-function main() {
+async function main() {
   const params = new URLSearchParams(location.search);
   const num = (k, d) => (params.has(k) && isFinite(Number(params.get(k))) ? Number(params.get(k)) : d);
   document.body.style.cssText = 'margin:0;background:#000;overflow:hidden;';
+  // ---- the loading screen (src/ui/loader.js): the load runs in steps, the screen draws and plays in between; the
+  //      shares of the bar follow the times measured on a desktop (the street ~80 %, warming the GPU ~15 %)
+  const lp = params.get('loader') || '';
+  const loader = params.get('manual') !== '1' && lp !== '0' ? createLoader({ worker: lp !== 'page', debug: params.get('loaderDebug') === '1' }) : null;
+  if (loader && lp.startsWith('demo')) return demoLoad(loader, lp);
+  const at = async (p, step) => { if (loader) { loader.progress(p, step); await loader.breathe(); } };
+  if (loader) await loader.ready;
+  try { await load(params, num, loader, at); } catch (e) { if (loader) loader.remove(); throw e; }
+}
+
+async function load(params, num, loader, at) {
+  await at(0, 'engine');
   const app = document.getElementById('app') || document.body;
   const canvas = document.createElement('canvas');
   canvas.style.cssText = 'position:absolute;display:block;';
@@ -119,7 +136,12 @@ function main() {
   let engine;
   try { engine = createEngine(canvas); } catch (e) { app.textContent = e.userMessage || String(e); app.style.color = '#fff'; throw e; }
   if (params.get('q')) engine.setQuality(params.get('q'));
-  const info = buildMarket(engine);
+  let info;
+  for (const it = marketSteps(engine); ;) {
+    const r = it.next();
+    if (r.done) { info = r.value; break; }
+    await at(0.003 + 0.797 * r.value[0], r.value[1]);
+  }
   const scene = engine.scene;
 
 
@@ -153,6 +175,7 @@ function main() {
     for (const kv of (params.get(k) || '').split(',')) { const [a, b] = kv.split(':'); if (a && b !== undefined && isFinite(+b)) T[a] = +b; }
     return T;
   };
+  await at(0.8, 'game');
   const game = createGame(engine, {
     tune: { camera: tuneOf('cam'), player: tuneOf('pl'), weapon: tuneOf('gun') },
     hud: params.get('ui') === '0' ? false : undefined,
@@ -162,8 +185,10 @@ function main() {
     roomTune: { streetLights: num('roomLights', 2), streetShadows: params.get('roomShadows') === '1' },
     bounds: { x0: x0 + 200, x1: x1 - 200 },
   });
+  await at(0.818, 'destruct');
   const destruct = attachDestruction(engine, game);     // the street breaks (bullets, grenades, explosions)
   // the powers register themselves in the arsenal (1..6; their own picker, keys and HUD stay off)
+  await at(0.835, 'powers');
   if (!game.arsenal) throw new Error('play: the game has no arsenal');
   const powers = attachPowers(engine, game, destruct, { arsenal: true });
   const gear = attachPhysicalWeapons(engine, game, destruct);   // 7 harpoon, 8 magnet, 9 hammer; wave and saw on the wheel
@@ -187,6 +212,7 @@ function main() {
       fuse: tf + 0.6, contact: true, energy: destruct.grenade.energy, radius: destruct.grenade.radius });
     game.cameraHit({ shake: 0.06, zoom: 0.01 });
   };
+  await at(0.836, 'dress');
   const dress = attachDress(engine, game);      // the rooms dressed: things, life, light (src/life/dress.js)
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
@@ -229,20 +255,47 @@ function main() {
       return { ...engine.stats, glError: engine.gl.getError(), phase: game.rooms.phase, state: game.player.state, x: game.player.x, y: game.player.y };
     },
   };
-  if (params.get('warm') !== '0') game.warm();
+  if (params.get('warm') !== '0') {
+    // game.warm sweeps the camera over the director's bounds: narrowed here to one stop per call, the loading screen
+    // moves on between them
+    const d = game.director, B = d.bounds, x0 = B ? B.x0 : game.player.x - 600, x1 = B ? B.x1 : game.player.x + 600;
+    for (let x = x0; x <= x1 + 319; x += 320) {
+      await at(0.848 + 0.15 * (x - x0) / (x1 - x0 + 320), 'warm');
+      d.bounds = { x0: Math.min(x, x1), x1: Math.min(x, x1) };
+      game.warm();
+    }
+    d.bounds = B;
+  }
   game.draw();
   const s = engine.stats;
   console.log('[play] shops', shops.map((q) => q.id + ' door ' + q.doorX + '+' + q.doorW).join(', '));
   const lm = engine.renderer.lens;
   console.log(`[play] lens margins ${lm.marginX.toFixed(2)} x ${lm.marginY.toFixed(2)} (reserved for the director)`);
   console.log(`[play] ${s.width}x${s.height} drawCalls=${s.drawCalls} sprites=${s.sprites} lonchas=${s.lonchas} lights=${s.lights} cpuMs=${s.frameMs.toFixed(2)} glError=${engine.gl.getError()}`);
-  window.__ready = true;
-  if (params.get('manual') !== '1') {
+  const go = () => {
     game.start();
     if (hud.parentNode) setInterval(() => {
       const st = engine.stats, p = game.player;
       hud.textContent = `${st.width}x${st.height} cpu ${st.frameMs.toFixed(1)} ms draws ${st.drawCalls} lonchas ${st.lonchas} lights ${st.lights} | ${p.state} x ${p.x.toFixed(0)} ${game.rooms.phase}`;
     }, 250);
+  };
+  // the game starts in the blackout of the loading screen, its lights come on as the screen opens
+  if (loader) { loader.progress(1, 'done'); await loader.finish({ dark: go, lights: canvas }); }
+  window.__ready = true;
+  if (!loader && params.get('manual') !== '1') go();
+}
+
+/** loader=demo[:p]: only the loading screen, the load faked (p: frozen there); window.__ready after a second. */
+async function demoLoad(loader, spec) {
+  const keys = ['engine', 'far', 'back', 'front', 'rooms', 'tower', 'plaza', 'stalls', 'atlas', 'game', 'destruct', 'dress', 'warm'];
+  const fixed = spec.includes(':') ? Number(spec.split(':')[1]) : -1;
+  await loader.ready;
+  setTimeout(() => { window.__ready = true; }, 1000);
+  for (const t0 = performance.now(); ;) {
+    const p = fixed >= 0 ? fixed : Math.min(1, (performance.now() - t0) / 20000);
+    loader.progress(p, keys[Math.min(keys.length - 1, Math.floor(p * keys.length))]);
+    if (p >= 1) { await loader.finish(); return; }
+    await new Promise((r) => setTimeout(r, 150));
   }
 }
 

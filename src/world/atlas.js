@@ -12,6 +12,7 @@
 //   const h = P.place(layer, piece, x, y, { ...placePiece options });   // lights / fx now, sprites deferred
 //   P.add(layer, spriteData, { x, y, dz, ... });                          // one plain sprite through the atlas
 //   P.commit();             // packs every layer's atlas, adds the sprites in the recorded order
+//   for (const k of P.commitSteps()) ...   // the same, a step at a time (k: share done; a loading screen draws between)
 //   h.sprites               // the live sprites, filled by commit()
 //
 // Atlases are per layer (sheet 2048 wide, up to 4096 tall, more sheets if needed). Frames larger than
@@ -179,6 +180,12 @@ export function createPlacer() {
 
   /** Pack the atlases and add every recorded sprite, in the recorded order. */
   function commit() {
+    const it = commitSteps();
+    while (!it.next().done);
+  }
+
+  /** commit one step at a time (a loading screen draws between them): yields the share done so far, 0..1. */
+  function* commitSteps() {
     if (committed) return;
     committed = true;
     const byLayer = new Map();
@@ -193,12 +200,24 @@ export function createPlacer() {
       if (!m.has(r.sd)) m.set(r.sd, { sd: r.sd, r: rc });
       r.item = m.get(r.sd);
     }
-    for (const [, m] of byLayer) {
-      const sheets = pack([...m.values()]);
-      for (const sh of sheets) { const sd = buildSheet(sh); for (const it of sh.items) it.sheetSD = sd; }
+    const sheets = [];
+    for (const [, m] of byLayer) sheets.push(...pack([...m.values()]));
+    // the cost goes with the texels: building a sheet ~1, making its textures on the GPU ~2 (measured on a desktop)
+    let total = 0, done = 0;
+    for (const sh of sheets) total += 3 * sh.w * sh.h;
+    for (const sd of new Set(reqs.filter((r) => r.own).map((r) => r.sd))) total += 2 * sd.w * sd.h;
+    for (const sh of sheets) {
+      yield Math.min(1, done / total);
+      const sd = buildSheet(sh);
+      for (const it of sh.items) it.sheetSD = sd;
+      done += sh.w * sh.h;
     }
+    // the first sprite of every sheet (or own texture) makes its textures on the GPU: one step each
+    const made = new Set();
     for (const r of reqs) {
       if (r.empty) continue;
+      const tex = r.own || !r.item ? r.sd : r.item.sheetSD;
+      if (!made.has(tex)) { made.add(tex); yield Math.min(1, done / total); done += 2 * tex.w * tex.h; }
       let s;
       if (r.own || !r.item) s = r.layer.add(r.sd, r.fields);
       else {
@@ -217,5 +236,5 @@ export function createPlacer() {
     }
   }
 
-  return { place, add, commit };
+  return { place, add, commit, commitSteps };
 }
