@@ -63,7 +63,9 @@ export function createGame(engine, o = {}) {
   const planeZ = () => rooms.z + (player.depth || 0);
   const weapon = createWeapon(engine, { bus, getWorld: () => player.world, getZ: planeZ, tune: tune.weapon,
     room: () => (rooms.phase === 'street' ? null : { ceiling: rooms.ceiling, front: rooms.front }) });
-  if (avatar.fill) avatar.fill.lookFree = true;          // the eye light keeps its reach under the look's shorter lights
+  // the player always stands out from the street: a stronger eye light (lookFree: it keeps its reach under the look's
+  // shorter lights); the rims are the puppet's own (two small back lights in the colours of the neon around them)
+  if (avatar.fill) { avatar.fill.lookFree = true; avatar.fill.intensity *= 1.5; avatar.fill.radius = Math.max(avatar.fill.radius || 0, 110); }
   director.reserve();
   const feel = createFeel(engine, { bus, input });
   const occluders = createOccluders(engine);
@@ -104,6 +106,9 @@ export function createGame(engine, o = {}) {
     cameraHit({ shake = 0, zoom = 0, flash: fl = 0, slow = 0, slowTime = 0.25 } = {}) {
       director.hit(shake, zoom);
       if (Math.abs(fl) > Math.abs(flash)) flash = fl;
+      // the strength of the slow motion (director.tune.slowMo: 0 = none, 1 = as asked, more = slower)
+      const sm = director.tune.slowMo === undefined ? 1 : director.tune.slowMo;
+      if (slow > 0 && slow < 1) slow = sm > 0 ? Math.max(0.05, 1 - (1 - slow) * sm) : 1;
       if (slow > 0 && slow < 1) { slowScale = Math.min(slowLeft > 0 ? slowScale : 1, slow); slowLeft = Math.max(slowLeft, slowTime); loop.timeScale = Math.min(loop.timeScale, slowScale); }
     },
     /** simulation time */

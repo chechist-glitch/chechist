@@ -16,6 +16,14 @@
 //             (smoke at night reads as a lit haze; an alpha puff in the dark street reads as a dark blot)
 //   heat      a short heat haze round the muzzle (engine.post.heat, applied in the lens pass)
 //
+// SHOTS AT THE CAMERA: aimed BELOW the horizontal the shot does not only go down, it curves to the front, towards the
+// camera (z -), more the further down it is aimed (curve): a little down it strikes the street in front of the
+// player, far down it flies past the lens. Such a bullet is a 3D FLYER drawn as a glowing trail of particles (they
+// grow and blur as it comes: the foreground's bokeh takes the bright points), with its own small light; a whoosh with
+// Doppler as it passes (weapon.volume, Web Audio) and a small camera hit when it passes very close. It strikes the
+// first thing on its 3D path: weapon.hitTest3 (Destruction, the foreground layers too) or the ground; the sparks of
+// that hit partly fly at the camera, and 'impact' carries dir3 [dx, dy, dz] for the debris.
+//
 //   emits  'shoot'   { x, y, z, dir: [dx, dy], weapon: 'carbine' }
 //          'impact'  { x, y, z, dir: [dx, dy], energy, normal: [nx, ny], surface, target? }   bullet hit; surface:
 //                    'solid' | 'floor' | 'wall' (the walk plane's own shapes) | 'target' (found by hitTest); target:
@@ -44,6 +52,9 @@ export const WEAPON_TUNING = {
   recoil: 30,         // px/s pushed back on the player per shot (on the ground)
   // the flame: how long it lives (s), its size (1 = a jet 52 px long)
   flameTime: 0.075, flameScale: 1,
+  // shots aimed down curve to the camera: how much (0 = never), from which downward slope (sin) to full, how far to
+  // the side of the lens they pass at full curve (px, by the aim's x); a very close pass hits the camera (px, trauma)
+  curve: 1, curveFrom: 0.06, curveFull: 0.4, curveSide: 40, passNear: 30, passHit: 0.12,
   // the shot light: peak intensity, radius, how long it lasts (s), source size (px: small = hard shadows), how far
   // ahead of the muzzle and how far in front of the shooter's plane it stands (px), specular gain
   flashIntensity: 5, flashRadius: 380, flashTime: 0.06, flashSize: 1.2, flashOut: 10, flashFront: 34, flashSpec: 2.2,
@@ -59,6 +70,7 @@ export const WEAPON_TUNING = {
 const JW = 52, JH = 23, JV = 6;               // jets: 6 shapes x 3 phases
 const PW = 25, PV = 4;                         // side petals: 4 shapes x 3 phases
 const JET0 = 2, PET0 = JET0 + JV * 3;
+const smooth01 = (x) => { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); };
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 // the fire ramp, cool to hot: deep red, orange, yellow, white
 const RAMP = [[205, 58, 22], [255, 132, 40], [255, 210, 96], [255, 248, 222]];
@@ -193,6 +205,116 @@ export function createWeapon(engine, o) {
   const iLight = scene.addLight({ type: 'point', color: [1, 0.62, 0.3], intensity: 0, radius: 70, size: 2, castShadow: false, enabled: false });
   mLight.lookFree = rLight.lookFree = iLight.lookFree = true;
   const flame = { t: 1, ang: 0, v: [0, 0, 0], jit: [0, 0, 0], pv: 0, s: 1, peak: 1 };
+  // the 3D flyers: bullets at the camera and the sparks of their hits; each leaves particles along its path
+  const flyers = [];
+  const bLight = scene.addLight({ type: 'point', color: [1, 0.8, 0.5], intensity: 0, radius: 90, size: 2, castShadow: false, enabled: false });
+  bLight.lookFree = true;
+  const NEAR_Z = -CAM_D + 14;                      // a flyer never gets closer to the lens than this
+  let time = 0, lastPassHit = -9;                  // (a close pass hits the camera at most every 0.45 s)
+  let actx = null;
+  /** the whoosh of a bullet passing: band-passed noise and a tone falling (Doppler), panned to its side */
+  function whoosh(pan, near) {
+    const vol = w.volume * near;
+    if (!(vol > 0.001) || typeof window === 'undefined') return;
+    try {
+      if (!actx) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; actx = new AC(); }
+      if (actx.state === 'suspended') actx.resume();
+      const t0 = actx.currentTime, len = 0.34, n = Math.floor(actx.sampleRate * len);
+      const buf = actx.createBuffer(1, n, actx.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+      const src = actx.createBufferSource(); src.buffer = buf;
+      const bp = actx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 5;
+      bp.frequency.setValueAtTime(3200, t0); bp.frequency.exponentialRampToValueAtTime(420, t0 + len);
+      const tone = actx.createOscillator(), tg = actx.createGain();
+      tone.frequency.setValueAtTime(1700, t0); tone.frequency.exponentialRampToValueAtTime(320, t0 + len); tg.gain.value = 0.25;
+      const g = actx.createGain();
+      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.5 * vol, t0 + len * 0.42); g.gain.exponentialRampToValueAtTime(0.0001, t0 + len);
+      const out = actx.createStereoPanner ? actx.createStereoPanner() : null;
+      src.connect(bp); bp.connect(g); tone.connect(tg); tg.connect(g);
+      if (out) { out.pan.value = Math.max(-1, Math.min(1, pan)); g.connect(out); out.connect(actx.destination); } else g.connect(actx.destination);
+      src.start(t0); tone.start(t0); src.stop(t0 + len); tone.stop(t0 + len);
+    } catch (e) { actx = null; }
+  }
+  /** a bullet at the camera: its 3D path, what it strikes first (Destruction's hitTest3, else the ground) */
+  /** how much a shot aimed with (dx, dy) curves to the camera, 0..1 (see the header) */
+  const curveOf = (dy) => (T.curve > 0 ? Math.min(1, T.curve * smooth01((-dy - T.curveFrom) / (T.curveFull - T.curveFrom))) : 0);
+  /** the 3D path of a curved shot: direction, what it strikes first (or where it reaches the lens) */
+  function curvedRay(mx, my, z, dx, dy, kc) {
+    // between the aimed direction (in the plane) and one at the side of the lens, by how far down it is aimed
+    const cam = engine.camera, tx = (cam.x || 0) + dx * T.curveSide - mx, ty = (cam.y || 0) - 4 - my, tz = NEAR_Z - z, tl = Math.hypot(tx, ty, tz);
+    let ux = dx * (1 - kc) + tx / tl * kc, uy = dy * (1 - kc) + ty / tl * kc, uz = tz / tl * kc;
+    const L = Math.hypot(ux, uy, uz); ux /= L; uy /= L; uz /= L;
+    const tCam = (NEAR_Z - z) / uz;                                     // where it would reach the lens
+    let hit = null;
+    const fy = (o.getWorld().floorY || 0);
+    if (uy < -1e-3) { const tg = (my - fy) / -uy; if (tg < tCam) hit = { t: tg, x: mx + ux * tg, y: fy, z: z + uz * tg, nx: 0, ny: 1, target: null, surface: 'floor' }; }
+    if (w.hitTest3) {
+      const h = w.hitTest3(mx, my, z, ux, uy, uz, hit ? hit.t : tCam);
+      if (h && h.t >= 0 && (!hit || h.t < hit.t)) { const n = h.normal || [-ux, -uy]; hit = { t: h.t, x: h.x, y: h.y, z: h.z, nx: n[0], ny: n[1], target: h.target, surface: 'target' }; }
+    }
+    return { ux, uy, uz, hit, len: hit ? hit.t : tCam };
+  }
+  function fireCurved(mx, my, z, dx, dy, kc) {
+    const r = curvedRay(mx, my, z, dx, dy, kc);
+    flyers.push({ kind: 'bullet', x: mx, y: my, z, ux: r.ux, uy: r.uy, uz: r.uz, d: 0, len: r.len, hit: r.hit, passed: false, sp: T.speed });
+  }
+  /** sparks of a hit near the camera: some fly at it */
+  function sparks3(x, y, z, n) {
+    for (let i = 0; i < n; i++) {
+      const a = rnd() * Math.PI * 2, s = 80 + 220 * rnd();
+      flyers.push({ kind: 'spark', x, y: y + 1, z: z - 2, vx: Math.cos(a) * s * 0.6, vy: 60 + 200 * rnd(), vz: -(120 + 420 * rnd()) * (i % 3 ? 1 : 0.2), life: 0.25 + 0.35 * rnd(), age: 0 });
+    }
+  }
+  /** one step of the flyers: move, leave their trail of particles, strike, pass the lens */
+  function flyStep(dt) {
+    let lit = null;
+    for (let i = flyers.length - 1; i >= 0; i--) {
+      const f = flyers[i];
+      if (f.kind === 'spark') {
+        const x0 = f.x, y0 = f.y, z0 = f.z;
+        f.age += dt; f.vy -= 600 * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.z = Math.max(NEAR_Z, f.z + f.vz * dt);
+        if (f.y < 0) { f.y = 0; f.vy = Math.abs(f.vy) * 0.3; }
+        for (let k = 0; k < 2; k++) { const q = k / 2; scene.spawn({ x: x0 + (f.x - x0) * q, y: y0 + (f.y - y0) * q, z: z0 + (f.z - z0) * q, life: 0.06, size: [1.4, 0.4], color: [1, 0.75, 0.4], alpha: [1, 0], blend: 'add' }); }
+        if (f.age >= f.life || f.z <= NEAR_Z) flyers.splice(i, 1);
+        continue;
+      }
+      // a bullet: its trail from where it was to where it is (more particles, bigger, the nearer the lens)
+      const d0 = f.d; f.d = Math.min(f.len, f.d + f.sp * dt);
+      const steps = Math.min(16, Math.ceil((f.d - d0) / 7));
+      for (let k = 1; k <= steps; k++) {
+        const s = d0 + (f.d - d0) * k / steps, X = f.x + f.ux * s, Y = f.y + f.uy * s, Z = f.z + f.uz * s, nr = Math.max(0, -Z / CAM_D);
+        scene.spawn({ x: X, y: Y, z: Z, life: 0.06 + 0.1 * nr, size: [2.4 * (1 + 2 * nr), 0.6], color: [1, 0.86, 0.6], alpha: [0.95, 0], blend: 'add', shape: nr > 0.4 ? 'soft' : 'pixel' });
+      }
+      const X = f.x + f.ux * f.d, Y = f.y + f.uy * f.d, Z = f.z + f.uz * f.d, nr = Math.max(0, -Z / CAM_D);
+      scene.spawn({ x: X, y: Y, z: Z, life: 0.04, size: [3.5 * (1 + 3 * nr), 3], color: [1, 0.95, 0.8], alpha: [1, 0.4], blend: 'add', shape: 'soft' });
+      lit = { x: X, y: Y, z: Z - 2 };
+      // passing the lens: the whoosh (as it comes close), a camera hit when it passes right by
+      if (!f.passed && Z < -CAM_D * 0.6) {
+        f.passed = true;
+        const cam = engine.camera, off = Math.hypot(X - cam.x, Y - (cam.y || 0));
+        const near = Math.max(0, 1 - off / 260);
+        whoosh((X - cam.x) / 200, 0.35 + 0.65 * near);
+        if (off < T.passNear && bus && time - lastPassHit > 0.45) { lastPassHit = time; bus.emit('camhit', { shake: T.passHit, zoom: 0.012 }); }
+      }
+      if (f.d >= f.len) {
+        flyers.splice(i, 1);
+        const h = f.hit;
+        if (h) {
+          sparks(h.x, h.y, h.z, h.nx, h.ny, 5, true);
+          sparks3(h.x, h.y, h.z, 7);
+          Object.assign(iLight, { x: h.x + h.nx * 3, y: h.y + h.ny * 3, z: h.z - 4 });
+          impactT = 0;
+          if (bus) {
+            const e = { x: h.x, y: h.y, z: h.z, dir: [f.ux, f.uy], dir3: [f.ux, f.uy, f.uz], energy: T.energy, normal: [h.nx, h.ny], surface: h.surface };
+            if (h.target) e.target = h.target;
+            bus.emit('impact', e);
+          }
+        }
+      }
+    }
+    bLight.enabled = !!lit;
+    if (lit) Object.assign(bLight, lit, { intensity: 1.6 });
+  }
   let cool = 0, impactT = 1, seed = 12345, shots = 0, barrel = 0, sinceShot = 1, smokeAcc = 0;
   const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
   const pick = (n, not) => { let k = Math.floor(rnd() * n); if (k === not) k = (k + 1) % n; return k; };
@@ -234,6 +356,8 @@ export function createWeapon(engine, o) {
     const base = player.aimAng === null || player.aimAng === undefined ? (dir > 0 ? 0 : Math.PI) : player.aimAng;
     const ang = base + (rnd() - 0.5) * 2 * T.spread;
     const dx = Math.cos(ang), dy = Math.sin(ang);
+    // aimed below the horizontal: the shot curves to the camera (see the header), progressively
+    const kc = curveOf(dy);
     // inside a shop the room's ceiling stops the shot (its physics world has none), and what lies in front of the
     // room's glass front (the street's facade, its cables, seen above the cutaway) is out of reach
     const room = o.room ? o.room() : null;
@@ -255,8 +379,11 @@ export function createWeapon(engine, o) {
       if (tq < range && (!hit || hit.t > tq)) hit = { t: tq, x: S.x, y: S.y, z: S.z, nx: -dx, ny: -dy, shape: null, target: S.hit && S.hit.target, ext: true };
     }
     const len = hit ? hit.t : T.range;
-    const tr = tracers.find((t) => !t.live) || tracers[shots % tracers.length];
-    Object.assign(tr, { live: true, x: mx, y: my, dx, dy, d: 0, len, hit, z });
+    if (kc > 0.02 && !room) fireCurved(mx, my, z, dx, dy, Math.min(1, kc));
+    else {
+      const tr = tracers.find((t) => !t.live) || tracers[shots % tracers.length];
+      Object.assign(tr, { live: true, x: mx, y: my, dx, dy, d: 0, len, hit, z });
+    }
     // a new flame: other shapes for the three lonchas and the petals, its own size, tilt and strength
     flame.t = 0; flame.ang = ang;
     flame.v[0] = pick(JV, -1); flame.v[1] = pick(JV, flame.v[0]); flame.v[2] = pick(JV, flame.v[1]); flame.pv = pick(PV, flame.pv);
@@ -288,6 +415,19 @@ export function createWeapon(engine, o) {
     tune: T, layer,
     /** null, or (x, y, z, dx, dy, maxT) => { t, x, y, z?, normal?, target? } | null (see the header) */
     hitTest: null,
+    /** null, or (x, y, z, dx, dy, dz, maxT) => { t, x, y, z, normal?, target? } | null: the first thing on a 3D path
+     *  (the shots at the camera; Destruction, the foreground layers included) */
+    hitTest3: null,
+    /** Where a shot from (mx, my, z) at angle ang would go when it curves to the camera: { x, y, z, end } (end:
+     *  true = it strikes there, false = it reaches the lens), or null when it does not curve (aim.js's guide). */
+    curvedPath(mx, my, z, ang) {
+      const dx = Math.cos(ang), dy = Math.sin(ang), kc = curveOf(dy);
+      if (kc <= 0.02 || (o.room && o.room())) return null;
+      const r = curvedRay(mx, my, z, dx, dy, kc), L = Math.min(r.len, (-CAM_D * 0.55 - z) / r.uz);
+      return { x: mx + r.ux * L, y: my + r.uy * L, z: z + r.uz * L, end: !!r.hit && r.len <= L };
+    },
+    /** volume of the whoosh of a bullet passing the camera (0 = silent; the options menu may drive it) */
+    volume: 0.5,
     /** null, or (x, y, z, [dx, dy], k) => the destruction's smoke out of the barrel (src/destruct/game.js
      *  muzzleSmoke: wisps of 3-6 s); while it is set the weapon's own barrel wisps stay off */
     smoke: null,
@@ -342,6 +482,8 @@ export function createWeapon(engine, o) {
       // heat haze: the flash, then (milder) the hot barrel
       const hk = Math.max(Math.max(0, 1 - flame.t / T.heatTime), sinceShot > 0.12 ? 0.35 * Math.min(1, barrel / 6) : 0);
       haze(mx + dx * 8, my + dy * 8 + 4, z, hk);
+      time += dt;
+      flyStep(dt);
       impactT += dt;
       const ik = Math.max(0, 1 - impactT / 0.08);
       iLight.intensity = 1.8 * ik; iLight.enabled = ik > 0;
