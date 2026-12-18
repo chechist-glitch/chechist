@@ -21,19 +21,38 @@
 import { CAM_D, FG_Z } from '../constants.js';
 import { FULLSCREEN_VS } from './glx.js';
 import { installLens } from './dof.js';
-import { SpriteList, DEBUG_VIEWS } from './renderer.js';
+import { SpriteList, DEBUG_VIEWS, lookReach, lookFalloff } from './renderer.js';
 import { SPRITE_VS } from './shaders/gbuffer.js';
 import {
   VOL_FS, VOL_BLUR_FS, PYR_DOWN_FS, PYR_UP_FS, FOG_FS, REFLECT_FS, FORWARD_FS, PARTICLE_VS, PARTICLE_FS, RAIN_VS, RAIN_FS, PLUME_VS, PLUME_FS, SPLASH_VS, SPLASH_FS,
   FINAL_FS, LENS_FS, SHOW_FS,
 } from './shaders/atmos.js';
 
+/** Lottes' filmic curve x^a / (x^(a d) b + c) through (0.18, mid) and (white, 1): [a, d, b, c] for FINAL_FS. */
+function filmicCurve(a, d, white, mid) {
+  const mi = 0.18, ha = white ** a, had = white ** (a * d), ma = mi ** a, mad = mi ** (a * d);
+  const b = (-ma + ha * mid) / ((had - mad) * mid), c = (had * ma - ha * mad * mid) / ((had - mad) * mid);
+  return [a, d, b, c];
+}
+
 /** Defaults merged into engine.post (existing keys win). Lengths are in REFERENCE px (the 320 px tall frame). */
 export const POST_DEFAULTS = {
   /** master switch: false = the plain resolve of stage E1 */
   enabled: true,
-  /** bloom: strength, radiance where it starts (soft knee), gain of each coarser level (> 1 = wider halos) */
-  bloom: 0.5, bloomThreshold: 0.7, bloomKnee: 0.5, bloomSpread: 1.15,
+  /** bloom: strength, radiance where it starts (soft knee), gain of each coarser level (> 1 = wider halos). Look 3:
+   *  a higher threshold and coarse levels that fade (< 1): the glow stays around what is bright, no veil over all */
+  bloom: 0.5, bloomThreshold: 1.1, bloomKnee: 0.35, bloomSpread: 0.78,
+  /** LIGHT (look 3): the radius of the point and tube lights x lightReach (neon, windows, signs, fills), of the spots
+   *  x spotReach (lamps and headlamps: their cone makes the pool; in the lighting, the shafts and the lights of the
+   *  haze and the smoke), the
+   *  inverse-square core h = max(size, falloff x lightFalloff x radius) (smaller = a hot pool and a fast, physical
+   *  fall), its intensity x lightGain (the pools keep their heart); ambient x the scene's hemisphere ambient (base pass
+   *  and haze). 1, 1, 1, 1 = the light as before. */
+  lightReach: 0.72, spotReach: 1, lightFalloff: 0.5, lightGain: 1.5, ambient: 0.65,
+  /** tonemap: 0 = the ACES fit as before; 1 = filmic on the brightest channel (keeps the hue of neon and light, a
+   *  real toe for the blacks and a long shoulder for the highlights): toe contrast, shoulder, white point (scene
+   *  radiance that maps to white), mid grey out, how much of a plain per-channel curve is mixed in at the top */
+  tonemap: 1, toneContrast: 1.32, toneShoulder: 0.96, toneWhite: 9, toneMid: 0.2, toneDesat: 0.3,
   /** how much the haze glows with the light of the scene (0 = plain fog colour only) */
   scatter: 1.0,
   /** volumetric light: global strength, and how much drifting smoke texture the shafts show (0..1) */
@@ -46,7 +65,7 @@ export const POST_DEFAULTS = {
   /** finishing: vignette 0..1, grain amplitude, chromatic aberration at the corners, saturation, contrast */
   vignette: 0.4, grain: 0.03, chroma: 0.45, saturation: 1.06, contrast: 1.05,
   /** split toning (added in display space) and the colour of the lifted blacks */
-  shadowTint: [-0.012, 0.004, 0.022], highTint: [0.018, 0.006, -0.018], lift: [0.01, 0.014, 0.022],
+  shadowTint: [-0.010, 0.003, 0.016], highTint: [0.018, 0.006, -0.018], lift: [0.002, 0.003, 0.006],
   /** rain: drops at intensity 1, fall speed (world px / s), exposure time of a streak (s), brightness */
   rainDrops: 5200, rainSpeed: 560, rainStreak: 0.034, rainBrightness: 0.5,
   /** smoke / steam plumes (scene.addPlume): opacity, how much the light of the scene around them colours them,
@@ -400,11 +419,11 @@ export function installAtmosphere(engine) {
   function setLight(p, L, shadows) {
     const k = L.driver ? L.intensity * L.driver.value : L.intensity;
     const type = L.type === 'spot' ? 1 : (L.type === 'tube' ? 2 : 0);
-    p.f4('u_lpos', L.x, L.y, L.z, L.radius);
+    p.f4('u_lpos', L.x, L.y, L.z, L.radius * lookReach(L, post));
     p.f4('u_lpos2', L.x2, L.y2, L.z2, type);
     p.f4('u_lcolor', L.color[0] * k, L.color[1] * k, L.color[2] * k, Math.max(L.size, 0.01));
     const dl = Math.sqrt(L.dirX * L.dirX + L.dirY * L.dirY + L.dirZ * L.dirZ) || 1;
-    p.f4('u_ldir', L.dirX / dl, L.dirY / dl, L.dirZ / dl, Math.max(L.size, L.falloff * L.radius, 1));
+    p.f4('u_ldir', L.dirX / dl, L.dirY / dl, L.dirZ / dl, Math.max(L.size, L.falloff * lookFalloff(L, post) * L.radius * lookReach(L, post), 1));
     const outer = Math.cos(Math.min(L.angle, 3.1));
     const inner = Math.cos(Math.min(L.angle, 3.1) * (1 - Math.min(Math.max(L.softness, 0.02), 1)));
     p.f4('u_lcone', outer, Math.max(inner, outer + 1e-4), L.castShadow && shadows ? 1 : 0, 0);
@@ -424,21 +443,21 @@ export function installAtmosphere(engine) {
     plN = Math.min(8, plPick.length);
     for (let i = 0; i < plN; i++) {
       const L = plPick[i], k = L.driver ? L.intensity * L.driver.value : L.intensity, o = i * 4;
-      let x = L.x, y = L.y, z = L.z, rad = L.radius;
+      let x = L.x, y = L.y, z = L.z, rad = L.radius * lookReach(L, post);
       if (L.type === 'tube') {
         x = (L.x + L.x2) * 0.5; y = (L.y + L.y2) * 0.5; z = (L.z + L.z2) * 0.5;
         rad += 0.5 * Math.hypot(L.x2 - L.x, L.y2 - L.y, L.z2 - L.z);
       }
       plPos[o] = x; plPos[o + 1] = y; plPos[o + 2] = z; plPos[o + 3] = rad;
       plCol[o] = L.color[0] * k; plCol[o + 1] = L.color[1] * k; plCol[o + 2] = L.color[2] * k;
-      plCol[o + 3] = Math.max(L.size, L.falloff * L.radius, 1);
+      plCol[o + 3] = Math.max(L.size, L.falloff * lookFalloff(L, post) * L.radius * lookReach(L, post), 1);
       const dl = Math.hypot(L.dirX, L.dirY, L.dirZ) || 1;
       plDir[o] = L.dirX / dl; plDir[o + 1] = L.dirY / dl; plDir[o + 2] = L.dirZ / dl; plDir[o + 3] = L.type === 'spot' ? 1 : 0;
       const outer = Math.cos(Math.min(L.angle, 3.1));
       plCone[o] = outer; plCone[o + 1] = Math.max(Math.cos(Math.min(L.angle, 3.1) * (1 - Math.min(Math.max(L.softness, 0.02), 1))), outer + 1e-4);
     }
     const a = scene.ambient;
-    for (let i = 0; i < 3; i++) ambient[i] = (a.sky[i] + a.ground[i]) * 0.5;
+    for (let i = 0; i < 3; i++) ambient[i] = (a.sky[i] + a.ground[i]) * 0.5 * (post.ambient === undefined ? 1 : post.ambient);
   }
   function setPLights(p) {
     p.fv('u_plPos', 4, plPos); p.fv('u_plCol', 4, plCol); p.fv('u_plDir', 4, plDir); p.fv('u_plCone', 4, plCone);
@@ -804,7 +823,8 @@ export function installAtmosphere(engine) {
     r.setFrameUniforms(p);
     glx.bindTex(0, T.hdrA.tex[0]);
     glx.bindTex(1, bloomPyr[0].tex[0]);
-    p.f4('u_tone', ex, post.bloom * bloomNorm, 0, 0);
+    p.f4('u_tone', ex, post.bloom * bloomNorm, post.tonemap || 0, post.toneDesat || 0);
+    p.f4('u_curve', ...filmicCurve(post.toneContrast || 1.32, post.toneShoulder || 0.96, post.toneWhite || 9, post.toneMid || 0.2));
     p.f4('u_lens', 0, post.saturation, post.contrast, 0);
     p.v3('u_shadowTint', post.shadowTint);
     p.v3('u_highTint', post.highTint);
