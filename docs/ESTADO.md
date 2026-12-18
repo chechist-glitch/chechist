@@ -73,21 +73,26 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
   - gente, tráfico, coches voladores, animales, lluvia y asfalto;
   - salas vestidas al entrar (`src/life/dress.js`): cada cosa es una pieza `sala-<material>-<cosa>`;
   - la gente y el gato reaccionan a los tiros;
-  - gente a la escala nueva: adultos de 53, 57 y 61 px y niños de 42, en pixel art nativo (el jugador sigue en 74
-    hasta que Movimiento lo redibuje a ~58);
+  - gente a la escala nueva: adultos de 53, 57 y 61 px y niños de 42, en pixel art nativo;
+  - luz con menos alcance y más contraste (d4b34f8, 48e4ea8): alcance, ganancia y ambiente en `renderer.js`
+    (`lookReach`, `lookFalloff`); las luces marcadas con `lookFree` no se recortan;
+- **Personaje:** 58 px dibujado nativo, caja de 15,7 × 53,3 px y saltos escalados (Movimiento, 8314831). La pista de
+  parkour es ahora un andamio y una máquina expendedora junto a la escalera de la plaza, que mide 320 px y se trepa.
+  Guion `parkour` de 12,3 s.
   - textos en japonés.
 
 ## Qué falta por terminar (en marcha)
 
-- **Óptica:** profundidad de campo más definida, bokeh cuadrado y brillos especulares que se conviertan en bokeh.
-  Su primer commit (85e2dc2) se coló en la principal a través de otras ramas y está DESHECHO con el revert 54f5d73:
-  el shader `lensSplit` usa 8 salidas MRT y no compila donde `MAX_DRAW_BUFFERS` es menor (WebGL2 solo garantiza
-  4). Cuando Óptica entregue el arreglo, antes de unir su rama hay que deshacer el revert (`git revert 54f5d73`),
-  porque si no git no vuelve a aplicar 85e2dc2. En `atmos.js`, el bloque `r.forwardHooks` de Destrucción va delante
-  de su comentario «the rain is drawn after the lens».
+- **Óptica:** bokeh cuadrado por defecto y más definido, brillos especulares que titilan y salen como bokeh, y
+  respuesta a los fogonazos. Su desenfoque de lente fina por capas (c1f7081) ya está unido. Necesita 8 salidas MRT
+  (`lensSplit`): va en cualquier GPU de verdad, pero no en SwiftShader (6). Falta una ruta de reserva para
+  `MAX_DRAW_BUFFERS` < 8.
   Lección para la principal: probar cada unión en una rama temporal y mover la principal solo cuando el juego
-  arranca, porque las ramas hijas unen la principal en cualquier momento.
-- **Vida:** menos luz general, caída de luces más corta, más contraste, exposición, tonemap y bloom.
+  arranca, porque las ramas hijas unen la principal en cualquier momento. Ya pasó una vez: un primer intento de
+  Óptica (85e2dc2) se coló y se deshizo con el revert 54f5d73. Su versión nueva es otro commit y entra sin tocar
+  ese revert.
+- **Capturas:** `tools/shot.cjs --gpu` dibuja en la GPU de verdad (ANGLE / D3D11). Es unas tres veces más rápido
+  que SwiftShader y tiene los mismos límites que un navegador. Sin `--gpu` sigue usando SwiftShader.
 - **Jugabilidad:** fogonazo mucho más bestia con luz fuerte que proyecte sombras y dé especulares, y el fallo del
   círculo oscuro en el centro al disparar.
 - **Destrucción**, por este orden:
@@ -97,9 +102,10 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
   4. volutas en lo alto de la columna de humo (ahora arriba parece un velo).
 - **Jugabilidad:** quitar el bloqueo de las armas dentro de los locales (cuando Destrucción lo tenga) y enganchar
   el brazo al personaje nuevo de Movimiento.
-- **Movimiento:**
-  - personaje redibujado a unos 58 px, que quepa por una puerta de 68;
-  - animación por partes con física (muelles, abrigo, pelo, IK y ragdoll).
+- **Movimiento:** muñeco dinámico redibujado cada fotograma desde un esqueleto con muelles: abrigo, bufanda, pelo y
+  antena con física, inclinación y peso, pies y brazo por IK, y, si queda presupuesto, ragdoll con las explosiones.
+- **Jugabilidad y Destrucción:** marcar sus luces de fogonazo y explosión con `lookFree`, para que no les afecte el
+  alcance corto de la luz nueva de Vida y destaquen.
 - **Pantalla de carga:** barra de neón, carga por pasos y minijuego con el ratón.
 
 ## Qué había hecho la etapa en la nube
