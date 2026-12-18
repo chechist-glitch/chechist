@@ -120,11 +120,15 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 **Menú de opciones (Carga, `src/ui/`):** niebla (hasta el máximo), lluvia, clima, hora, calidad, desenfoque, bloom,
 intensidad de la cámara al hombro y volumen. Se abre con Esc y se aplica en vivo.
 
-**Óptica:**
-- Menos desenfoque: ahora aplana la escena y no deja leer el primer plano.
-- Más bokeh, y bokeh analógico: ojo de gato, anillos, bordes irregulares y algo de aberración.
-- Bloom bonito y controlado en las luces.
-- Filtros y estilos de imagen por encima: un *look* con grano, halación y gradación.
+**Óptica: CERRADO (41fcb25):**
+- menos desenfoque: objetivo de 200 mm y tope del 5 %, y el primer plano crece de forma progresiva
+  (`post.nearDof`, `post.nearMax`);
+- luz de borde en el primer plano (`post.rimLight`);
+- bokeh analógico, cuadrado por defecto: ojo de gato, borde irregular, anillos, polvo y discos más grandes;
+- looks en `src/engine/looks.js`: `engine.setLook('limpio' | 'cine' | 'pelicula' | 'neon')`, con la lista en
+  `engine.looks`. Por defecto `'cine'`: grano, halación, LUT y viñeta;
+- el bloom es el de Vida, sin tocar;
+- la lente cuesta +1,5 ms de GPU a 1920×804.
 
 **Vida:**
 - Más claroscuro en la luz, sobre todo en los personajes.
