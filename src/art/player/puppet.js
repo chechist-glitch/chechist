@@ -123,7 +123,15 @@ export function createPuppet(engine, o = {}) {
     flare: S0(0.1), lift: S0(), sway: S0(), scarf: S0(0.2), hairX: S0(), hairY: S0(), antenna: S0(), kick: S0(), shove: S0(),
   };
   const snapped = {}, last = { vx: 0, vy: 0, t: null, landT: -1 };
-  let K = null, KA = null, drawn = null, busOn = null, aimAng = 0, drawnT = -1;
+  let K = null, KA = null, drawn = null, busOn = null, aimAng = 0, drawnT = -1, aimSk = null, handsBusy = false;
+  /** the aiming skeleton of the latest pose (pure maths, no drawing): the gun up and turned to the aim, as the weapon
+   *  needs it in the very step it fires, before any redraw */
+  const aimSkeleton = (p) => {
+    if (!drawn) return null;
+    const a = p ? clamp((p.aimLocal === null || p.aimLocal === undefined ? 0 : p.aimLocal) + sp.kick.x * 0.6, -1.5, 1.5) : aimAng;
+    if (!aimSk || aimSk._a !== a) { aimSk = handsBusy ? skeleton(drawn, false) : skeleton(drawn, true, a); aimSk._a = a; }
+    return aimSk;
+  };
   const cur = { x: 0, y: 0, z: o.z || 0, facing: 1 }, prev = { ...cur };
 
   /** keep a value on the grid of step g until it moves more than T.snap steps away from it */
@@ -212,6 +220,8 @@ export function createPuppet(engine, o = {}) {
     aimAng = clamp((p.aimLocal === null || p.aimLocal === undefined ? 0 : p.aimLocal) + kick * 0.6, -1.5, 1.5);
     if (aiming) L.head = head - aimAng * 0.35;
     av.clip = clip; av.frame = Math.floor(fr); av.aim = aiming;
+    handsBusy = CLIPS[clip].aim === false;
+    aimSk = null;
     return L;
   }
 
@@ -333,16 +343,17 @@ export function createPuppet(engine, o = {}) {
       fill.x = x - cur.facing * 20; fill.y = y + 45; fill.z = z + av.fillDz;
       for (const s of sprites) { s.x = x * pz; s.y = y * pz; s.scale = av.scale * pz; s.rot = 0; }
     },
-    /** World point of the muzzle (plane coordinates), from the drawn skeleton. */
+    /** World point of the muzzle (plane coordinates): the raised gun turned to the aim (the slung one while the hands
+     *  are busy), from the latest pose. */
     muzzle(p) {
-      const k = KA || K;
+      const k = aimSkeleton(p);
       if (!k) return [p.x, p.y + 36 * SCALE];
       const m = muzzleOf(k.gun);
       return [p.x + m[0] * SCALE * (p.facing || 1) * av.scale, p.y + m[1] * SCALE * av.scale];
     },
     /** World point of the aiming shoulder (the pivot of the aim). */
     shoulder(p) {
-      const k = KA || K;
+      const k = aimSkeleton(p);
       if (!k) return [p.x, p.y + 44.5];
       const s = k.arms.front.sh;
       return [p.x + s[0] * SCALE * (p.facing || 1) * av.scale, p.y + s[1] * SCALE * av.scale];
