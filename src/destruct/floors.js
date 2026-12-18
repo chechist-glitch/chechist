@@ -7,8 +7,10 @@
 //   forjado                   concrete (the slab edge crumbles), ferralla: loose steel rods that fall
 //   pilar, viga, tubo, conducto, ascensor   steel fixed in the structure (held where they touch: they bend, hang)
 //   cable                     cables that droop and swing
-//   the room's cards          building (its furniture is painted on them); the BACK wall of the room is never
-//                             registered: whatever is blown away, the scene behind never shows through a storey
+//   the room's cards          building (its furniture is painted on them); the solid FILL behind the room (and,
+//                             without one, its deepest card) is never registered: whatever is blown away, the
+//                             scene behind never shows through a storey
+//   its loose things          (sprite.kitLoose) a body each, as in the shops: bottles burst, screens crack ...
 // A STOREY HOLDS ON ITS COLUMNS: when every column under a storey (floor.supports: the columns of the storey below)
 // has been broken, that storey comes down - its stretch of facade torn into big slabs that fall together, its room
 // and structure with it, a cloud of dust, the camera shaken - and so does every storey above it, one after the other.
@@ -26,6 +28,7 @@
 
 import { makeFloorRoom } from '../art/city/floors.js';
 import { makeFloorStructure } from '../art/city/structure.js';
+import { FILL, looseOf } from './rooms.js';
 
 const BUILDS_PER_BLAST = 6, PREP_MS = 2.5, CASCADE = 7;   // at most CASCADE storeys come down in one go: the rest stands on its core
 const HEAVY = /pilar|viga|forjado|muro|^sala/;   // what of a falling storey falls as a body (the rest goes in its dust)
@@ -77,9 +80,17 @@ export function attachFloors(destruct, engine, market) {
     // the room's cards (the deepest is its back wall: left as it is)
     let back = -Infinity;
     for (const s of r.sprites) back = Math.max(back, s.dz || 0);
+    const named = r.sprites.some((s) => s.kitPiece && FILL.test(s.kitPiece));
     for (const s of r.sprites) {
-      if ((s.dz || 0) >= back - 0.5) continue;
-      const t = destruct.register(s, { pieceName: 'sala-' + f.kind });
+      const name = s.kitPiece || 'sala-' + f.kind;
+      if (FILL.test(name) || (!named && (s.dz || 0) >= back - 0.5)) continue;
+      if (s.kitLoose) {
+        const parts = name.split('-'), loose = looseOf(s.kitLoose.material || parts[1], parts.slice(2).join('-'));
+        const t = destruct.register(s, { pieceName: name, kind: 'prop', material: loose.material });
+        if (t) { t.floor = f.id; t.loose = loose; rec.targets.push(t); }
+        continue;
+      }
+      const t = destruct.register(s, { pieceName: name });
       if (t) { t.floor = f.id; rec.targets.push(t); }
     }
     // the structure, part by part

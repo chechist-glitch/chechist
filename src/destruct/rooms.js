@@ -15,6 +15,8 @@
 //     stopped (piece.stop()) at its first hit and never prepared in idle time before.
 //   A loose thing is told by where it comes from, not by its name: the walls of a room are named by their material
 //   too ('sala-madera-pared-...').
+// The solid fill behind (FILL) is never registered; the walls between the shops ('muro-local-<shop>', with their
+// bond) are part of the room's cards: they break brick by brick like a facade.
 // HOW THEY BREAK (index.js hitLoose): a hit knocks the thing off whole - bottles fly off the shelf and burst on the
 // floor, plates break where they land, stools tip over, boxes spill what they held; screens crack and spark (a
 // blast throws them); lamps swing on their cable and fall at the next hit, their light with them.
@@ -36,6 +38,14 @@ const SWINGS = /fluorescente|bombilla|lampara|farol|colgante|ventilador|foco|lam
 const BOXES = /caja|carton|bolsa|paquete|cesta|cajon|saco/;
 const SPINS = /taburete|silla|banqueta|mesa/;
 export const ROOM_BODIES = 260;
+/** the solid fill behind a room (Edificios: 'sala-hormigon-relleno', 'sala-<mat>-pasillo-<kind>'): never registered,
+ *  so whatever is blown away the scene behind never shows */
+export const FILL = /relleno|pasillo/;
+/** what a loose thing of a room is made of and how it breaks (rooms.js, floors.js) */
+export function looseOf(material, thing) {
+  const mat = LOOSE_MAT[material] || 'plastico';
+  return { material: mat, thing, brk: BREAKS_AT[mat] || 0, screen: mat === 'pantalla', swing: SWINGS.test(thing), box: BOXES.test(thing), spin: SPINS.test(thing) ? 1.6 : 1 };
+}
 
 /**
  * @param {Object} destruct  createDestruct(...)
@@ -55,11 +65,9 @@ export function attachRooms(destruct, game, engine) {
 
   /** Register one loose thing (its sprites share a life); returns its targets. */
   function registerLoose(b, sprites, name, material, thing, piece) {
-    const mat = LOOSE_MAT[material] || 'plastico';
-    const reg = destruct.register(sprites.length > 1 ? { sprites, lights: [] } : sprites[0], { pieceName: name, kind: 'prop', material: mat });
+    const loose = looseOf(material, thing);
+    const reg = destruct.register(sprites.length > 1 ? { sprites, lights: [] } : sprites[0], { pieceName: name, kind: 'prop', material: loose.material });
     const ts = (Array.isArray(reg) ? reg : [reg]).filter(Boolean);
-    const loose = { material: mat, thing, brk: BREAKS_AT[mat] || 0, screen: mat === 'pantalla', swing: SWINGS.test(thing), box: BOXES.test(thing),
-      spin: SPINS.test(thing) ? 1.6 : 1 };
     // a lamp takes the light that hangs from it (the nearest of the room's lights, a hand's breadth away)
     let light = null;
     if (loose.swing && ts[0]) {
@@ -90,6 +98,7 @@ export function attachRooms(destruct, game, engine) {
       if (s._dead || s.blend !== 'opaque') return;
       const p = byData.get(s.tex.data) || (ordered ? pieces[i] : null);
       const name = (p && p.name) || s.kitPiece || 'sala-pared';
+      if (FILL.test(name)) return;
       if (p && p.loose) {
         const parts = name.split('-');
         registerLoose(b, [s], name, p.loose.material || parts[1], parts.slice(2).join('-'), null);
