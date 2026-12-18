@@ -51,6 +51,7 @@ import { Scene } from './scene.js';
 import { createRenderer, DEBUG_VIEWS } from './renderer.js';
 import { solveLens, lensForward, lensInverse } from './lens.js';
 import { installAtmosphere } from './atmos.js';
+import { installUpscale } from './upscale.js';
 
 export { DEBUG_VIEWS };
 
@@ -78,8 +79,13 @@ const QUALITY = {
   high: { name: 'high', scale: 1.0, maskWidth: 1536, shadows: true, maxSlices: 40, contactShadows: true, contactSteps: 12, contactLength: 24, contactThickness: 12, ssrSteps: 24, volSteps: 16, volShadows: true, bloomLevels: 6, dof: true },
 };
 
-/** Largest canvas backing size the engine will allocate (px). */
+/** Largest INTERNAL picture the engine will draw (px, before the lens margins), and largest canvas backing size. */
 const MAX_W = 2560, MAX_H = 1600;
+const MAX_CW = 3840, MAX_CH = 2400;
+
+/** autoQuality: the internal resolution steps (x quality.scale), from the top */
+const AUTO_STEPS = [1, 0.9, 0.8, 0.7, 0.6, 0.5];
+const LOWER = { high: 'medium', medium: 'low' };
 
 function userError(message, userMessage) {
   const e = new Error(message);
@@ -130,6 +136,64 @@ export function createEngine(canvas, opts = {}) {
     return solveLens(cam, w0, h0, w0 * F.w / Math.max(F.outW, 1) - safe, h0 * F.h / Math.max(F.outH, 1) - safe, lensTmp);
   }
 
+  // ---- autoQuality (see engine.autoQuality): frame-to-frame times of the draws, the GPU time of each frame (a timer
+  //      query round engine.draw, read a few frames later), and the step of the internal resolution
+  const auto = { scale: 1, step: 0, ext: undefined, pool: [], busy: [], gpu: 0, dt: 0, last: 0, slowT: 0, fastT: 0, wait: 0 };
+  function autoStep(d) {
+    auto.slowT = 0; auto.fastT = 0; auto.dt = 0; auto.wait = 2000;
+    const i = auto.step + d;
+    if (i < 0) return;
+    if (i >= AUTO_STEPS.length) {
+      // below the last step: the next lighter preset, at about the same number of pixels
+      const name = LOWER[engine.quality.name];
+      if (!name) return;
+      const eff = engine.quality.scale * auto.scale, q = QUALITY[name];
+      engine.quality = { ...q };
+      engine.volumes.maxSlices = q.maxSlices;
+      let best = 0;
+      AUTO_STEPS.forEach((s, j) => { if (Math.abs(s * q.scale - eff) < Math.abs(AUTO_STEPS[best] * q.scale - eff)) best = j; });
+      auto.step = best;
+    } else auto.step = i;
+    auto.scale = AUTO_STEPS[auto.step];
+    engine.stats.autoScale = auto.scale;
+    engine.resize(cssW, cssH, dpr);
+  }
+  function autoTick(now) {
+    const dt = now - auto.last;
+    auto.last = now;
+    if (!(dt > 0) || dt > 120) return;                        // the first frame, a stall, a hidden tab
+    if (auto.wait > 0) { auto.wait -= dt; return; }            // after a change: the resize settles first
+    auto.dt = auto.dt ? auto.dt + (dt - auto.dt) * 0.08 : dt;
+    const budget = 1000 / Math.max(10, engine.autoTarget || 60), gpu = auto.ext ? auto.gpu : -1;
+    // slow: frames come late (and the GPU is busy enough that fewer pixels can help), or the GPU eats the budget
+    const late = auto.dt > budget * 1.12 && (gpu < 0 || gpu > budget * 0.6);
+    const slow = late || gpu > budget * 0.92;
+    const light = gpu > 0 && gpu < budget * 0.6 && auto.dt < budget * 1.06;
+    auto.slowT = slow ? auto.slowT + dt : 0;
+    auto.fastT = light ? auto.fastT + dt : 0;
+    if (auto.slowT > 1500) autoStep(1);
+    else if (auto.fastT > 5000 && auto.step > 0) autoStep(-1);
+  }
+  function autoBegin(now) {
+    autoTick(now);
+    if (auto.ext === undefined) auto.ext = gl.getExtension('EXT_disjoint_timer_query_webgl2') || null;
+    const X = auto.ext;
+    if (!X) return null;
+    if (auto.busy.length && gl.getParameter(X.GPU_DISJOINT_EXT)) { auto.pool.push(...auto.busy); auto.busy.length = 0; }
+    while (auto.busy.length && gl.getQueryParameter(auto.busy[0], gl.QUERY_RESULT_AVAILABLE)) {
+      const done = auto.busy.shift();
+      const ms = gl.getQueryParameter(done, gl.QUERY_RESULT) / 1e6;
+      auto.gpu = auto.gpu ? auto.gpu + (ms - auto.gpu) * 0.1 : ms;
+      engine.stats.gpuMs = auto.gpu;
+      auto.pool.push(done);
+    }
+    if (auto.busy.length > 4) return null;                     // the GPU is far behind: skip this frame
+    const qq = auto.pool.pop() || gl.createQuery();
+    gl.beginQuery(X.TIME_ELAPSED_EXT, qq);
+    auto.busy.push(qq);
+    return qq;
+  }
+
   function setParams(filter) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
@@ -138,8 +202,9 @@ export function createEngine(canvas, opts = {}) {
   }
 
   // Send the rectangle (x, y, w, h) of `src` (a full-size RGBA buffer of the sprite) to a texture; `alpha` (the
-  // albedo buffer) premultiplies it, or null sends the bytes as they are. full = (re)allocate the whole texture.
-  function sendRect(target, src, alpha, W, x, y, w, h, full, filter) {
+  // albedo buffer) premultiplies it, or null sends the bytes as they are. full = (re)allocate the whole texture;
+  // else it goes to (ox + x, oy + y) of the texture (ox, oy: where a texture page holds the sprite).
+  function sendRect(target, src, alpha, W, x, y, w, h, full, filter, ox = 0, oy = 0) {
     const n = w * h * 4;
     if (scratch.length < n) scratch = new Uint8Array(n);
     const view = scratch.subarray(0, n);
@@ -157,7 +222,78 @@ export function createEngine(canvas, opts = {}) {
     }
     gl.bindTexture(gl.TEXTURE_2D, target);
     if (full) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, view); setParams(filter); }
-    else gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, view);
+    else gl.texSubImage2D(gl.TEXTURE_2D, 0, ox + x, oy + y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, view);
+  }
+
+  // ---- TEXTURE PAGES. A layer draws one call per run of consecutive sprites that share a texture, and most small
+  //      things come with a texture of their own (the things of a room, a stall's wares, a vehicle, the copies
+  //      destruction makes): one call each, and on ANGLE / D3D11 a call that changes textures costs several
+  //      microseconds of the GPU's time. So the first time a small texture is drawn as a sprite it moves into a
+  //      shared PAGE (2048 x 2048, shelf packed, 2 texels of clear border; its own GL textures are freed): tex.ox /
+  //      tex.oy say where, spritelist.js adds them to the frame rectangles it sends, and consecutive sprites of one
+  //      page batch together whatever SpriteData they come from. tex.data, tex.frames, w / h stay the sprite's own.
+  //      Planes (grounds, walls: mipmaps, REPEAT) never stay in a page: ensureMips takes a texture back out.
+  const PAD = 2, PACK_MAX = 1024, PACK_AREA = 1 << 19;
+  const PAGE = Math.min(2048, maxTex);
+  let pages = [];
+  function newPage() {
+    const pg = { albedo: null, normal: null, emissive: null, relief: null, shelves: [], top: 0 };
+    // (it may run in the middle of a pass: the active unit and its texture come back after)
+    const unit = gl.getParameter(gl.ACTIVE_TEXTURE), keep = gl.getParameter(gl.TEXTURE_BINDING_2D);
+    for (const k of ['albedo', 'normal', 'emissive', 'relief']) {
+      pg[k] = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, pg[k]);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, PAGE, PAGE, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);   // all zero
+      setParams(k === 'relief' ? gl.NEAREST : gl.LINEAR);
+    }
+    gl.activeTexture(unit);
+    gl.bindTexture(gl.TEXTURE_2D, keep);
+    pages.push(pg);
+    return pg;
+  }
+  function pageSpot(w, h) {
+    const W = w + 2 * PAD, H = h + 2 * PAD;
+    for (let pass = 0; pass < 2; pass++) {
+      const list = pass === 0 ? pages : [newPage()];
+      for (const pg of list) {
+        for (const sh of pg.shelves) {
+          if (sh.h >= H && sh.h <= H * 1.5 + 8 && sh.x + W <= PAGE) { sh.x += W; return { pg, x: sh.x - W + PAD, y: sh.y + PAD }; }
+        }
+        if (pg.top + H <= PAGE) { pg.shelves.push({ y: pg.top, h: H, x: W }); pg.top += H; return { pg, x: PAD, y: pg.top - H + PAD }; }
+      }
+    }
+    return null;
+  }
+  const packable = (tex) => tex.w <= PACK_MAX && tex.h <= PACK_MAX && tex.w * tex.h <= PACK_AREA;
+  let readFb = null, drawFb = null;
+  // move a texture into a page: its uploaded maps are copied on the GPU (no CPU work at the moment it first shows)
+  function packTex(tex) {
+    tex._pack = null;
+    if (lost || tex._mips || tex._page) return;
+    const spot = pageSpot(tex.w, tex.h);
+    if (!spot) return;
+    const pg = spot.pg, own = [tex.albedo, tex.normal, tex.emissive, tex.reliefMap], into = [pg.albedo, pg.normal, pg.emissive, pg.relief];
+    if (!readFb) { readFb = gl.createFramebuffer(); drawFb = gl.createFramebuffer(); }
+    // it may run in the middle of a pass (a forward list meets a new texture): the pass's state comes back after
+    const keepDraw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), keepRead = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    const keepScissor = gl.isEnabled(gl.SCISSOR_TEST);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, readFb);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, drawFb);
+    for (let i = 0; i < 4; i++) {
+      if (!own[i]) continue;
+      gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, own[i], 0);
+      gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, into[i], 0);
+      gl.blitFramebuffer(0, 0, tex.w, tex.h, spot.x, spot.y, spot.x + tex.w, spot.y + tex.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    }
+    gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+    gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, keepDraw);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, keepRead);
+    if (keepScissor) gl.enable(gl.SCISSOR_TEST);
+    tex._page = pg; tex.ox = spot.x; tex.oy = spot.y;
+    tex.albedo = pg.albedo; tex.normal = pg.normal; tex.emissive = pg.emissive; tex.reliefMap = pg.relief;
+    for (const t of own) if (t) gl.deleteTexture(t);
   }
 
   // (Re)compute the relief map (layout: header of shaders/gbuffer.js) of the texels in [x0, x1) x [y0, y1) grown by
@@ -224,12 +360,12 @@ export function createEngine(canvas, opts = {}) {
 
   // Upload the rectangle of every map of a texture (full = allocate; else texSubImage2D).
   function upload(tex, x, y, w, h, full) {
-    const sd = tex.data;
+    const sd = tex.data, pk = !!tex._page, ox = tex.ox, oy = tex.oy, own = full && !pk;   // pk: lives in a page
     gl.activeTexture(gl.TEXTURE0);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    sendRect(tex.albedo, sd.albedo, sd.albedo, sd.w, x, y, w, h, full, gl.LINEAR);
-    sendRect(tex.normal, sd.normal, sd.albedo, sd.w, x, y, w, h, full, gl.LINEAR);
-    sendRect(tex.emissive, sd.emissive, sd.albedo, sd.w, x, y, w, h, full, gl.LINEAR);
+    sendRect(tex.albedo, sd.albedo, sd.albedo, sd.w, x, y, w, h, own, gl.LINEAR, ox, oy);
+    sendRect(tex.normal, sd.normal, sd.albedo, sd.w, x, y, w, h, own, gl.LINEAR, ox, oy);
+    sendRect(tex.emissive, sd.emissive, sd.albedo, sd.w, x, y, w, h, own, gl.LINEAR, ox, oy);
     if (tex._mips) for (const t of [tex.albedo, tex.normal, tex.emissive]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.generateMipmap(gl.TEXTURE_2D); }
     // does anything glow? (an exact answer on full uploads; partial ones can only switch it on)
     let glow = false;
@@ -252,16 +388,20 @@ export function createEngine(canvas, opts = {}) {
       tex.relief.max = full || fresh ? top : Math.max(tex.relief.max, top);
       const rx = Math.max(0, x - 2), ry = Math.max(0, y - 2);
       const rw = Math.min(sd.w, x + w + 2) - rx, rh = Math.min(sd.h, y + h + 2) - ry;
-      sendRect(tex.reliefMap, tex._relief, null, sd.w, rx, ry, rw, rh, full || fresh, gl.NEAREST);
+      sendRect(tex.reliefMap, tex._relief, null, sd.w, rx, ry, rw, rh, (full || fresh) && !pk, gl.NEAREST, ox, oy);
     }
   }
 
+  // own GL textures for a texture (at creation, after a context restore, out of a page); small ones move into a page
+  // the first time they are drawn as sprites (spritelist.js calls tex._pack)
   function createGLTextures(tex) {
+    tex._page = null; tex.ox = 0; tex.oy = 0;
     tex.albedo = gl.createTexture();
     tex.normal = gl.createTexture();
     tex.emissive = gl.createTexture();
     tex.reliefMap = null;
     upload(tex, 0, 0, tex.w, tex.h, true);
+    tex._pack = !tex._mips && packable(tex) ? () => packTex(tex) : null;
   }
 
   /**
@@ -283,11 +423,15 @@ export function createEngine(canvas, opts = {}) {
     const frames = (src.frames && src.frames.length ? src.frames : [{ x: 0, y: 0, w: src.w, h: src.h }])
       .map((f) => ({ x: f.x, y: f.y, w: f.w, h: f.h, ax: f.ax || 0, ay: f.ay || 0, cmax: 0, _codes: null, _scanned: false, _levels: [] }));
     tex = {
-      _isSpriteTex: true, _mips: false, _frames: frames, _relief: null,
+      _isSpriteTex: true, _mips: false, _frames: frames, _relief: null, _page: null, _pack: null,
       w: src.w, h: src.h, frames: src.frames, meta: src.meta, data: src,
       albedo: null, normal: null, emissive: null, glow: false, relief: null, reliefMap: null,
+      /** where its texels sit in the GL textures (a texture page, see packTex; 0, 0 = textures of its own) */
+      ox: 0, oy: 0,
       ensureMips() {
         if (tex._mips) return;
+        if (tex._page) createGLTextures(tex);            // a plane: out of its page (mipmaps, REPEAT)
+        tex._pack = null;
         tex._mips = true;
         for (const t of [tex.albedo, tex.normal, tex.emissive]) { gl.bindTexture(gl.TEXTURE_2D, t); gl.generateMipmap(gl.TEXTURE_2D); }
       },
@@ -337,8 +481,21 @@ export function createEngine(canvas, opts = {}) {
     debugView: 'final',
     /** refreshed every frame. sprites = sprites drawn into the G-buffer, lonchas = the instances they became
      *  (flat sprites count 1, stacks their slices), stacks = sprites drawn as stacks, frameMs = CPU time of the
-     *  last engine.draw (not GPU time). */
-    stats: { drawCalls: 0, sprites: 0, lonchas: 0, stacks: 0, casters: 0, lights: 0, frameMs: 0, width: 0, height: 0 },
+     *  last engine.draw (not GPU time). width / height = the INTERNAL picture (before the lens margins), canvasW /
+     *  canvasH = the canvas backing store it is upscaled to (upscale.js); gpuMs = GPU time of a frame and autoScale =
+     *  the step of autoQuality (both only while autoQuality is on). */
+    stats: { drawCalls: 0, sprites: 0, lonchas: 0, stacks: 0, casters: 0, lights: 0, frameMs: 0, width: 0, height: 0, canvasW: 0, canvasH: 0, gpuMs: 0, autoScale: 1 },
+    /**
+     * The INTERNAL RESOLUTION and its upscaler (live; call engine.resize - or engine.setDisplay - after a change):
+     *   height     internal picture height in px at quality.scale 1 (its width follows the aspect of the canvas);
+     *              0 = native: the canvas's own pixels (the default: dev pages draw as they always did)
+     *   upscaler   'fsr' (FSR 1: EASU + RCAS) | 'bicubic' (Catmull-Rom), see upscale.js
+     *   sharpness  0..1, RCAS while upscaling (0 = none)
+     * The canvas backing store is always the native size of its CSS box (x dpr, up to 3840 x 2400), so a lower
+     * internal resolution (a fixed height, a quality preset, autoQuality) is upscaled by the last pass, never by the
+     * browser. The fixed FORMAT (16:9 letterbox, full screen) is the host's job: see display.js.
+     */
+    display: { height: 0, upscaler: 'fsr', sharpness: 0.5 },
     /** live quality settings (a copy of the preset): { name, scale, maskWidth, shadows, maxSlices (applied to
      *  engine.volumes by setQuality), contactShadows, contactSteps (ray steps per light and pixel), contactLength /
      *  contactThickness (layer px), contactStrength (0..1, default 0.8), ssrSteps, volSteps, volShadows,
@@ -361,8 +518,17 @@ export function createEngine(canvas, opts = {}) {
      *              (factor explode x (1 + gap); see scene.js and piece.gap in src/art/city/core.js)
      */
     volumes: { enabled: true, step: 1, maxSlices: QUALITY.high.maxSlices, bump: 0.25, sideTint: [0.50, 0.48, 0.58], sideGlow: 0.5, explode: 1 },
-    /** when true the engine may lower / raise quality.scale to hold the frame rate (stage E2; stored only for now) */
+    /**
+     * true: the engine holds autoTarget fps on its own (needs engine.draw driven by requestAnimationFrame): it lowers
+     * the internal resolution in steps (AUTO_STEPS x quality.scale; upscaled, the format never changes) when frames
+     * come late or the GPU time of a frame (EXT_disjoint_timer_query_webgl2, where the browser has it) eats the
+     * budget, for 1.5 s on end; below the last step it drops the quality preset (high -> medium -> low). It climbs back
+     * a step after 5 s with the GPU under 60 % of the budget. At most one change every 2 s (a change resizes the
+     * targets). Off by default (captures and tools draw by hand).
+     */
     autoQuality: false,
+    /** frames per second autoQuality holds */
+    autoTarget: 60,
     /** look parameters, plain tweakable numbers. exposure: linear gain before the tonemap; rim / specular: global
      *  multipliers of the lights' rim and specular terms. Stage E2 adds bloom, grain, vignette, grade ... */
     post: { exposure: 1.0, rim: 1.0, specular: 1.0 },
@@ -373,24 +539,44 @@ export function createEngine(canvas, opts = {}) {
 
     /**
      * Size the canvas backing store and every render target. Also sets canvas.style.width / height to the CSS size.
-     * backing size = css size x dpr x quality.scale, clamped to 2560 x 1600. camera.aspect = cssWidth / cssHeight
-     * (the host is responsible for keeping it inside ASPECT_MIN..ASPECT_MAX by letterboxing the canvas).
+     * canvas backing = css size x dpr (clamped to 3840 x 2400); internal picture = display.height (0: the canvas
+     * height) x quality.scale x the autoQuality step, at the aspect of the CSS box, clamped to 2560 x 1600; the last
+     * pass upscales it to the canvas (upscale.js). camera.aspect = cssWidth / cssHeight (the host keeps it inside
+     * ASPECT_MIN..ASPECT_MAX by letterboxing the canvas: display.js).
      * @param {number} cssWidth  CSS px
      * @param {number} cssHeight CSS px
      * @param {number} [devicePixelRatio=1]
      */
     resize(cssWidth, cssHeight, devicePixelRatio = 1) {
       cssW = Math.max(1, cssWidth); cssH = Math.max(1, cssHeight); dpr = Math.max(0.1, devicePixelRatio || 1);
-      let w = cssW * dpr * engine.quality.scale, h = cssH * dpr * engine.quality.scale;
+      let cw = cssW * dpr, ch = cssH * dpr;
+      const kc = Math.min(1, MAX_CW / cw, MAX_CH / ch);
+      cw = Math.max(16, Math.round(cw * kc)); ch = Math.max(16, Math.round(ch * kc));
+      const D = engine.display;
+      // (a fixed height above the canvas's own is the canvas's: no supersampling, and the steps below it still count)
+      let h = (D.height > 0 ? Math.min(D.height, ch) : ch) * engine.quality.scale * auto.scale, w = h * cssW / cssH;
       const k = Math.min(1, MAX_W / w, MAX_H / h);
       w = Math.max(16, Math.round(w * k)); h = Math.max(16, Math.round(h * k));
-      if (canvas.width !== w) canvas.width = w;
-      if (canvas.height !== h) canvas.height = h;
+      if (canvas.width !== cw) canvas.width = cw;
+      if (canvas.height !== ch) canvas.height = ch;
       canvas.style.width = cssW + 'px';
       canvas.style.height = cssH + 'px';
       engine.camera.aspect = cssW / cssH;
-      engine.stats.width = w; engine.stats.height = h;
+      const st = engine.stats;
+      st.width = w; st.height = h; st.canvasW = cw; st.canvasH = ch;
       if (!lost) engine.renderer.resize(w, h);
+    },
+
+    /**
+     * Change the internal resolution / upscaler (any subset of engine.display) and resize.
+     * @param {{height?: number, upscaler?: 'fsr'|'bicubic', sharpness?: number}} o
+     */
+    setDisplay(o = {}) {
+      const D = engine.display;
+      if (o.height !== undefined && isFinite(+o.height)) D.height = Math.max(0, +o.height);
+      if (o.upscaler) D.upscaler = o.upscaler;
+      if (o.sharpness !== undefined && isFinite(+o.sharpness)) D.sharpness = Math.min(1, Math.max(0, +o.sharpness));
+      engine.resize(cssW, cssH, dpr);
     },
 
     /**
@@ -407,7 +593,9 @@ export function createEngine(canvas, opts = {}) {
     draw(timeSeconds) {
       if (lost) return;
       const t0 = performance.now();
+      const q = engine.autoQuality ? autoBegin(t0) : null;
       engine.renderer.draw(timeSeconds);
+      if (q) gl.endQuery(auto.ext.TIME_ELAPSED_EXT);
       engine.stats.frameMs = performance.now() - t0;
     },
 
@@ -514,11 +702,14 @@ export function createEngine(canvas, opts = {}) {
   }
   engine.renderer = createRenderer(engine);
   installAtmosphere(engine);                             // fog, light shafts, reflections, depth of field, bloom, grade
+  installUpscale(engine);                                // the internal picture to the canvas: FSR 1 (EASU + RCAS)
 
   canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); lost = true; });
   canvas.addEventListener('webglcontextrestored', () => {
     gl.getExtension('EXT_color_buffer_float');
     gl.getExtension('OES_texture_float_linear');
+    auto.ext = undefined; auto.pool.length = 0; auto.busy.length = 0; auto.gpu = 0;
+    pages = []; readFb = null; drawFb = null;            // the textures go back into new pages as they are drawn
     engine.renderer.restore();
     for (const tex of textures) { const m = tex._mips; tex._mips = false; createGLTextures(tex); if (m) tex.ensureMips(); }
     lost = false;
