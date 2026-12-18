@@ -36,6 +36,7 @@ import { createPhysics } from './physics.js';
 import { createFx } from './fx.js';
 import { createHeaps } from './heaps.js';
 import { createSmoke } from './smoke.js';
+import { createCraters } from './craters.js';
 import { MATERIAL_LIST, MATERIALS } from './materials.js';
 import { placePiece, flattenPiece } from '../art/city/core.js';
 import { createSpriteData } from '../art/spritedata.js';
@@ -80,6 +81,8 @@ export function createDestruct(engine, opts = {}) {
   sys.atlas = createAtlas(engine);
   sys.phys = createPhysics(sys, { max: opts.maxBodies || 1500 });
   sys.fx = createFx(sys, { maxLights: opts.maxLights });
+  // the holes blasts leave in the ground (craters.js)
+  sys.craters = opts.craters === false ? null : createCraters(sys);
   const atlas = sys.atlas, phys = sys.phys, fx = sys.fx;
   sys.heaps = createHeaps(sys);
   // the voxel fluid of the smoke (GPU); null where the engine cannot (then the voxel puffs carry the smoke)
@@ -958,7 +961,7 @@ export function createDestruct(engine, opts = {}) {
 
   /**
    * An explosion at a world point.
-   * @param {{x: number, y: number, z: number, radius?: number, energy?: number, chain?: boolean, quiet?: boolean}} e
+   * @param {{x: number, y: number, z: number, radius?: number, energy?: number, chain?: boolean, quiet?: boolean, crater?: boolean}} e
    *        radius in world px (default 60 = 1.4 m), energy 100 = a grenade; quiet = no fireball (pure damage)
    */
   function explode(e) {
@@ -966,6 +969,7 @@ export function createDestruct(engine, opts = {}) {
     const X = e.x, Y = e.y, Z = e.z, R = e.radius || 60, E = e.energy === undefined ? 100 : e.energy;
     sys.stats.explosions++;
     if (sys.onBlast) sys.onBlast(X, Y, Z, R);
+    if (e.quiet && e.crater && sys.craters) sys.craters.blast(X, Y, Z, R, E);
     if (!e.quiet) {
       fx.explosion(X, Y, Z, R, E); voxelSmoke(X, Y, Z, R, E); bounceLight(X, Y, Z, R, E); flashCasters(X, Z, R, 0.6);
       if (sys.smoke) {
@@ -975,6 +979,7 @@ export function createDestruct(engine, opts = {}) {
         sys.smoke.emit({ x: X, y: Y + 12, z: Z - 4, r: R * 0.75, soot: 9 * k, heat: 8 * k, up: 30, dur: 1.3 });
       }
       fx.shockDust(X, sys.groundAt(X, Z), Z, R, E);
+      if (sys.craters && e.crater !== false) sys.craters.blast(X, Y, Z, R, E);
     }
     phys.blast(X, Y, Z, R * 1.8, E * 4);
     // the flash, the push and the shake are now; the slabs break over the next update(s) within the time budget
