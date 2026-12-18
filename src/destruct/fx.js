@@ -2,11 +2,13 @@
 // atmos.js, scene.spawn). Nothing here touches pixels.
 //   flash      a real point light, very bright for ~0.1 s (the street lights up, shadows jump), then the orange
 //              light of the fireball that dies in ~0.8 s with a flicker
-//   fireball   additive soft puffs, hot core to orange, rising            smoke    lit soft puffs, slow, long
+//   fireball   opaque FLAME VOXELS (index.js sys.flame) bursting out and cooling, a little soft glow; the smoke
+//              is the opaque voxel column of index.js
 //   sparks     additive pixels with gravity                               embers   slow floating sparks
 //   dust       LIT puffs in the colour of what broke: they hang in the air and catch every light around (the
 //              volumetric look of a dusty blast), fading over seconds
-//   fires      burning spots (wood, cloth, plastic, plants, a car): flames + smoke + a flickering light, for seconds
+//   fires      burning spots (wood, cloth, plastic, plants, a car): flame voxels that turn to smoke voxels + a
+//              flickering light, for seconds
 // Particle budget: lot(n) thins out the lit puffs once there are many particles about.
 // Light budget: at most `maxLights` dynamic lights at once (createFx option, default 8; the oldest is dropped). Every
 // one is a deferred light pass over its screen rectangle, so a blast (flash, fireball, two bounces) costs four.
@@ -74,13 +76,23 @@ export function createFx(sys, o = {}) {
   /** The whole visual of an explosion. */
   function explosion(X, Y, Z, R, E) {
     const k = Math.min(2.5, E / 100), kl = Math.min(1.5, k);   // (the lights of a huge blast saturate)
-    // flash: a real light, very bright, short; then the fireball light
-    addLight({ type: 'point', x: X, y: Y + 6, z: Z - 6, color: [1.0, 0.86, 0.62], intensity: 9 * kl, radius: Math.min(R * 7, 520), size: R * 0.25,
-      falloff: 0.25, castShadow: true, volumetric: 1.2 / Math.max(1, kl) }, 0.12, 'flash');
-    addLight({ type: 'point', x: X, y: Y + 14, z: Z - 8, color: [1.0, 0.42, 0.12], intensity: 3.2 * kl, radius: R * 4.5, size: R * 0.3,
-      castShadow: true, volumetric: 1.4 }, 0.9 + 0.3 * k, 'fireball');
-    // fireball (its puffs stop growing past a big grenade: a huge blast is more puffs, not a screen of fire)
-    const nF = Math.round(22 * k + 10), Rf = Math.min(R, 90);
+    // flash: a real light, very bright, short, SMALL (hard-edged shadows) and a little in front of the blast (so the
+    // things between it and the walls throw their shadows on them); then the fireball light
+    addLight({ type: 'point', x: X, y: Y + 10, z: Z - 18, color: [1.0, 0.86, 0.62], intensity: 11 * kl, radius: Math.min(R * 7, 520), size: 3,
+      falloff: 0.2, castShadow: true, volumetric: 1.0 / Math.max(1, kl) }, 0.16, 'flash');
+    addLight({ type: 'point', x: X, y: Y + 16, z: Z - 14, color: [1.0, 0.42, 0.12], intensity: 3.4 * kl, radius: R * 4.5, size: 6,
+      castShadow: true, volumetric: 1.2 }, 0.9 + 0.3 * k, 'fireball');
+    // FIREBALL OF VOXELS: opaque glowing flame voxels bursting out, cooling and turning to smoke voxels
+    if (sys.flame) {
+      const nV = Math.round(14 + 14 * k);
+      for (let i = 0; i < nV; i++) {
+        const ang = rnd() * Math.PI * 2, sp = R * (0.5 + 1.4 * rnd());
+        sys.flame(X + Math.cos(ang) * R * 0.1, Y + 6 + Math.sin(ang) * R * 0.1, Z - 4 - rnd() * 10, 1.1 + 0.9 * rnd() * Math.min(1.6, R / 60),
+          [Math.cos(ang) * sp, Math.abs(Math.sin(ang)) * sp * 0.7 + R * 0.6, -(10 + 60 * rnd()) * (Z > 28 ? 1.6 : 1)], 0.7);
+      }
+    }
+    // and a little soft glow around it (its puffs stop growing past a big grenade)
+    const nF = Math.round(6 * k + 4), Rf = Math.min(R, 70);
     for (let i = 0; i < nF; i++) {
       const ang = rnd() * Math.PI * 2, sp = R * (0.6 + 1.6 * rnd());
       P.x = X + Math.cos(ang) * R * 0.15; P.y = Y + 6 + Math.sin(ang) * R * 0.12; P.z = Z - 4 - rnd() * 10;
@@ -91,8 +103,8 @@ export function createFx(sys, o = {}) {
       P.gravity = -60; P.drag = 3.2; P.turbulence = 30; P.shape = 'soft'; P.lit = false; P.blend = 'add';
       spawn(P);
     }
-    // smoke: dark, lit, slow, long
-    const nS = lot(Math.round(16 * k + 8));
+    // smoke: the voxel column of index.js does it (opaque); only a few soft wisps here when there are no voxels
+    const nS = sys.flame ? 0 : lot(Math.round(16 * k + 8));
     for (let i = 0; i < nS; i++) {
       const ang = rnd() * Math.PI * 2, sp = R * (0.3 + 0.9 * rnd());
       P.x = X + Math.cos(ang) * R * 0.3; P.y = Y + 10 + rnd() * R * 0.4; P.z = Z - 2 - rnd() * 14;
@@ -165,17 +177,21 @@ export function createFx(sys, o = {}) {
       f.t += dt;
       if (f.t >= f.life) { fires.splice(i, 1); continue; }
       const fade = Math.min(1, (f.life - f.t) / 1.5);
-      f.acc += dt * 40 * f.size * fade;
+      // a fire is made of FLAME VOXELS (opaque, glowing, cooling to smoke voxels) and a few soft sparks of glow
+      f.acc += dt * (sys.flame ? 16 : 40) * f.size * fade;
       while (f.acc >= 1) {
         f.acc -= 1;
         const s = f.size;
-        P.x = f.x + (rnd() - 0.5) * 12 * s; P.y = f.y + rnd() * 3; P.z = f.z - 2 - rnd() * 4;
-        P.vx = (rnd() - 0.5) * 16; P.vy = 30 + rnd() * 40 * s;
-        P.life = 0.35 + rnd() * 0.45; P.size = [5 * s, 1.5 * s];
-        P.color = rnd() < 0.3 ? [2.4, 1.6, 0.7] : [1.8, 0.6, 0.15]; P.alpha = [0.85, 0];
-        P.gravity = -50; P.drag = 1.5; P.turbulence = 40; P.shape = 'soft'; P.lit = false; P.blend = 'add';
-        spawn(P);
-        if (rnd() < 0.25) {
+        if (sys.flame) { sys.flame(f.x + (rnd() - 0.5) * 12 * s, f.y + rnd() * 3, f.z - 2 - rnd() * 4, 0.7 + 0.6 * s * rnd(), null, 0.35); }
+        if (!sys.flame || rnd() < 0.3) {
+          P.x = f.x + (rnd() - 0.5) * 12 * s; P.y = f.y + rnd() * 3; P.z = f.z - 2 - rnd() * 4;
+          P.vx = (rnd() - 0.5) * 16; P.vy = 30 + rnd() * 40 * s;
+          P.life = 0.35 + rnd() * 0.45; P.size = [5 * s, 1.5 * s];
+          P.color = rnd() < 0.3 ? [2.4, 1.6, 0.7] : [1.8, 0.6, 0.15]; P.alpha = [0.6, 0];
+          P.gravity = -50; P.drag = 1.5; P.turbulence = 40; P.shape = 'soft'; P.lit = false; P.blend = 'add';
+          spawn(P);
+        }
+        if (!sys.flame && rnd() < 0.25) {
           P.x = f.x + (rnd() - 0.5) * 8 * s; P.y = f.y + 18 * s; P.z = f.z - 3;
           P.vx = (rnd() - 0.5) * 12; P.vy = 20 + rnd() * 20; P.life = 2.5 + rnd() * 2; P.size = [8 * s, 30 * s];
           const g = 0.14; P.color = [g, g, g]; P.alpha = [0.65, 0];

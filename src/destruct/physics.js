@@ -37,6 +37,7 @@ export function createPhysics(sys, o = {}) {
   const onDone = new Array(MAX).fill(null);
   const texs = new Array(MAX).fill(null);     // CHUNKS (a big piece that fell whole): their own texture, frame 0
   const brittle = new Uint8Array(MAX);        // a chunk that breaks up when it lands hard
+  const glow = f32(), lift = f32();           // voxels (kind 2): flame glow (0 = smoke), rise (px/s2)
   const free = [];
   for (let i = MAX - 1; i >= 0; i--) free.push(i);
   const piles = new Map();
@@ -95,7 +96,7 @@ export function createPhysics(sys, o = {}) {
     const m = MATERIAL_LIST[mat[i]];
     drag[i] = b.drag !== undefined ? b.drag : m.drag;
     onDone[i] = b.onDone || null;
-    texs[i] = b.tex || null; brittle[i] = b.brittle ? 1 : 0;
+    texs[i] = b.tex || null; brittle[i] = b.brittle ? 1 : 0; glow[i] = b.glow || 0; lift[i] = b.lift === undefined ? 26 : b.lift;
     state[i] = 1; awake++;
     const L = bucketFor(z[i]);
     bucketOf[i] = L;
@@ -151,7 +152,7 @@ export function createPhysics(sys, o = {}) {
   function blast(X, Y, Z, r, power) {
     const r2 = r * r;
     for (let i = 0; i < MAX; i++) {
-      if (!state[i]) continue;
+      if (!state[i] || kind[i] === 2) continue;     // (smoke and flame voxels make their own way)
       const dx = x[i] - X, dy = y[i] - Y + 4, dz = z[i] - Z, d2 = dx * dx + dy * dy + dz * dz;
       if (d2 > r2) continue;
       wake(i);
@@ -165,7 +166,7 @@ export function createPhysics(sys, o = {}) {
   function pull(X, Y, Z, r, power, dt) {
     const r2 = r * r;
     for (let i = 0; i < MAX; i++) {
-      if (!state[i] || kind[i] === 1) continue;
+      if (!state[i] || kind[i] !== 0) continue;
       const dx = X - x[i], dy = Y - y[i], dz = Z - z[i], d2 = dx * dx + dy * dy + dz * dz;
       if (d2 > r2 || d2 < 16) continue;
       wake(i);
@@ -180,9 +181,10 @@ export function createPhysics(sys, o = {}) {
     for (let i = 0; i < MAX; i++) {
       if (state[i] !== 1) continue;
       if (kind[i] === 2) {
-        // a voxel puff of smoke: rises, slows, swells; at the end of its life it hands over to a soft particle
+        // a voxel puff (smoke, or a flame: glow > 0): rises, slows, swells (a flame shrinks); at the end of its
+        // life it hands over (a flame to a smoke voxel)
         const k = Math.exp(-1.6 * h);
-        vx[i] *= k; vz[i] *= k; vy[i] = vy[i] * k + 26 * h;
+        vx[i] *= k; vz[i] *= k; vy[i] = vy[i] * k + lift[i] * h;
         x[i] += vx[i] * h; y[i] += vy[i] * h; z[i] += vz[i] * h; a[i] += va[i] * h;
         fuse[i] -= h;
         if (fuse[i] <= 0) { const cb = onDone[i]; const X = x[i], Y = y[i], Z = z[i], S = hw[i] * (1 + grow[i]); remove(i); if (cb) cb(X, Y, Z, S); }
@@ -266,7 +268,18 @@ export function createPhysics(sys, o = {}) {
     }
     const sp = sprites[i];
     sp.x = x[i] * L.p; sp.y = y[i] * L.p; sp.dz = z[i] - L.layer.z; sp.rot = a[i];
-    const sw = kind[i] === 2 ? 1 + grow[i] * (1 - fuse[i] / life0[i]) : 1;
+    let sw = 1;
+    if (kind[i] === 2) {
+      // a voxel swells (or shrinks) over its life and SHRINKS AWAY in its last quarter: it never turns see-through
+      const u = 1 - fuse[i] / life0[i];
+      sw = (1 + grow[i] * u) * Math.min(1, (1 - u) * 4);
+      if (glow[i] > 0) {
+        // a flame cools: white-yellow, orange, dark red
+        const f = 1 - u;
+        sp.emissive = glow[i] * (0.25 + 0.75 * f * f);
+        const tn = sp.tint; tn[0] = 1; tn[1] = 0.35 + 0.65 * f; tn[2] = 0.12 + 0.88 * f * f;
+      }
+    }
     sp.scale = scale0[i] * L.p * sw;
     // LOD: tiny on screen -> one flat instance
     const px = Math.max(hw[i], hh[i]) * 2 * parallax(z[i]) * sys.pxPerRef();
@@ -295,6 +308,21 @@ export function createPhysics(sys, o = {}) {
     /** live chunks (bodies with a texture of their own), oldest first */
     chunks() { const out = []; for (let i = 0; i < MAX; i++) if (state[i] && texs[i]) out.push(i); return out.sort((p, q) => born[p] - born[q]); },
     vel(i, X, Y, Z) { vx[i] = X; vy[i] = Y; vz[i] = Z; },
+    /**
+     * Loose pieces near a point (the gameplay weapons grab, steer and throw them): indices of the bodies within r of
+     * (X, Y, Z), at most max of them, nearest first; grenades and smoke puffs are left out. mats: only these
+     * material ids (optional). Sleepers count (wake(i) before moving them).
+     */
+    near(X, Y, Z, r, max = 64, mats = null) {
+      const r2 = r * r, out = [];
+      for (let i = 0; i < MAX; i++) {
+        if (!state[i] || kind[i] === 1 || kind[i] === 2 || (mats && !mats.includes(mat[i]))) continue;
+        const dx = x[i] - X, dy = y[i] - Y, dz = z[i] - Z, d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 <= r2) out.push([d2, i]);
+      }
+      out.sort((p, q) => p[0] - q[0]);
+      return out.slice(0, max).map((e) => e[1]);
+    },
     /** set the fuse of a grenade body (0 = goes off on the next step) */
     setFuse(i, v) { if (state[i] && kind[i] === 1) fuse[i] = v; },
     get time() { return time; },

@@ -19,8 +19,8 @@
 //
 // CAMERA: every power hits the camera (game.cameraHit: trauma, zoom punch, a moment of slow motion in real time) and
 // flashes the exposure (director.apply is wrapped).
-// ARSENAL: when the game has one (game.arsenal.register, the gameplay session's common weapon slots), the powers are
-// registered there with keys 1..6 and the arsenal does the picking, the trigger and the HUD; else this module does.
+// ARSENAL: the gameplay session wraps the powers into its arsenal itself (attachPowers(..., { keys: false, hud: false })
+// and powers.select / powers.use: keep that API). With o.arsenal = true they register themselves in game.arsenal.
 // BUDGET: the destruction keeps its own (cell work, pieces, chunks, lights per frame); above ~1000 bodies or ~2200
 // particles the powers stop adding extras (thrown pieces, particles).
 
@@ -33,7 +33,8 @@ const smooth = (t) => t * t * (3 - 2 * t);
 
 /**
  * @param {Object} engine @param {Object} game  createGame(...) @param {Object} bridge  attachDestruction(...)
- * @param {{keys?: boolean, hud?: boolean}} [o]  keys: false = no keyboard / gamepad (scripts only); hud: false = no HUD
+ * @param {{keys?: boolean, hud?: boolean, arsenal?: boolean}} [o]  keys: false = no keyboard / gamepad (scripts only);
+ *        hud: false = no HUD; arsenal: true = register in game.arsenal (off: the game wraps the powers itself)
  */
 export function attachPowers(engine, game, bridge, o = {}) {
   const D = bridge.destruct, sys = D._sys, fx = sys.fx, phys = sys.phys, rnd = sys.rnd, scene = engine.scene;
@@ -238,9 +239,8 @@ export function attachPowers(engine, game, bridge, o = {}) {
           const x = S[0] + (T[0] - S[0]) * e, y = S[1] + (T[1] + 14 - S[1]) * e, z = S[2] + (T[2] - S[2]) * e;
           rock.x = x * pR; rock.y = y * pR; rock.dz = z; rock.rot += dt * 7;
           Object.assign(glow, { x, y: y + 6, z: z - 8 });
-          // the burning trail
-          if (!busy() || k % 2 === 0) scene.spawn({ x, y, z: z - 2, vx: (rnd() - 0.5) * 30, vy: 30 + rnd() * 40, life: 0.35 + rnd() * 0.3, size: [14, 4], color: [2.4, 1.0, 0.3], alpha: [0.9, 0], gravity: -40, drag: 2, turbulence: 30, shape: 'soft', lit: false, blend: 'add' });
-          if (k % 4 === 0) scene.spawn({ x, y: y + 6, z: z - 1, vx: (rnd() - 0.5) * 20, vy: 10 + rnd() * 20, life: 1.6 + rnd() * 1.4, size: [10, 26], color: [0.12, 0.11, 0.11], alpha: [0.6, 0], gravity: -12, drag: 1.2, turbulence: 20, shape: 'soft', lit: true, blend: 'alpha' });
+          // the burning trail: flame voxels that cool to smoke voxels (opaque, in lonchas)
+          if (!busy() || k % 2 === 0) sys.flame(x + (rnd() - 0.5) * 10, y, z - 2, 1.3, [(rnd() - 0.5) * 40, 40 + rnd() * 40, (rnd() - 0.5) * 10], 0.6);
           // it tears through what hangs over the street on its way down (awnings, cables, bridges)
           if (y > 50 && k++ % 2 === 0) D.explode({ x, y, z, radius: 24, energy: 180, quiet: true });
           if (a < 1) return true;
@@ -425,8 +425,8 @@ export function attachPowers(engine, game, bridge, o = {}) {
   let active = 0;                   // 0 = the carbine, 1..6 a power
   const cool = new Array(list.length + 1).fill(0);
 
-  // the game's arsenal, when there is one, does the picking, the trigger and the HUD (see the header)
-  const arsenal = game.arsenal && typeof game.arsenal.register === 'function' ? game.arsenal : null;
+  // the game's arsenal, if asked (o.arsenal), does the picking, the trigger and the HUD (see the header)
+  const arsenal = o.arsenal && game.arsenal && typeof game.arsenal.register === 'function' ? game.arsenal : null;
   if (arsenal) for (const p of list) arsenal.register({ id: 'poder-' + p.key, key: p.key, name: p.glyph + ' ' + p.name, fire: () => use(p.key) });
 
   // ---------------------------------------------------------------------------------------------- HUD
