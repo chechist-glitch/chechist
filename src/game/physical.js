@@ -5,32 +5,34 @@
 //   const bridge = attachDestruction(engine, game);
 //   const gear = attachPhysicalWeapons(engine, game, bridge);    // registers them in game.arsenal
 //
-//   7 銛 ARPÓN   a hook on a steel cable. Into something loose (a sign, a lamp post, an awning, a car) it tears it
-//                off and yanks it towards you; into a wall low down it rips a chunk out and drags the rubble; aimed UP
+// Since destruct.tear (3e12d04) things come apart BIT BY BIT while a weapon pulls: the weakest joints first (glass,
+// putty, the wood of a frame, the bricks at an edge), in small pieces that break up further when they hit.
+//
+//   7 銛 ARPÓN   a hook on a steel cable. While you hold, it TEARS along the cable at what it bit (a small loose
+//                thing, a sign, a lamp, comes off whole); aimed UP
 //                it bites high (a wall, a balcony, a scaffold) and holds: you SWING from it while the trigger is held
 //                (let go to fly off).
-//   8 磁 IMÁN    hold: everything metal around (cars, scooters, lamp posts, signs, air-con units) is torn loose and
-//                the scrap circles you as a ball; let go: the whole ball is thrown where you aim.
-//   9 槌 MAZO    hold to charge, let go to strike: what stands in front flies away in an arc, a charged blow goes
-//                through the wall behind.
-//     波 ONDA    (mouse wheel) a cone of air: stalls, bins and signs are swept down the street, the rubble is
-//                pushed, the rain is blown sideways and the windows burst one after the other along the facade.
+//   8 磁 IMÁN    hold: everything around is torn towards you a piece at a time (windows lose their glass, then their
+//                frames, walls their bricks...) and the pieces circle you as a ball; let go: the ball is thrown where
+//                you aim and breaks up (destruct.crush) where it lands.
+//   9 槌 MAZO    hold to charge, let go to strike: what stands in front is torn away in pieces in an arc, what is
+//                loose there breaks up, a charged blow goes through the wall behind.
+//     波 ONDA    (mouse wheel) a cone of air: what is in the cone is torn away from the front back, the rubble is
+//                pushed, the rain is blown sideways and the windows give their glass one after the other.
 //     鋸 SIERRA  (mouse wheel) a spinning disc that bounces along the street, between the pavement and the facades,
-//                cutting everything it touches for three seconds.
+//                cutting everything it touches for three seconds and breaking up the pieces it meets.
 // Aim (arsenal.js): the sight (mouse / right stick: ctx.aim and ctx.target, the point of the world under it), or with
 // the keys only horizontal, UP = 55 degrees up, DOWN in the air = 45 degrees down. The harpoon bites exactly where
 // the sight is when there is something there; the magnet's ball lands there; the wave and the saw go towards it.
 // STREET ONLY: inside a shop (game.rooms.phase !== 'street') they do not fire - the disc's bounce, the wave's windows
 // and the reach of the hook and the hammer are built for the street's planes.
-// BUDGET: no new pieces are torn off while the destruction has more than 1000 bodies or the particles pass 2200;
-// at most a dozen whole pieces per action; one light (the disc's).
+// BUDGET: no tearing while the destruction has more than 1000 bodies or the particles pass 2200; tear() is called
+// at most every other step (it spends up to ~2 ms and 24 pieces a call); one light (the disc's).
 
 import { createSpriteData } from '../art/spritedata.js';
-import { MATERIALS } from '../destruct/materials.js';
 
 const DEG = Math.PI / 180;
 const FACADE_Z = 38.4;
-const METAL = /farol|poste|lamp|aire|parab|jaula|marquesina|escala|conducto|banderola|letrero|rotulo|neon|directorio|bici|moto|scoot|bolard|papelera|cubo|valla|vending|maquina|bombona|andamio|barandilla|cartel/;
 
 /**
  * @param {Object} engine @param {Object} game  createGame(...) @param {Object} bridge  attachDestruction(...)
@@ -44,10 +46,7 @@ export function attachPhysicalWeapons(engine, game, bridge) {
   const busy = () => D.stats.bodies > 1000 || (engine.particles && engine.particles.count > 2200);
   const later = [];                                   // [{ t, fn }] on the game clock
   const at = (dt, fn) => later.push({ t: game.time + dt, fn });
-  const metalMats = [MATERIALS.metal.id, MATERIALS.chapa.id];
-  const centre = (t) => ({ x: (t.X0 + t.X1) / 2, y: (t.Y0 + t.Y1) / 2, z: (t.zFront + t.zBase) / 2 });
   const loose = (t) => t.kind !== 'building' && !t._launched;
-  const isMetal = (t) => t.kind === 'vehicle' || t.kind === 'sign' || METAL.test(t.name);
   const street = () => !game.rooms || game.rooms.phase === 'street';
   /** an arsenal entry that only fires, holds and lets go on the street */
   const streetOnly = (w) => {
@@ -103,7 +102,7 @@ export function attachPhysicalWeapons(engine, game, bridge) {
       Object.assign(H, { state: 'fly', x: c.x, y: c.y, z: c.z, vx: c.aim[0] * 1500, vy: c.aim[1] * 1500, t: 0, target: null, hold: true, zMax: H.goal || c.aim[1] <= 0.3 ? c.z + 24 : 60, free: c.aim[1] > 0.3 ? 230 : 0 });   // aimed up it flies 230 px before it can bite (the wall is everywhere)
       game.cameraHit({ shake: 0.12, zoom: 0.015 });
     },
-    release() { H.hold = false; if (H.state === 'swing') detach(true); },
+    release() { H.hold = false; if (H.state === 'swing') detach(true); else if (H.state === 'pull') detach(); },
     update(dt, c) {
       if (H.state === 'idle') return;
       H.t += dt;
@@ -131,10 +130,10 @@ export function attachPhysicalWeapons(engine, game, bridge) {
           P.vx += (game.input.axis || 0) * 420 * dt;               // pump the swing
         }
         if (!H.hold) detach(true);
-      } else if (H.state === 'pull' && H.t > 0.14) {
-        yank();
-        detach();
-        return;
+      } else if (H.state === 'pull') {
+        if (!H.hold || H.t > 3) { detach(); return; }
+        if (H.t > 0.12 && (H.n = (H.n || 0) + 1) % 2 === 0) yank(dt * 2);
+        if (H.state === 'idle') return;
       }
       // the cable, and a bright tip
       line(hx, hy, hz - 1, H.x, H.y, H.z - 1, [0.78, 0.82, 0.9], 4);
@@ -156,19 +155,18 @@ export function attachPhysicalWeapons(engine, game, bridge) {
     if (fling && H.state === 'swing') { P.free = true; P.vy += 60; game.cameraHit({ zoom: -0.02 }); }
     H.state = 'idle'; H.target = null;
   }
-  /** pull: tear the hooked piece off towards the player; a wall gives up a chunk of itself */
-  function yank() {
-    const t = H.target, dx = P.x - H.x, dir = Math.sign(dx) || 1;
-    if (t && loose(t) && !busy()) D.launch(t, [dir * (380 + Math.min(300, Math.abs(dx))), 300, -60]);
-    else {
-      const w = 15, h = 12, z = H.z;
-      for (const [x0, y0, x1, y1] of [[-w, -h, w, -h], [w, -h, w, h], [w, h, -w, h], [-w, h, -w, -h]]) {
-        D.cut({ x0: H.x + x0, y0: H.y + y0, x1: H.x + x1, y1: H.y + y1, z, width: 2, depth: 16, energy: 60 });
-      }
-      at(0.05, () => { for (const i of phys.near(H.x, H.y, z, 40, 40)) { phys.wake(i); phys.vel(i, dir * (260 + 200 * rnd()), 120 + 160 * rnd(), -40 - 60 * rnd()); } });
-      fx.dust(H.x, H.y, z - 3, 10, [0.5, 0.48, 0.45], 14, 10);
+  /** pull, every other step while held: tear along the cable towards the player; a small loose thing comes whole */
+  function yank(dt) {
+    const t = H.target, dx = P.x - H.x, dy = P.y + 44 - H.y, d = Math.hypot(dx, dy) || 1;
+    if (t && loose(t) && (t.X1 - t.X0) * (t.Y1 - t.Y0) < 1800 && H.t > 0.3) {
+      if (!busy()) D.launch(t, [dx / d * 520, dy / d * 520 + 200, -60]);
+      game.cameraHit({ shake: 0.3, zoom: 0.03 });
+      detach();
+      return;
     }
-    game.cameraHit({ shake: 0.35, zoom: 0.035 });
+    if (busy()) return;
+    const n = D.tear({ x: H.x, y: H.y, z: H.z, r: 24, dir: [dx / d, dy / d, -0.35], force: 420, dt });
+    if (n) { fx.dust(H.x, H.y, H.z - 3, 1, [0.5, 0.48, 0.45], 10, 6); game.director.shake(0.02 + Math.min(0.08, n * 0.01)); }
   }
 
   // ================================================================================================== 8 IMÁN
@@ -177,27 +175,20 @@ export function attachPhysicalWeapons(engine, game, bridge) {
     id: 'iman', key: '8', name: 'IMÁN', glyph: '磁',
     fieldR: 70,                                        // (sights.js: the field drawn around the hand, at the ball's size)
     get pulling() { return M.on; },
-    fire() { M.on = true; M.pulled = 0; M.cool = 0; },
+    fire() { M.on = true; M.pulled = 0; M.n = 0; },
     hold(dt, c) {
       const C = { x: P.x + c.facing * 6, y: P.y + 50, z: c.z - 6 };
-      M.cool -= dt; M.spin += dt * 5.5;
-      // tear the nearest metal thing loose, one every 0.12 s, a dozen at most
-      if (M.cool <= 0 && M.pulled < 12 && !busy()) {
-        let best = null, bd = 280;
-        for (const t of D.targets) {
-          if (!loose(t) || !isMetal(t) || t.zBase < c.z - 90 || t.zFront > c.z + 70) continue;
-          const q = centre(t), d = Math.hypot(q.x - C.x, q.y - C.y);
-          if (d < bd) { bd = d; best = t; }
-        }
-        if (best) {
-          const q = centre(best), d = Math.max(20, bd);
-          D.launch(best, [(C.x - q.x) / d * 420, (C.y - q.y) / d * 420 + 160, (C.z - q.z) * 2]);
-          fx.sparks(q.x, q.y, q.z - 2, 6, [1.2, 1.8, 3], 160, 0.2);
-          M.pulled++; M.cool = 0.12;
-        } else M.cool = 0.2;
+      M.spin += dt * 5.5;
+      // the field tears everything around towards the hand, a piece at a time (every third step: tear is costly;
+      // never past ~700 loose bodies, so the rest of the street can still break)
+      if (++M.n % 3 === 0 && !busy() && D.stats.bodies < 700) {
+        const k = Math.min(1, 0.25 + M.n / 360);                // it bites harder the longer you hold (full in 3 s)
+        const n = D.tear({ x: C.x, y: C.y + 30, z: C.z + 20, r: 240, point: [C.x, C.y, C.z], force: 380 * k, dt: dt * 3 });
+        M.pulled += n;
+        if (n && rnd() < 0.4) fx.sparks(C.x + (rnd() - 0.5) * 200, C.y + rnd() * 120, C.z + 20, 3, [1.2, 1.8, 3], 120, 0.2);
       }
-      // the scrap in reach circles the hand as a ball
-      M.ball = phys.near(C.x, C.y, C.z, 320, 90, metalMats);
+      // the pieces in reach circle the hand as a ball
+      M.ball = phys.near(C.x, C.y, C.z, 320, 90);
       const n = M.ball.length;
       M.ball.forEach((i, k) => {
         const b = phys.body(i);
@@ -219,7 +210,7 @@ export function attachPhysicalWeapons(engine, game, bridge) {
       if (!M.on) return;
       M.on = false;
       const C = { x: P.x + c.facing * 6, y: P.y + 50, z: c.z - 6 };
-      const ball = phys.near(C.x, C.y, C.z, 340, 90, metalMats);
+      const ball = phys.near(C.x, C.y, C.z, 340, 90);
       for (const i of ball) { phys.wake(i); phys.vel(i, c.aim[0] * (950 + 250 * rnd()) + (rnd() - 0.5) * 120, c.aim[1] * 950 + 60 + (rnd() - 0.5) * 120, 40 + (rnd() - 0.5) * 80); }
       // where the ball lands it hits like a car: the point under the sight, else the first thing along the throw
       const g = c.target && c.target.hit;
@@ -229,6 +220,7 @@ export function attachPhysicalWeapons(engine, game, bridge) {
         const n = ball.length;
         at(hit.t / 1000, () => {
           D.impact({ x: hit.x, y: hit.y, z: hit.z, dir: [c.aim[0], c.aim[1], 0], energy: 40 + 9 * Math.min(n, 40), radius: 6 + Math.min(n, 40) * 0.35 });
+          D.crush({ x: hit.x, y: hit.y, z: hit.z, r: 60 });       // the ball breaks up against it
           phys.blast(hit.x, hit.y, hit.z, 90, 500);
           game.cameraHit({ shake: 0.3 + Math.min(0.4, n * 0.01) });
         });
@@ -259,18 +251,14 @@ export function attachPhysicalWeapons(engine, game, bridge) {
       const k = Math.max(0.15, K.charge), f = c.facing;
       K.charge = 0;
       const S = { x: P.x + f * 28, y: P.y + 40, z: c.z };
-      // what stands in front flies away in an arc (nearest first)
-      const reach = 70 + 150 * k, cand = [];
-      for (const t of D.targets) {
-        if (!loose(t) || t.zFront > S.z + 60 || t.zBase < S.z - 40) continue;
-        const q = centre(t), ahead = (q.x - P.x) * f;
-        if (ahead < -10 || ahead > reach || Math.abs(q.y - S.y) > 70 + 60 * k) continue;
-        cand.push([ahead, t]);
-      }
-      cand.sort((a, b) => a[0] - b[0]);
-      if (!busy()) for (const [ahead, t] of cand.slice(0, 6)) {
-        const fall = 1 - ahead / (reach * 1.4);
-        D.launch(t, [f * (380 + 720 * k) * fall, 260 + 380 * k, 140 + 260 * k]);
+      // what stands in front is torn away in pieces, in an arc; what is loose there breaks up
+      const reach = 70 + 150 * k;
+      if (!busy()) {
+        // (one tear per step, near to far: each can spend ~2 ms)
+        [[0.25, 0, 0.5], [0.6, 0.2, 0.45], [0.9, -0.1, 0.4]].forEach(([ax, ay, rr], i) => at(i * 0.017, () => {
+          D.tear({ x: P.x + f * reach * ax, y: S.y + 40 * ay, z: S.z + 10, r: (26 + 50 * k) * (rr + 0.5), dir: [f, 0.35, 0.45], force: 2500 + 6500 * k, dt: 0.1 });
+        }));
+        at(0.06, () => D.crush({ x: P.x + f * reach * 0.5, y: S.y, z: S.z, r: reach * 0.6 }));
       }
       D.impact({ x: S.x, y: S.y, z: S.z, dir: [f, 0, 0.3], energy: 40 + 160 * k, radius: 8 + 16 * k });
       // a charged blow goes through the wall behind
@@ -301,32 +289,19 @@ export function attachPhysicalWeapons(engine, game, bridge) {
         scene.spawn({ x: O.x, y: O.y + (rnd() - 0.5) * 10, z: O.z - 2, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.6, size: [6, 34], color: [0.6, 0.72, 0.95], alpha: [0.42, 0], blend: 'add', shape: 'soft', drag: 1.4 });
         scene.spawn({ x: O.x, y: O.y + (rnd() - 0.5) * 16, z: O.z - 3, vx: Math.cos(a) * sp * 1.2, vy: Math.sin(a) * sp * 1.2, life: 0.35, size: [1.6, 0.6], color: [1.4, 1.6, 2], alpha: [1, 0], blend: 'add', drag: 0.5 });
       }
-      // swept down the street: everything loose in the cone, as the front gets there
-      const hits = [];
-      for (const t of D.targets) {
-        if (!loose(t) || t.zFront > O.z + 90 || t.zBase < O.z - 90) continue;
-        const q = centre(t), vx = q.x - O.x, vy = q.y - O.y, d = Math.hypot(vx, vy);
-        if (d > range || d < 4) continue;
-        const ang = Math.acos(Math.max(-1, Math.min(1, (vx * dx + vy * dy) / d)));
-        if (ang < half) hits.push([d, t]);
-      }
-      hits.sort((a, b) => a[0] - b[0]);
-      for (const [d, t] of hits.slice(0, 12)) {
-        at(d / speed, () => {
-          if (busy()) return;
-          const k = 1 - 0.6 * d / range;
-          D.launch(t, [dx * 900 * k, dy * 900 * k + 200, 60 + 80 * rnd()]);
-        });
-      }
-      // the rubble is pushed, the windows burst one after the other along the facade
-      for (let s = 40; s <= range; s += 34) {
-        const X = O.x + dx * s, Y = O.y + dy * s;
+      // as the front gets there: what is in the cone is torn along it (wider and weaker with the distance), the
+      // rubble is pushed, the windows give their glass towards the street one after the other
+      // (the street and the facade on alternate steps of the front: one tear at a time, each can spend ~2 ms)
+      let i = 0;
+      for (let s = 40; s <= range; s += 34, i++) {
+        const X = O.x + dx * s, Y = O.y + dy * s, k = 1 - 0.6 * s / range, w = 30 + s * Math.tan(half) * 0.6, odd = i % 2;
         at(s / speed, () => {
           phys.blast(X, Y, O.z, 70, 520);
-          for (const h of [Y - 16, Y + 36, Y + 80, Y + 124]) {
-            if (h < 8) continue;
-            D.explode({ x: X, y: h, z: FACADE_Z, radius: 24, energy: 26, quiet: true });
-            fx.glitter(X, h, FACADE_Z - 6, 5);
+          if (busy()) return;
+          if (!odd) D.tear({ x: X, y: Y, z: O.z + 14, r: w, dir: [dx, dy, 0.25], force: 2600 * k, dt: 0.1 });
+          else if (Y + 60 > 8) {
+            D.tear({ x: X, y: Y + 60, z: FACADE_Z, r: 46, dir: [dx * 0.5, dy * 0.5, -0.8], force: 1600 * k, dt: 0.1 });
+            fx.glitter(X, Y + 60, FACADE_Z - 6, 4);
           }
         });
       }
@@ -376,6 +351,7 @@ export function attachPhysicalWeapons(engine, game, bridge) {
       if (Dk.z > 34 || Dk.z < -14) { Dk.vz = -Dk.vz; Dk.z = Math.max(-14, Math.min(34, Dk.z)); game.director.shake(0.06); }
       if (Dk.x < W.x0 + 20 || Dk.x > W.x1 - 20) Dk.vx = -Dk.vx;
       D.cut({ x0, y0, x1: Dk.x, y1: Dk.y, z: Dk.z, width: 3.5, depth: 12, energy: 60, lazy: true });
+      if ((Dk.n = (Dk.n || 0) + 1) % 12 === 0) D.crush({ x: Dk.x, y: Dk.y, z: Dk.z, r: 16 });
       if (rnd() < 0.6) fx.sparks(Dk.x, Dk.y, Dk.z - 2, 2, [3, 1.8, 0.8], 200, 0.3);
       Dk.rot += dt * 40;
       const p = 384 / (384 + Dk.z);
