@@ -126,7 +126,7 @@ async function compute(sr, seed, pause) {
   for (let m = GUITAR_LOW; m <= GUITAR_HIGH; m++) {
     if (GUITAR_PITCH_CLASSES.indexOf(m % 12) < 0) continue;
     a.plucks.set(m, pluckNylon({ sampleRate: half, freq: midiToFreq(m), rng: pluckRng }));
-    if (++batch % 6 === 0) await step();
+    if (++batch % 2 === 0) await step();
   }
   await step();
   a.bank = await buildBank(sr, root.fork('bank'), step);

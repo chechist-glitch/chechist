@@ -121,7 +121,24 @@ export function attachGameAudio(engine, game, o = {}) {
     let k = 0;
     for (let x = x0 + 80; x < x1; x += 290) add({ type: 'rainSurface', surface: (k++ % 3 === 2) ? 'tarp' : 'metal', x, y: 92, z: 24, gain: 0.9 });
     for (let x = x0 + 200; x < x1; x += 430) add({ type: 'gutter', x, y: 4, z: 34, gain: 0.9 });
-    for (let x = x0 + 400; x < x1; x += 900) add({ type: 'crowd', x, y: 30, z: 60, intensity: 0.35, gain: 0.8 });
+    // the market's murmur along the pavement, and people round the doors of the places that have them
+    for (let x = x0 + 400; x < x1; x += 900) add({ type: 'crowd', x, y: 30, z: 26, intensity: 0.4, gain: 0.8 });
+    for (const s of shops) {
+      if (!/^(bar|club|fideos|recreativos|salon|kiosco)$/.test(s.kind)) continue;
+      const door = s.doorX !== undefined ? s.doorX + (s.doorW || 0) / 2 : (s.x0 + s.x1) / 2;
+      add({ type: 'crowd', x: door, y: 30, z: 18, intensity: s.kind === 'club' || s.kind === 'bar' ? 0.7 : 0.45 });
+    }
+    // air conditioners and fans on the low storeys' facades (one in two storeys, at a seeded spot), and the vending
+    // machine of the parkour course (the solid by the stair: about 60 px tall, a machine's width)
+    let k2 = 0;
+    for (const f of (o.info && o.info.floors) || []) {
+      if (!(f.y0 < 260) || f.x1 - f.x0 < 60 || (k2++ % 2)) continue;
+      const u = ((k2 * 0.618) % 1) * 0.7 + 0.15;
+      add({ type: k2 % 5 === 0 ? 'fan' : 'ac', x: f.x0 + (f.x1 - f.x0) * u, y: f.y0 + 22, z: (f.zFacade || FACADE_Z) - 2 });
+    }
+    for (const s of (game.world && game.world.solids) || []) {
+      if (s.y0 === 0 && s.y1 > 45 && s.y1 < 90 && s.x1 - s.x0 > 20 && s.x1 - s.x0 < 50 && s.x0 > 700 && s.x0 < 1000) { add({ type: 'vending', x: (s.x0 + s.x1) / 2, y: 30, z: 0 }); break; }
+    }
   }
   // the traffic: one emitter per vehicle (its voice only exists near the camera)
   const cars = [], flies = [];
@@ -453,8 +470,8 @@ export function attachGameAudio(engine, game, o = {}) {
         sound.cpuMs += (performance.now() - t0 - sound.cpuMs) * 0.05;      // main-thread cost per frame (smoothed)
       };
       requestAnimationFrame(frame);
-      // the sound's assets are made while the street settles, so the first click is instant
-      setTimeout(() => { if (!real.started) real.prepare(48000); }, 1500);
+      // the sound's assets are made now, behind the loading screen (its last steps), so the first click is instant
+      if (!real.started) real.prepare(48000);
     }
   }
   return sound;

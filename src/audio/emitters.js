@@ -12,8 +12,9 @@ import { clamp, xerp } from './dsp.js';
 
 /** Fundamental of everything mains-powered: 49 Hz, so the 98 Hz hum is a G, in tune with the music. */
 const MAINS = 49;
-/** At most this many emitters sound at once (the loudest). */
+/** At most this many emitters sound at once (the loudest), and at most this many of their grains. */
 const MAX_VOICES = 16;
+const GRAIN_MAX = 24;
 /** Doppler: the speed of sound used for the pitch shift, world px/s (exaggerated: the street's speeds are small). */
 const DOPPLER_C = 3800;
 /** Depth (world px) of the lens in front of a passing vehicle, for its radial speed. */
@@ -31,7 +32,7 @@ const TYPES = {
   drone: { level: 0.2, wet: 0.12 },
   fountain: { level: 0.42, wet: 0.1 },
   alley: { level: 0.5, wet: 0.45 },
-  ac: { level: 0.16, wet: 0.04 },
+  ac: { level: 0.11, wet: 0.04 },
   fan: { level: 0.14, wet: 0.05 },
   car: { level: 0.25, wet: 0.12, doppler: true },
   hover: { level: 0.3, wet: 0.15, doppler: true },
@@ -40,7 +41,7 @@ const TYPES = {
   venue: { level: 0.22, wet: 0.1 },
   rainSurface: { level: 1.0, wet: 0.08 },
   gutter: { level: 0.35, wet: 0.12 },
-  crowd: { level: 0.35, wet: 0.15 },
+  crowd: { level: 0.6, wet: 0.15 },
   alarm: { level: 0.4, wet: 0.25 },
   saw: { level: 0.45, wet: 0.12 },
   magnet: { level: 0.4, wet: 0.1 },
@@ -220,6 +221,12 @@ function waveOsc(e, wave, freq, t, detune) {
 
 /** Plays one grain (short buffer) into dest at time t. */
 function grain(e, buffer, dest, t, rate, level) {
+  // the emitters' own grains (crackles, drips, clinks, bleeps, balls...) are capped too: at most GRAIN_MAX sound at
+  // once (by their scheduled times, so a live and an offline render agree); the rest are skipped
+  const ends = e._grainEnds || (e._grainEnds = []);
+  let live = 0;
+  for (let i = ends.length - 1; i >= 0; i--) { if (ends[i] <= e.now()) ends.splice(i, 1); else if (ends[i] > t) live++; }
+  if (live >= GRAIN_MAX) return;
   const ctx = e.ctx;
   const s = ctx.createBufferSource();
   s.buffer = buffer;
@@ -230,6 +237,7 @@ function grain(e, buffer, dest, t, rate, level) {
   const end = t + buffer.duration / rate + 0.02;
   s.stop(end);
   e.track([s], [g], t, end);
+  ends.push(end);
 }
 
 /** @type {Object<string, (e: import('./engine.js').Engine, em: Object, out: GainNode, rng: import('./rng.js').Rng, t: number, id: number) => VoiceParts>} */
@@ -541,16 +549,11 @@ const BUILDERS = {
       chain(s, lvl);
       sources.push(s);
     } else {
-      const fam = e.bank(surf === 'glass' ? 'tink' : 'metalTick');
-      const hp = biquadNode(ctx, 'highpass', surf === 'glass' ? 1800 : 900, -3);
-      hp.connect(lvl);
-      nodes.push(hp);
-      procs.push(e.addProcess(t + rng.range(0.02, 0.2), (tt, now) => {
-        if (tt < now) tt = now + 0.02;
-        const r = clamp(e.state.rain, 0, 1);
-        if (r > 0.02) grain(e, fam[rng.int(fam.length)], hp, tt, rng.range(surf === 'glass' ? 1.2 : 1.6, surf === 'glass' ? 2 : 2.8) * e.timeRate, (surf === 'glass' ? 0.05 : 0.08) + 0.25 * rng() * rng());
-        return tt + 0.004 + rng.exp(1 / (6 + 70 * r));
-      }));
+      // one pre-rendered loop of drops on that surface (bank.js rainOn): one source, whatever the rain
+      const s = loopSource(e, surf === 'glass' ? 'rainGlass' : 'rainTin', rng, t, rng.range(0.9, 1.15));
+      const sg = gain(ctx, surf === 'glass' ? 0.3 : 0.38);
+      chain(s, sg, lvl);
+      sources.push(s); nodes.push(sg);
       if (surf === 'glass') {
         const tr = loopSource(e, 'fountain', rng, t, rng.range(1.2, 1.5));
         const tbp = biquadNode(ctx, 'bandpass', 3000, 0.7);

@@ -682,6 +682,37 @@ function tyreLoop(sr, rng, seconds) {
   return o;
 }
 
+/**
+ * Rain drumming on a surface (mono loop): 'tin' = sheet metal (a canopy, a kiosk roof, a car): pings that ring a
+ * little; 'glass' = a window: soft ticks and the water running down it.
+ */
+function rainOn(sr, rng, seconds, kind) {
+  const n = len(sr, seconds), o = new Float32Array(n);
+  const tin = kind === 'tin';
+  const sheet = wander(n, sr, 0.8, 0.5, 1.1, rng);
+  for (const t of events(rng, seconds, () => (tin ? 70 : 110), 0.002)) {
+    const pos = Math.floor(t * sr), a = Math.pow(rng(), 2.2) * sheet[pos] * (tin ? 0.8 : 0.4);
+    if (tin) {
+      const f = rng.logRange(1800, 5200);
+      addPing(o, pos, a, f, rng.range(0.012, 0.05), sr, true);
+      if (rng() < 0.3) addPing(o, pos, a * 0.5, f * rng.range(1.9, 2.6), 0.015, sr, true);
+      if (rng() < 0.15) addPing(o, pos, a * 0.6, rng.range(300, 600), 0.03, sr, true);
+    } else {
+      addPing(o, pos, a, rng.logRange(2500, 7000), rng.range(0.0008, 0.003), sr, true);
+    }
+  }
+  if (!tin) {
+    // the film of water running down the pane: a soft, wandering trickle
+    const w = pinkNoise(n, rng);
+    filter(w, 'bandpass', 2600, 0.8, sr, { circular: true });
+    const g = wander(n, sr, 1.5, 0.2, 0.8, rng);
+    for (let i = 0; i < n; i++) o[i] += w[i] * g[i] * 0.12;
+  }
+  filter(o, 'highpass', tin ? 250 : 900, 0.707, sr, { circular: true });
+  normalizePeak(o, 0.8);
+  return o;
+}
+
 // ------------------------------------------------------------------------------------------------ spaces
 
 /**
@@ -759,14 +790,18 @@ const MAKERS = {
 export async function buildBank(sr, rng, step) {
   const half = sr / 2 >= 22050 ? sr / 2 : sr;
   const families = {}, halfOf = {};
-  let work = 0;
+  // a pause whenever about 10 ms of work has piled up (the page keeps drawing while this runs)
+  const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+  let last = clock();
   const all = [...Object.entries(FAMILIES).map(([k, n]) => [k, n, sr]), ...Object.entries(HALF).map(([k, n]) => [k, n, half])];
   for (const [name, count, rate] of all) {
     const r = rng.fork(name);
     families[name] = [];
     halfOf[name] = rate !== sr;
-    for (let i = 0; i < count; i++) families[name].push(MAKERS[name](rate, r));
-    if ((work += count) > 12) { work = 0; await step(); }
+    for (let i = 0; i < count; i++) {
+      families[name].push(MAKERS[name](rate, r));
+      if (clock() - last > 10) { await step(); last = clock(); }
+    }
   }
   await step();
   const loops = {};
@@ -777,6 +812,9 @@ export async function buildBank(sr, rng, step) {
   loops.wind = [crossfadeLoop(w[0], overlap), crossfadeLoop(w[1], overlap)];
   await step();
   loops.tyre = crossfadeLoop(tyreLoop(sr, rng.fork('tyre'), 2.9 + 0.25), overlap);
+  await step();
+  loops.rainTin = crossfadeLoop(rainOn(sr, rng.fork('rainTin'), 4.3 + 0.25, 'tin'), overlap);
+  loops.rainGlass = crossfadeLoop(rainOn(sr, rng.fork('rainGlass'), 3.7 + 0.25, 'glass'), overlap);
   await step();
   const irs = {};
   for (const k of ['street', 'room', 'hall']) { irs[k] = spaceIR(sr, rng.fork('ir-' + k), k); await step(); }
