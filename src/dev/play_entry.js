@@ -204,8 +204,10 @@ async function load(params, num, loader, at) {
   // destruction's floors (every piece a target); what stands in front of a room fades while the player is in it
   if (info.entrances && destruct.floors) {
     game.heights = createHeights(game, { entrances: info.entrances, floors: info.floors || destruct.floors.floors,
-      build: (f) => { const r = destruct.floors.build(f); return r && r.r ? { walk: r.r.room.walk } : null; },
-      cover: (q) => destruct.destruct.targets.filter((t) => t.kind === 'building' && !t.floor && t.zBase < q.z - 1 &&
+      build: (f) => { const r = destruct.floors.build(f); return r && r.r ? { walk: r.r.room.walk, sprites: r.r.sprites } : null; },
+      // (everything of the building in front of the room's plane - facade slabs, the wall leaves of the storeys'
+      // structure, balconies, air conditioners, signs on the wall - from just off the street to the room; not its cards)
+      cover: (q) => destruct.destruct.targets.filter((t) => t.zBase > 4 && t.zBase < q.z - 1 &&
         t.X0 < q.x1 && t.X1 > q.x0 && t.Y0 < q.y1 && t.Y1 > q.y0).map((t) => t.sprite) });
   }
   // holes: the front of a room (its cutaway wall, its door and the ground-floor wall they sit in, as destruction

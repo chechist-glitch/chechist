@@ -23,6 +23,7 @@
 
 import { roomWorld } from './rooms.js';
 import { smoothstep, clamp } from './springs.js';
+import { CAM_D } from '../constants.js';
 
 export const HEIGHTS_TUNING = {
   enterTime: 0.9, leaveTime: 0.8, linkTime: 0.45,   // seconds of the transitions
@@ -47,6 +48,27 @@ export function createHeights(game, o = {}) {
   light.lookFree = true;
   let phase = 'out', t = 0, cur = null, ent = null, link = null, streetWorld = null, from = null, z = null, covered = [], glowT = 0;
 
+  // the cards of a room hang on the facade layer with a dz, and the painter sorts LAYERS (dz only inside one): the
+  // player's layer could never come between them. The cards behind the walk plane move to layers of their own depth
+  // (the same sprite objects, at the same place in the world: the destruction's pieces keep working on them)
+  const depthLayers = new Map();
+  function toDepthLayers(sprites, minZ) {
+    for (const s of sprites || []) {
+      const F = s.layer;
+      if (!F || s._dead) continue;
+      const z = F.z + (s.dz || 0);
+      if (z < minZ || String(F.name).startsWith('floor:')) continue;
+      const key = Math.round(z * 2) / 2;
+      let L = depthLayers.get(key);
+      if (!L) { L = scene.addLayer({ name: 'floor:' + key, z: key, lit: F.lit !== false }); depthLayers.set(key, L); }
+      const i = F.sprites.indexOf(s);
+      if (i < 0) continue;
+      const pF = CAM_D / (CAM_D + F.z), pL = CAM_D / (CAM_D + L.z);
+      F.sprites.splice(i, 1);
+      s.x = s.x / pF * pL; s.y = s.y / pF * pL; s.scale = (s.scale === undefined ? 1 : s.scale) * pL / pF; s.dz = z - key;
+      s.layer = L; s._seq = L._seq++; L.sprites.push(s);
+    }
+  }
   /** the room of a floor record: built (and cached), with its physics world and its plane */
   const rooms = new Map();
   function room(f) {
@@ -56,6 +78,7 @@ export function createHeights(game, o = {}) {
       const b = o.build ? o.build(f) : null;
       if (!b || !b.walk) return null;
       r = { f, walk: b.walk, world: roomWorld({ walk: b.walk, stairs: b.walk.stairs || [], levels: b.walk.levels || [] }), z: (f.zFacade || 0) + (b.walk.zRel || 0) };
+      toDepthLayers(b.sprites, r.z - 0.5);
       rooms.set(f.id, r);
     }
     return r;
@@ -72,7 +95,8 @@ export function createHeights(game, o = {}) {
   function setCover(r, a) {
     if (a > 0 && !covered.length && o.cover) {
       const h = (r.f.y1 - r.f.y0) || 80;
-      covered = o.cover({ x0: r.f.x0 - 120, x1: r.f.x1 + 120, y0: r.f.y0 - h, y1: r.f.y1 + h, z: r.z }) || [];
+      covered = (o.cover({ x0: r.f.x0 - 120, x1: r.f.x1 + 120, y0: r.f.y0 - h, y1: r.f.y1 + h, z: r.z }) || [])
+        .filter((q) => q.layer && q.layer.z + (q.dz || 0) < r.z - 1);          // (never what stands behind the player)
       for (const s of covered) s._a0 = s.alpha === undefined ? 1 : s.alpha;
     }
     for (const s of covered) { s.alpha = s._a0 * (1 - a); s.visible = a < 0.995; }
