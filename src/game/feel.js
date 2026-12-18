@@ -74,7 +74,7 @@ export function createFeel(engine, o) {
       lastGait = p.gait;
       // skid: braking against the direction of motion at speed
       skidT -= dt;
-      const braking = p.grounded && sp > p.tune.walk * 0.9 && p.facing * p.vx < 0;
+      const braking = p.grounded && sp > p.tune.walk * 0.9 && (p.facing * p.vx < 0 || p.state === 'skid' || p.state === 'slide');
       if (braking && skidT <= 0) {
         skidT = T.skidEvery;
         dust(p.x + Math.sign(p.vx) * 6, p.y, 1, 40, 0.6);

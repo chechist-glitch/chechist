@@ -59,7 +59,7 @@ function ik(root, target, a, b, pick) {
   return { joint: pick(k1, k2), end: [root[0] + dx, root[1] + dy] };
 }
 
-/** the solved skeleton of a pose (aim = arms up holding the gun level) */
+/** the solved skeleton of a pose (aim = arms up holding the gun level; P.hands = IK to hand targets, elbows back) */
 export function skeleton(P, aim) {
   const hip = P.hip, L = P.lean, c = Math.cos(L), s = Math.sin(L);
   const T = (u, v) => [hip[0] + u * c + v * s, hip[1] - u * s + v * c];   // torso frame -> feet space
@@ -82,12 +82,19 @@ export function skeleton(P, aim) {
     gun = { at: fr.end, ang: 0 };
   } else {
     for (const side of ['front', 'back']) {
+      const Hd = P.hands && P.hands[side];
+      if (Hd) {
+        const r = ik(sh[side], Hd, BONES.upper, BONES.fore, (k1, k2) => (k1[0] < k2[0] ? k1 : k2));
+        arms[side] = { sh: sh[side], el: r.joint, wr: r.end };
+        continue;
+      }
       const A = P.arms[side];
       const el = add(sh[side], dirOf(A.sh), BONES.upper), wr = add(el, dirOf(A.sh + A.el), BONES.fore);
       arms[side] = { sh: sh[side], el, wr };
     }
     const fa = arms.front, phi = Math.atan2(fa.wr[1] - fa.el[1], fa.wr[0] - fa.el[0]);
-    gun = { at: fa.wr, ang: Math.max(-1.1, Math.min(1.2, phi + 1.0)) };
+    // hands busy (climbing, flipping): the carbine hangs across the back, muzzle up behind the shoulder
+    gun = P.sling ? { at: T(-6.5, 5.5), ang: Math.PI / 2 - L + 0.55 } : { at: fa.wr, ang: Math.max(-1.1, Math.min(1.2, phi + 1.0)) };
   }
   const neck = T(1.2, 24.5);
   const hl = L * 0.45 + P.head, hc = Math.cos(hl), hs = Math.sin(hl);
@@ -210,12 +217,16 @@ function drawPack(cel, K) {
   cel.dot(a1[0], a1[1], PAL.tip);
 }
 
-/** All the cels of one pose: { part: Cel } (+ the aiming versions as part + 'Aim'), and the muzzle points. */
-export function drawPose(P) {
+/**
+ * All the cels of one pose: { part: Cel } (+ the aiming versions as part + 'Aim', unless aim === false), and the
+ * muzzle points. A pose with P.spin is drawn turned about P.pivot.
+ */
+export function drawPose(P, aim = true) {
   const K = skeleton(P, false), KA = skeleton(P, true);
-  const mk = () => new Cel(96, 100, 48, 92);
+  const mk = () => new Cel(96, 100, 48, 92).spin(P.spin || 0, ...(P.pivot || [0, 0]));
   const cels = {};
-  const c = (name, fn) => { const cel = mk(); fn(cel); cel.outline(0.52); cels[name] = cel; };
+  const c = (name, fn) => { if (!aim && name.endsWith('Aim')) return; const cel = mk(); fn(cel); cel.rot = null; cel.outline(0.52); cels[name] = cel; };
+  const turn = (p) => { if (!P.spin) return p; const [px, py] = P.pivot || [0, 0], a = P.spin, dx = p[0] - px, dy = p[1] - py; return [px + dx * Math.cos(a) - dy * Math.sin(a), py + dx * Math.sin(a) + dy * Math.cos(a)]; };
   c('backArm', (cel) => drawArm(cel, K.arms.back, true));
   c('backArmAim', (cel) => drawArm(cel, KA.arms.back, true));
   c('backLeg', (cel) => drawLeg(cel, K.legs.back, true));
@@ -227,7 +238,7 @@ export function drawPose(P) {
   c('gunAim', (cel) => drawGun(cel, KA.gun));
   c('frontArm', (cel) => drawArm(cel, K.arms.front, false));
   c('frontArmAim', (cel) => drawArm(cel, KA.arms.front, false));
-  return { cels, muzzle: muzzleOf(K.gun), muzzleAim: muzzleOf(KA.gun), head: K.head };
+  return { cels, muzzle: turn(muzzleOf(K.gun)), muzzleAim: aim ? muzzleOf(KA.gun) : turn(muzzleOf(K.gun)), head: turn(K.head) };
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -244,7 +255,7 @@ export function makePlayerSheet() {
   const meta = {};
   for (const clip in CLIPS) {
     for (let i = 0; i < CLIPS[clip].n; i++) {
-      const d = drawPose(poseOf(clip, i));
+      const d = drawPose(poseOf(clip, i), CLIPS[clip].aim !== false);
       meta[clip + i] = { muzzle: d.muzzle, muzzleAim: d.muzzleAim, head: d.head };
       for (const name in d.cels) {
         const cel = d.cels[name], box = cel.bbox() || { x: 0, y: 0, w: 1, h: 1 };
@@ -285,7 +296,10 @@ export function makePlayerSheet() {
   return {
     sd, clips: CLIPS, parts: PARTS, dz: PART_DZ,
     /** frame index of a part in frame i of a clip (aim: the aiming version where there is one) */
-    frame(part, clip, i, aim) { return index[`${part}${aim && AIM_PARTS.includes(part) ? 'Aim' : ''}:${clip}${i}`]; },
+    frame(part, clip, i, aim) {
+      const k = index[`${part}${aim && AIM_PARTS.includes(part) ? 'Aim' : ''}:${clip}${i}`];
+      return k === undefined ? index[`${part}:${clip}${i}`] : k;
+    },
     /** muzzle point (feet space, facing right) */
     muzzle(clip, i, aim) { const m = meta[clip + i]; return aim ? m.muzzleAim : m.muzzle; },
     head(clip, i) { return meta[clip + i].head; },
