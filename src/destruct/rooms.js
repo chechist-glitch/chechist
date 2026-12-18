@@ -1,11 +1,12 @@
 // AZAHAR destruction - THE ROOMS: inside the shops everything breaks too, every thing on its own.
 //
 //   const rooms = attachRooms(destruct, game, engine);   // (game.js does it)
-//   every frame: rooms.update(dt)                         // (game.js, with the destruction's update)
+//   every frame: rooms.update()
 //   rooms.march(x, y, z, dx, dy, maxT)                    // a shot inside: the first thing of the room it meets
 //
 // WHAT IS REGISTERED, one room at a time (never at load: the rooms stand behind the facades):
-//   - when the player walks in ('enter' on the game bus): the room's own slabs (rooms.js buildRoom, layers
+//   - when the player walks in ('enter' on the game bus), or a blast / a shot reaches it from the street (a grenade
+//     thrown in through the door: sys.onBlast): the room's own slabs (rooms.js buildRoom, layers
 //     'room:<shop>:<zRel>'): its cards - walls, floor, ceiling, counters ('sala-<material>-<card>': the building
 //     kind, they hole and crumble like a facade) - and the loose things of the kit ('sala-<material>-<thing>' with
 //     piece.loose, src/art/city/interiors.js), each one a body of its own;
@@ -17,9 +18,10 @@
 // HOW THEY BREAK (index.js hitLoose): a hit knocks the thing off whole - bottles fly off the shelf and burst on the
 // floor, plates break where they land, stools tip over, boxes spill what they held; screens crack and spark (a
 // blast throws them); lamps swing on their cable and fall at the next hit, their light with them.
-// THE ROOM KEEPS ITS DEBRIS: the bodies inside bounce off its side walls and its front (they do not fly into the
-// next shop or out onto the street), and the room has a pool of its own (ROOM_BODIES, added to the street's): past
-// it the oldest sleepers of the room go.
+// THE ROOM KEEPS ITS DEBRIS: every body that comes from a room carries its tag (physics.js); while the player is
+// inside they bounce off its side walls and its front (they do not fly into the next shop or out onto the street).
+// Each room has a pool of its own (ROOM_BODIES, added to the street's): a new piece past it takes the place of the
+// room's oldest one, never of the street's; walking out, what still moves in the room is taken away.
 
 
 // the materials of the loose things (Vida's and the kit's names) -> the destruction's
@@ -35,13 +37,16 @@ export const ROOM_BODIES = 260;
  * @param {Object} destruct  createDestruct(...)
  * @param {Object} game      createGame(...) (game.rooms, game.bus)
  * @param {Object} engine
- * @returns {{update(dt: number): void, march: Function, registered: Set<string>}|null}
+ * @returns {{update(): void, march: Function, registered: Set<string>}|null}
  */
 export function attachRooms(destruct, game, engine) {
   const R = game.rooms, bus = game.bus, sys = destruct._sys, phys = sys.phys;
   if (!R || !R.built || !bus) return null;
   const registered = new Set(), dressed = new Set();
   const roomOf = (shop) => R.built.find((b) => b.slot === shop || (shop && b.slot.id === shop.id)) || null;
+  const tagOf = (b) => Math.min(255, R.built.indexOf(b) + 1);
+  sys.roomCap = ROOM_BODIES;
+  const own = (t, b) => { t.room = b.slot.id; t.roomTag = tagOf(b); };
 
   /** Register one loose thing (its sprites share a life); returns its targets. */
   function registerLoose(b, sprites, name, material, thing, piece) {
@@ -61,7 +66,7 @@ export function attachRooms(destruct, game, engine) {
       }
     }
     for (const t of ts) {
-      t.loose = loose; t.room = b.slot.id;
+      t.loose = loose; own(t, b);
       if (piece) { t.dressPiece = piece; if (piece.animated) t.noIdle = true; }
       if (light && t === ts[0]) t.lights = [light];
     }
@@ -85,7 +90,7 @@ export function attachRooms(destruct, game, engine) {
         registerLoose(b, [s], name, p.loose.material || parts[1], parts.slice(2).join('-'), null);
       } else {
         const t = destruct.register(s, { pieceName: name });
-        if (t) t.room = b.slot.id;
+        if (t) own(t, b);
       }
     });
   }
@@ -107,29 +112,25 @@ export function attachRooms(destruct, game, engine) {
     if (b.dress || b.room.dress) registerDress(b, b.dress || b.room.dress);
   });
   bus.on('dressed', (e) => { const b = roomOf(e.shop); if (b) { registerRoom(b); registerDress(b, e.pieces); } });
+  // walking out: what still flies about in the room goes (what lies on its floor stays)
+  bus.on('exit', (e) => { const b = roomOf(e.shop); if (b) phys.eachTagged(tagOf(b), (i, asleep) => { if (!asleep) phys.remove(i); }); });
+  // a blast or a shot from the street that reaches into a room nobody has entered yet
+  sys.onBlast = (X, Y, Z, r) => {
+    if (registered.size === R.built.length) return;
+    for (const b of R.built) {
+      if (registered.has(b.slot.id) || X + r < b.slot.x0 || X - r > b.slot.x1 || Z + r < b.z0 || Z - r > b.z1) continue;
+      registerRoom(b);
+      if (b.dress || b.room.dress) registerDress(b, b.dress || b.room.dress);
+    }
+  };
 
-  // ---- the debris stays in the room, and the room has its own share of the pool
-  let tidy = 0;
-  function update(dt) {
+  // ---- the debris stays in the room (the share of the pool: index.js spawnPiece / spawnChunk, sys.roomCap)
+  function update() {
     const b = R.current;
     if (!b || R.phase === 'street') return;
     const w = b.room.walk || {}, x0 = Math.max(b.slot.x0, w.x0 === undefined ? b.slot.x0 : w.x0) + 3, x1 = Math.min(b.slot.x1, w.x1 === undefined ? b.slot.x1 : w.x1) - 3;
     const z0 = b.z0 + 10, z1 = b.z1 - 2;
-    tidy += dt;
-    const count = tidy > 0.5;
-    const mine = count ? [] : null;
-    for (let i = 0; i < phys.max; i++) {
-      const q = phys.pos(i);
-      if (!q || q.z < b.z0 + 6 || q.x < b.slot.x0 - 60 || q.x > b.slot.x1 + 60) continue;
-      phys.keepIn(i, x0, x1, z0, z1);
-      if (mine) mine.push(i);
-    }
-    if (!count) return;
-    tidy = 0;
-    if (mine.length > ROOM_BODIES) {
-      const old = mine.map((i) => phys.body(i)).map((q, k) => [q && q.asleep ? q.slept : 1e9, mine[k]]).sort((p, q) => p[0] - q[0]);
-      for (let k = 0; k < mine.length - ROOM_BODIES && old[k][0] < 1e9; k++) phys.remove(old[k][1]);
-    }
+    phys.eachTagged(tagOf(b), (i, asleep) => { if (!asleep) phys.keepIn(i, x0, x1, z0, z1); });
   }
 
   // ---- shots inside: the first thing of the room under the shot on screen, whatever its depth (a bottle on the
@@ -153,6 +154,20 @@ export function attachRooms(destruct, game, engine) {
         const X = a.x + ux * st, Y = a.y + uy * st;
         if (t.solidAt(X, Y)) { best = { t: st, x: X, y: Y, z: zt, target: t }; break; }
       }
+    }
+    if (best) return best;
+    // nothing loose on the way: the bullet ends where the shot ends (at the side wall, or its range), in the
+    // nearest of the room's walls behind that point (a hole in the back wall, the counter, the shelves)
+    const w = b.room.walk || {}, xa = w.x0 === undefined ? b.slot.x0 : w.x0, xb = w.x1 === undefined ? b.slot.x1 : w.x1;
+    let end = maxT - 0.5;
+    if (dx > 1e-6) end = Math.min(end, (xb - x) / dx); else if (dx < -1e-6) end = Math.min(end, (xa - x) / dx);
+    if (!(end > 0)) return null;
+    const se = engine.project(x + dx * end, y + dy * end, z);
+    for (const t of sys.targets) {
+      if (t.room !== id || t.loose || t.zBase < z - 10) continue;
+      const zt = t.kind === 'building' ? t.zBase - 4 * t.perLevel : (t.zFront + t.zBase) / 2, p = engine.unproject(se.x, se.y, zt);
+      if (!t.solidAt(p.x, p.y)) continue;
+      if (!best || zt < best.z) best = { t: end, x: p.x, y: p.y, z: zt, target: t };
     }
     return best;
   }

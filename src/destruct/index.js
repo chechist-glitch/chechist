@@ -90,6 +90,7 @@ export function createDestruct(engine, opts = {}) {
     if (!cap) return;
     q.cells = null;
     if (q.t.loose) cap.brk = q.t.loose.brk;
+    if (q.t.roomTag) cap.tag = q.t.roomTag;
     // a brick torn off hard breaks in two on the way out (a broken brick, not a clean one)
     if (q.split && cap.w >= 7) {
       const [a, b] = splitCap(cap, 3 + Math.floor(rnd() * (cap.w - 5)));
@@ -229,8 +230,14 @@ export function createDestruct(engine, opts = {}) {
     return cap;
   }
 
+  /** A room's share of the pool (sys.roomCap): past it the room's oldest body goes (never the street's). */
+  function roomRoom(cap) {
+    if (!cap.tag || !sys.roomCap) return;
+    while (phys.tagged(cap.tag) >= sys.roomCap) { const o = phys.oldestTagged(cap.tag); if (o < 0) break; phys.remove(o); }
+  }
   /** Copy a captured piece into an atlas cell and make it a body. Returns the body, or -1 (atlas / pool full). */
   function spawnPiece(cap, vx, vy, vz, va) {
+    roomRoom(cap);
     const { w, h, px } = cap;
     const cell = atlas.alloc(w, h);
     if (cell < 0) return -1;
@@ -248,7 +255,7 @@ export function createDestruct(engine, opts = {}) {
     }
     atlas.touch(cell);
     const tw = cap.tw;
-    const i = phys.add({ x: cap.x, y: cap.y, z: cap.z, vx, vy, vz, a: 0, va, hw: w * tw * 0.5, hh: h * tw * 0.5, mat: cap.mat, cell, texelWorld: tw, gen: cap.gen || 0, brk: cap.brk || 0 });
+    const i = phys.add({ x: cap.x, y: cap.y, z: cap.z, vx, vy, vz, a: 0, va, hw: w * tw * 0.5, hh: h * tw * 0.5, mat: cap.mat, cell, texelWorld: tw, gen: cap.gen || 0, brk: cap.brk || 0, tag: cap.tag || 0 });
     if (i < 0) { atlas.free(cell); return -1; }
     sys.stats.spawned++;
     return i;
@@ -280,6 +287,7 @@ export function createDestruct(engine, opts = {}) {
 
   /** A captured big piece becomes ONE body with a texture of its own (it tips over, lands, maybe breaks up). */
   function spawnChunk(cap, vx, vy, vz, va) {
+    roomRoom(cap);
     const { w, h, px } = cap;
     const tex = takeChunkTex(w, h), D = tex.data, DW = D.w;
     const ox = (DW - w) >> 1, oy = (D.h - h) >> 1;
@@ -300,7 +308,7 @@ export function createDestruct(engine, opts = {}) {
     const tw = cap.tw, m = MATERIAL_LIST[cap.mat];
     chunksAlive++;
     const i = phys.add({ x: cap.x, y: cap.y, z: cap.z, vx, vy, vz, a: 0, va, hw: w * tw * 0.5, hh: h * tw * 0.5, mat: cap.mat, cell: -1, tex,
-      texelWorld: tw, brittle: m.fracture === 'crumble' || m.fracture === 'shatter' || m.fracture === 'splinter' || cap.brk > 0, brk: cap.brk || 0 });
+      texelWorld: tw, brittle: m.fracture === 'crumble' || m.fracture === 'shatter' || m.fracture === 'splinter' || cap.brk > 0, brk: cap.brk || 0, tag: cap.tag || 0 });
     if (i < 0) { sys._releaseChunk(tex); return -1; }
     sys.stats.spawned++;
     return i;
@@ -336,7 +344,7 @@ export function createDestruct(engine, opts = {}) {
       const X = b.x + ux * c - uy * s, Y = b.y + ux * s + uy * c;
       const sp = 40 + impact * 0.35 * rnd();
       const ang = Math.atan2(uy, ux) + (rnd() - 0.5);
-      queue.push({ cap: { w, h, px, mat: b.mat, x: X, y: Math.max(Y, b.y - b.hh * 0.3), z: b.z + (rnd() - 0.5) * 6, tw },
+      queue.push({ cap: { w, h, px, mat: b.mat, x: X, y: Math.max(Y, b.y - b.hh * 0.3), z: b.z + (rnd() - 0.5) * 6, tw, tag: b.tag },
         vx: b.vx * 0.6 + Math.cos(ang) * sp, vy: Math.abs(Math.sin(ang)) * sp * 0.6 + 20 * rnd(), vz: b.vz * 0.6 + (rnd() - 0.5) * 50, va: (rnd() - 0.5) * 14 });
       n++;
     }
@@ -957,6 +965,7 @@ export function createDestruct(engine, opts = {}) {
     const t0 = performance.now();
     const X = e.x, Y = e.y, Z = e.z, R = e.radius || 60, E = e.energy === undefined ? 100 : e.energy;
     sys.stats.explosions++;
+    if (sys.onBlast) sys.onBlast(X, Y, Z, R);
     if (!e.quiet) {
       fx.explosion(X, Y, Z, R, E); voxelSmoke(X, Y, Z, R, E); bounceLight(X, Y, Z, R, E); flashCasters(X, Z, R, 0.6);
       if (sys.smoke) {
@@ -1052,6 +1061,7 @@ export function createDestruct(engine, opts = {}) {
     const E = e.energy === undefined ? 30 : e.energy;
     const R = e.radius || 2.5 + Math.sqrt(E) * 0.35;
     const X = e.x, Y = e.y, Z = e.z;
+    if (sys.onBlast && !e.target) sys.onBlast(X, Y, Z, R);
     phys.blast(X, Y, Z, R * 3, E * 3);
     const any = hitAll(e.target ? [e.target] : sys.targets, X, Y, Z, R, E, true, e.dir);
     if (!any) fx.sparks(X, Y, Z, 4, [3, 2.4, 1.6], 120, 0.3);
@@ -1245,7 +1255,7 @@ export function createDestruct(engine, opts = {}) {
       const X = b.x + ux * c - uy * sn, Y = b.y + ux * sn + uy * c;
       if (k < 5) { small++; continue; }
       const sp = 30 + impact * 0.25 * rnd(), ang = Math.atan2(uy, ux) + (rnd() - 0.5);
-      queue.push({ cap: { w: pw, h: ph, px, mat: b.mat, x: X, y: Y + 1, z: b.z, tw, gen: b.gen + 1 },
+      queue.push({ cap: { w: pw, h: ph, px, mat: b.mat, x: X, y: Y + 1, z: b.z, tw, gen: b.gen + 1, tag: b.tag },
         vx: b.vx * 0.5 + Math.cos(ang) * sp, vy: Math.abs(b.vy) * 0.3 + Math.abs(Math.sin(ang)) * sp * 0.6, vz: b.vz * 0.5 + (rnd() - 0.5) * 30, va: (rnd() - 0.5) * 12 });
     }
     // the chips take the colour of the piece (its first texel, in linear light)
@@ -1272,6 +1282,7 @@ export function createDestruct(engine, opts = {}) {
    */
   function launch(t, v) {
     if (t._launched) return false;
+    for (const q of t.group ? t.group.targets : [t]) if (q.dressPiece && !q.dressPiece.stopped) q.dressPiece.stop();
     t.prepare();
     if (!t._lw) firstLook(t);
     const comp = [];

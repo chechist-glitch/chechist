@@ -58,7 +58,7 @@ export function attachDestruction(engine, game, o = {}) {
     const now = game.time;
     // one update per frame; a long gap (a capture that jumps ahead, a stall) is caught up in steps of 1/60 s
     let dt = Math.max(0, now - last);
-    if (rooms) rooms.update(dt);
+    if (rooms) rooms.update();
     if (dt <= 1 / 30) destruct.update(dt);
     else for (let n = 0; dt > 1e-6 && n < 240; n++) { const h = Math.min(dt, 1 / 60); destruct.update(h); dt -= h; }
     last = now;
