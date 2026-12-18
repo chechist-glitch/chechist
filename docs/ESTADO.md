@@ -144,7 +144,7 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 - Vehículos mucho mejores: cyberpunk, varios modelos y en movimiento, construidos en lonchas con piezas por dentro
   para que Destrucción los despiece.
 
-**Edificios:**
+**Edificios: HECHO y unido (082238c, 49863b7, 5042c6e, bf25512, 5c441a1, 2176f1e, 00ceef8 y 520f1f5): interiores por zonas, medianeras, relleno detrás, galerías a tres alturas, entradas con sala detrás, patios de luces, balcones corridos, salas en profundidad, última capa gruesa y fondos más cyberpunk:**
 - Mucha más verticalidad: niveles, balcones y plazas a los que se puede subir, muchos accesos y paredes que no se
   sientan planas.
 - Muros entre locales como piezas rompibles.
@@ -225,7 +225,7 @@ arriba y forma del bokeh, y fuerza de los golpes de cámara y de la cámara lent
   mate ≤ 0,3), pactado con Vida sin canal nuevo;
 - presets: low apagado; medium con reflejos de 8 pasos; high con 14 pasos más las sombras (~0,8 + 0,4–1 ms).
 
-**Movimiento, segunda y última pasada en marcha:** rediseño como viajero del tiempo con plástico por encima, aparatos y
+**Movimiento: CERRADO tras la segunda pasada (60ca75d, viajero del tiempo con gabardina de plástico, aparatos, electricidad y animación procedural con física):** rediseño como viajero del tiempo con plástico por encima, aparatos y
 electricidad, y una animación procedural con física (investigada en la web: ragdoll activo, IK de pies, inercia,
 anticipación, aplastar y estirar, verlet en el plástico y los cables).
 **Movimiento: personaje en VOLUMEN unido (e05aca6): 22 lonchas de piezas redondeadas, unos 19 px de fondo, casco con cresta, visor, hombreras, rodilleras, guantes, botas, cinturón, colgante, cable, antena y cápsula de mensajero con la flor de azahar; abrigo marfil con acentos naranja. Antes (5acd1a2 y a079dd1):**
