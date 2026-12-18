@@ -376,6 +376,11 @@ export class Slab {
    */
   done(o = {}) {
     const p = { name: this.name, sprite: finish(this.s, o), w: this.w, h: this.h, ax: this.ax, ay: this.ay, casts: this.casts };
+    // the joint map of its walls (bond.js), on the piece and on its SpriteData
+    if (this.s.bonds && this.s.bonds.length) {
+      p.bonds = p.sprite.bonds = this.s.bonds;
+      p.bond = p.sprite.bond = this.s.bonds.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a));
+    }
     if (this.parts.length) p.parts = this.parts.slice().sort((a, b) => b.dz - a.dz);
     if (this.lights.length) p.lights = this.lights;
     if (this.fx.length) p.fx = this.fx;

@@ -18,6 +18,7 @@ import { valueNoise2, hash2, mix } from '../pix.js';
 import { PAL, GLOSS } from '../palette.js';
 import { FONT_TINY, FONT_TALL, toGlyphs } from '../font.js';
 import { M, LV, LIGHT, GLOWS, DZ_FLUSH, DZ_CLEAR, dzOf, Rng, Slab, edges, glow, dim, led, revolve } from './core.js';
+import { recordBond } from './bond.js';
 import { grime, streaks, rustRun, crack, brickPatch, poster, posters, graffiti, sticker, drainpipe, conduit, cable, junctionBox,
   vent, fanVent, meterBox, intercom, cctv, numberPlate, wallLamp } from './fixtures.js';
 import { paintWindow, paintDoor, paintShutter, isLit } from './windows.js';
@@ -39,7 +40,8 @@ const IR = PAL.iron;
 export const BUILDING_STYLES = ['tenement', 'tile', 'workshop', 'plaster', 'glass', 'galeria'];
 
 // ---------------------------------------------------------------------------------------------------------
-// Wall textures - colour only, they never touch the levels
+// Wall textures - colour only, they never touch the levels. Each records its bond (bond.js): the joint map that
+// src/destruct breaks along.
 // ---------------------------------------------------------------------------------------------------------
 
 /** Cast concrete: formwork panels in slightly different tones, pour joints, tie holes. */
@@ -47,6 +49,7 @@ function texConcrete(s, x, y, w, h, R, rnd) {
   const pw = rnd.pick([44, 52, 60]);
   const ph = 37;
   const ox = rnd.int(0, pw - 1);
+  recordBond(s, { kind: 'panel', x, y, w, h, bw: pw, bh: ph, ox, joint: 'start' });
   for (let py = y; py < y + h; py += ph) {
     const hh = Math.min(ph, y + h - py);
     for (let px = x - ox; px < x + w; px += pw) {
@@ -70,6 +73,7 @@ function texConcrete(s, x, y, w, h, R, rnd) {
 function texTile(s, x, y, w, h, R, rnd, size = 6) {
   const seed = rnd.int(1, 99999);
   const joint = mix(R[2], R[1], 0.7);
+  recordBond(s, { kind: 'azulejo', x, y, w, h, bw: size, bh: size });
   s.clipped(x, y, w, h, () => {
     s.bricks(x, y, w, h, size, size, (cx, cy, cw, ch, col, row, r) => {
       if (r > 0.94) s.rect(cx, cy, cw, ch, { c: R[3], atop: true });
@@ -89,7 +93,9 @@ function texCorrugated(s, x, y, w, h, R, rnd) {
     const k = (xx - x) & 3;
     if (k === 0) s.vline(xx, y, h, lt); else if (k === 2) s.vline(xx, y, h, dk);
   }
-  for (let yy = y + rnd.int(18, 40); yy < y + h - 4; yy += 46) {
+  const lap = rnd.int(18, 40);
+  recordBond(s, { kind: 'chapa', x, y, w, h, bw: 24, bh: 46, oy: 46 - lap, mortar: 2, joint: 'start' });
+  for (let yy = y + lap; yy < y + h - 4; yy += 46) {
     s.hline(x, yy, w, { c: R[0], atop: true }).hline(x, yy + 1, w, { c: R[3], atop: true });
     for (let xx = x + 2; xx < x + w; xx += 8) s.px(xx, yy + 3, { c: R[4], atop: true });
   }
@@ -103,6 +109,7 @@ function texCorrugated(s, x, y, w, h, R, rnd) {
 /** Running-bond brick, low contrast. */
 function texBrick(s, x, y, w, h, R, rnd) {
   const seed = rnd.int(1, 99999);
+  recordBond(s, { kind: 'ladrillo', x, y, w, h, bw: 8, bh: 4, offset: 4 });
   s.rect(x, y, w, h, { c: R[1], atop: true });
   s.bricks(x, y, w, h, 8, 4, (cx, cy, cw, ch, col, row, r) => {
     s.rect(cx, cy, Math.max(1, cw - 1), Math.max(1, ch - 1), { c: r > 0.86 ? R[3] : r < 0.16 ? mix(R[2], R[1], 0.55) : R[2], atop: true });
@@ -111,6 +118,7 @@ function texBrick(s, x, y, w, h, R, rnd) {
 
 /** Old paint on render: broad lighter and darker fields with ragged borders. */
 function texPlaster(s, x, y, w, h, R, rnd) {
+  recordBond(s, { kind: 'enfoscado', x, y, w, h, bw: 0, bh: 0 });
   const n = Math.round((w * h) / 8000);
   s.clipped(x, y, w, h, () => {
     for (let i = 0; i < n; i++) {
@@ -122,6 +130,7 @@ function texPlaster(s, x, y, w, h, R, rnd) {
 /** Blocks (ashlar stone, concrete blockwork): tone per block, dark joints below and to the right. */
 function texBlock(s, x, y, w, h, R, rnd, bw = 14, bh = 7) {
   const seed = rnd.int(1, 99999);
+  recordBond(s, { kind: 'bloque', x, y, w, h, bw, bh, offset: Math.round(bw * 0.5) });
   s.bricks(x, y, w, h, bw, bh, (cx, cy, cw, ch, col, row, r) => {
     if (r > 0.82) s.rect(cx, cy, cw, ch, { sh: 0.3, atop: true }); else if (r < 0.18) s.rect(cx, cy, cw, ch, { sh: -0.3, atop: true });
     s.hline(cx, cy + ch - 1, cw, { sh: -0.7, atop: true }).vline(cx + cw - 1, cy, ch - 1, { sh: -0.7, atop: true });

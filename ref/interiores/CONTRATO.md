@@ -120,3 +120,21 @@ agujero en esa planta). El kit está en `src/art/city/floors.js`.
   de la planta de abajo que la sostienen; en la primera planta, `cimiento-<edificio>`).
 - Cimientos: `buildMarket(engine).foundations` da una losa de cimentación por edificio, a ras de suelo, que se
   pone al cargar y queda siempre aunque se venga todo abajo.
+
+## Muros en lonchas y mapa de juntas (para romper ladrillo a ladrillo)
+
+- Cada planta tiene el muro en capas separadas, cada una a su Z (px detrás de `zFacade`, `WALL_DZ` en
+  `src/art/city/structure.js`):
+  1. la piel exterior, que es la fachada de la calle, puesta al cargar;
+  2. la hoja interior (`muro-bloque-…`, `muro-ladrillo-…` o `muro-panel-…`) a 12;
+  3. la estructura, de 14 a 32;
+  4. el acabado del lado de la sala (`muro-yeso-…` o `muro-papel-…`) a 35;
+  5. la sala, de 40 hacia dentro.
+- Las dos hojas vienen con la estructura de la planta (`placeFloorRoom` o `placeFloorStructure`). Sus tipos van en
+  el registro de la planta: `floor.wall = { skin, inner, finish }`.
+- Mapa de juntas: cada pieza de muro lleva `piece.bonds` (la regla del aparejo de cada zona pintada) y
+  `piece.bond` (la mayor). Cada sprite colocado lleva `kitBonds` y `kitTrim`, el recorte del atlas.
+  `bondAt(bonds, x, y)` (en `src/art/city/bond.js`) dice si un texel es junta o pieza, y el id de cada ladrillo,
+  bloque o baldosa.
+- Aparejos según el edificio: ladrillo visto, bloque de hormigón, azulejo, chapa ondulada, panel prefabricado,
+  cristal con montantes, papel pintado y enfoscado. El detalle está en `docs/kit_api.md`, sección 10.
