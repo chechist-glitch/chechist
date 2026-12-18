@@ -43,7 +43,7 @@ import { makeCableSpan, makeLaundryLine, makeGallery, makeMetalStair, makeBalcon
 import { makeDeckEdge, makeFountain, makeMotorwaySpan, makePier } from '../art/city/plaza.js';
 import { makeRoofSet, ROOF_DZ } from '../art/city/roofs.js';
 import {
-  makeLampPost, makeBollard, makeBin, makeHydrant, makeRubbishPile, makeDebris, makeCrates, makePallet, makeBench,
+  makeLampPost, makeBin, makeRubbishPile, makeCrates, makePallet, makeBench,
   makeVendingMachine, makePottedPlant, makeStreetTree, makeFoodStall, makeStoolSet, makeMarketTable,
   makeMenuBoard, makeGasBottles,
 } from '../art/city/props.js';
