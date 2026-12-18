@@ -17,8 +17,12 @@
 //   5 縮 IMPLOSIÓN  a point ahead swallows debris, signs, stalls and cars, then bursts
 //   6 突 EMBESTIDA  the player shoots off like a projectile and smashes through everything in the way
 //
-// CAMERA: every power hits the camera (game.cameraHit: trauma, zoom punch, a moment of slow motion in real time) and
-// flashes the exposure (director.apply is wrapped).
+// CAMERA: every power hits the camera through game.cameraHit (trauma, zoom punch, exposure flash, a moment of slow
+// motion in real time); a game without it gets the director's kicks and our own flash and slowed loop.
+// AIM: use(i, ctx) - when ctx.target ({ x, y, z }: the world point under the mouse) is given, a power acts there (the
+// meteor falls on it, the implosion opens on it, the beam points at it and follows it while the trigger is held -
+// aim(ctx) each step -, the storm starts at the neon nearest it, the stomp sends its wave that way, the dash goes that
+// way); without ctx, as before. Not inside a shop (game.rooms.phase other than 'street').
 // ARSENAL: the gameplay session wraps the powers into its arsenal itself (attachPowers(..., { keys: false, hud: false })
 // and powers.select / powers.use: keep that API). With o.arsenal = true they register themselves in game.arsenal.
 // BUDGET: the destruction keeps its own (cell work, pieces, chunks, lights per frame); above ~1000 bodies or ~2200
@@ -50,25 +54,26 @@ export function attachPowers(engine, game, bridge, o = {}) {
    * real time) when there is one, else the director and a slowed loop of our own.
    */
   function kick(k) {
-    if (k.flash && Math.abs(k.flash) > Math.abs(flash)) flash = k.flash;
     // (the slow motion starts just after the flash: a slowed flash would be a long white frame)
     if (game.cameraHit) {
-      if (k.shake || k.punch) game.cameraHit({ shake: Math.min(1, k.shake || 0), zoom: 0.02 * (k.punch || 0) });
+      if (k.shake || k.punch || k.flash) game.cameraHit({ shake: Math.min(1, k.shake || 0), zoom: 0.02 * (k.punch || 0), flash: k.flash || 0 });
       if (k.slow) later(0.1, () => game.cameraHit({ slow: k.slow, slowTime: k.slowFor || 0.3 }));
       return;
     }
+    if (k.flash && Math.abs(k.flash) > Math.abs(flash)) flash = k.flash;
     if (k.shake) game.director.shake(Math.min(1, k.shake));
     if (k.punch) game.director.punch('jump', k.punch);
     if (k.slow) later(0.1, () => { timeScale = k.slow; slowUntil = game.time + (k.slowFor || 0.3) * k.slow; });
   }
-  const apply = game.director.apply.bind(game.director);
-  game.director.apply = () => {
-    apply();
-    // the flash dies over a few drawn frames (not game time: a slow-motion moment must not stretch it)
-    engine.post.exposure = baseExposure * Math.max(0.35, 1 + flash);
-    flash = Math.abs(flash) < 0.01 ? 0 : flash * 0.72;
-  };
   if (!game.cameraHit) {
+    // a game without camera hits: our own flash on the director's apply and our own slowed loop
+    const apply = game.director.apply.bind(game.director);
+    game.director.apply = () => {
+      apply();
+      // the flash dies over a few drawn frames (not game time: a slow-motion moment must not stretch it)
+      engine.post.exposure = baseExposure * Math.max(0.35, 1 + flash);
+      flash = Math.abs(flash) < 0.01 ? 0 : flash * 0.72;
+    };
     const loop = game.loop, advance = loop.advance.bind(loop);
     loop.advance = (s) => {
       if (timeScale !== 1 && game.time >= slowUntil) timeScale = 1;
@@ -195,18 +200,25 @@ export function attachPowers(engine, game, bridge, o = {}) {
   // ---------------------------------------------------------------------------------------------- the powers
   const P = game.player;
   const hand = () => [P.x + (P.facing || 1) * 14, P.y + 48];
+  // where the player aims (ctx.target of the game's arsenal), kept live while the trigger is held
+  let aimCtx = null;
+  const target = () => (aimCtx && aimCtx.target && isFinite(aimCtx.target.x) ? aimCtx.target : null);
+  /** the side the target is on (or the facing) */
+  const sideOf = (T) => (T ? (T.x >= P.x ? 1 : -1) : P.facing || 1);
 
   const stomp = {
     key: 1, glyph: '震', name: 'PISOTÓN', cool: 1.0,
     use() {
-      const X = P.x, R = 320;
+      const X = P.x, R = 320, T = target(), aimSide = T ? sideOf(T) : 0;
       kick({ shake: 1.2, punch: 3.5, flash: 0.35, slow: 0.3, slowFor: 0.35 });
       fx.glowLight(X, 10, 0, [1, 0.78, 0.55], 3.2, 340, 0.45);
       fx.sparks(X, 2, 0, 40, [4, 2.4, 1], 260, 0.4);
       // the shock ring runs out both ways: at the feet (hard), at the shop fronts (windows) and up the walls (panes)
-      for (let k = 0; k <= 6; k++) later(k * 0.055, () => {
-        const d = k * 46, E = 170 - k * 16;
+      // (aimed: twice as far towards the aim, a short ring the other way)
+      for (let k = 0; k <= (aimSide ? 10 : 6); k++) later(k * 0.055, () => {
+        const d = k * 46, E = Math.max(60, 170 - k * 12);
         for (const s of k ? [-1, 1] : [0]) {
+          if (aimSide && k > 3 && s !== aimSide) continue;
           const x = X + s * d;
           D.explode({ x, y: 4, z: 2, radius: 42, energy: E, quiet: true });
           D.explode({ x, y: 40, z: 30, radius: 38, energy: E * 0.7, quiet: true });
@@ -227,7 +239,8 @@ export function attachPowers(engine, game, bridge, o = {}) {
   const meteor = {
     key: 2, glyph: '隕', name: 'METEORITO', cool: 1.6,
     use() {
-      const dir = P.facing || 1, T = [P.x + dir * 240, 0, 18], S = [T[0] - dir * 200, 640, -40], dur = 0.62;
+      const A = target(), dir = sideOf(A), T = A ? [A.x, 0, Math.max(-60, Math.min(60, A.z))] : [P.x + dir * 240, 0, 18];
+      const S = [T[0] - dir * 200, 640, T[2] - 58], dur = 0.62;
       const rock = rockLayer.add(rockTex, { x: S[0] * pR, y: S[1] * pR, dz: S[2], scale: pR * 1.3, caster: -1, emissive: 2.2 });
       const glow = scene.addLight({ type: 'point', x: S[0], y: S[1], z: S[2] - 6, color: [1, 0.5, 0.15], intensity: 2.4, radius: 240, size: 10, castShadow: true, volumetric: 0.35 });
       let t = 0, k = 0;
@@ -280,8 +293,17 @@ export function attachPowers(engine, game, bridge, o = {}) {
         update(dt) {
           t += dt;
           const [x0, y0] = hand();
-          const a = (-8 + 70 * smooth(Math.min(1, t / dur))) * DEG;
-          const x1 = x0 + Math.cos(a) * L * dir, y1 = y0 + Math.sin(a) * L;
+          const T = target();
+          let x1, y1;
+          if (T) {
+            // towards the aim (it can be swept with the mouse while the trigger is held), as far as the beam reaches
+            const dx = T.x - x0, dy = T.y - y0, d = Math.hypot(dx, dy) || 1;
+            x1 = x0 + dx / d * L; y1 = y0 + dy / d * L;
+            if (dx * (P.facing || 1) < 0) P.facing = dx < 0 ? -1 : 1;
+          } else {
+            const a = (-8 + 70 * smooth(Math.min(1, t / dur))) * DEG;
+            x1 = x0 + Math.cos(a) * L * dir; y1 = y0 + Math.sin(a) * L;
+          }
           beam(x0, y0, x1, y1, 1.4 + 0.3 * Math.sin(t * 60));
           Object.assign(light, { x: (x0 + x1) / 2, y: (y0 + y1) / 2, intensity: 2.6 + Math.sin(t * 50) * 0.6 });
           // it slices everything on the line, facades included; what it cuts loose comes down
@@ -305,6 +327,16 @@ export function attachPowers(engine, game, bridge, o = {}) {
         && Math.abs(center(t)[0] - hx) < 700 && center(t)[1] < 420);
       const chain = [];
       let at = [hx, hy];
+      const T = target();
+      if (T && signs.length) {
+        // the first bolt goes to the sign nearest the aim (wherever it is in reach)
+        let bi = 0, bd = 1e9;
+        for (let i = 0; i < signs.length; i++) { const c = center(signs[i]), d = Math.hypot(c[0] - T.x, c[1] - T.y); if (d < bd) { bd = d; bi = i; } }
+        const t0 = signs.splice(bi, 1)[0];
+        for (let i = signs.length - 1; i >= 0; i--) if (t0.group && signs[i].group === t0.group) signs.splice(i, 1);
+        chain.push(t0);
+        at = center(t0);
+      }
       while (chain.length < 10 && signs.length) {
         let bi = -1, bd = 1e9;
         for (let i = 0; i < signs.length; i++) { const c = center(signs[i]), d = Math.hypot(c[0] - at[0], c[1] - at[1]); if (d < bd) { bd = d; bi = i; } }
@@ -350,7 +382,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
   const implode = {
     key: 5, glyph: '縮', name: 'IMPLOSIÓN', cool: 2.6,
     use() {
-      const dir = P.facing || 1, C = [P.x + dir * 210, 70, 16], dur = 1.15;
+      const A = target(), dir = sideOf(A), C = A ? [A.x, Math.max(30, A.y), Math.max(-50, Math.min(60, A.z))] : [P.x + dir * 210, 70, 16], dur = 1.15;
       const light = scene.addLight({ type: 'point', x: C[0], y: C[1], z: C[2] - 10, color: [0.6, 0.35, 1], intensity: 0.5, radius: 260, size: 6, castShadow: true, volumetric: 1.2 });
       const prey = near(C[0], C[1], 320, { prop: 1, sign: 1, screen: 1, fixture: 1, vehicle: 1, explosive: 1, cloth: 1 })
         .filter((t) => t.fw * t.fh < 80000 && liftable(t)).sort((a, b) => Math.hypot(center(a)[0] - C[0], center(a)[1] - C[1]) - Math.hypot(center(b)[0] - C[0], center(b)[1] - C[1]));
@@ -391,7 +423,8 @@ export function attachPowers(engine, game, bridge, o = {}) {
   const dash = {
     key: 6, glyph: '突', name: 'EMBESTIDA', cool: 1.0,
     use() {
-      const dir = P.facing || 1, dur = 0.42, speed = 1250, W = game.player.world;
+      const dir = sideOf(target()), dur = 0.42, speed = 1250, W = game.player.world;
+      P.facing = dir;
       let t = 0, ran = 0, lastHit = -1e9;
       P.control = false;
       kick({ punch: 2.5, shake: 0.4, flash: 0.15 });
@@ -427,7 +460,12 @@ export function attachPowers(engine, game, bridge, o = {}) {
 
   // the game's arsenal, if asked (o.arsenal), does the picking, the trigger and the HUD (see the header)
   const arsenal = o.arsenal && game.arsenal && typeof game.arsenal.register === 'function' ? game.arsenal : null;
-  if (arsenal) for (const p of list) arsenal.register({ id: 'poder-' + p.key, key: p.key, name: p.glyph + ' ' + p.name, fire: () => use(p.key) });
+  if (arsenal) {
+    for (const p of list) {
+      arsenal.register({ id: 'poder-' + p.key, key: String(p.key), name: p.name, glyph: p.glyph,
+        fire: (ctx) => use(p.key, ctx), hold: (dt, ctx) => aim(ctx), release: () => {} });
+    }
+  }
 
   // ---------------------------------------------------------------------------------------------- HUD
   let hud = null;
@@ -447,9 +485,13 @@ export function attachPowers(engine, game, bridge, o = {}) {
   }
 
   function select(i) { active = i === active ? 0 : Math.max(0, Math.min(list.length, i)); drawHud(); }
-  function use(i = active) {
+  /** the live aim while the trigger is held (the game's ctx: { target: {x, y, z}, aim: [dx, dy], ... }) */
+  function aim(ctx) { if (ctx) aimCtx = ctx; }
+  function use(i = active, ctx = null) {
     const p = list[i - 1];
     if (!p || cool[i] > 0) return false;
+    if (game.rooms && game.rooms.phase && game.rooms.phase !== 'street') return false;
+    aimCtx = ctx;
     cool[i] = p.cool;
     p.use();
     return true;
@@ -499,5 +541,5 @@ export function attachPowers(engine, game, bridge, o = {}) {
     },
   });
 
-  return { list, get active() { return active; }, select, use, kick, get hud() { return hud; } };
+  return { list, get active() { return active; }, select, use, aim, kick, get hud() { return hud; } };
 }

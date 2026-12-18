@@ -27,6 +27,10 @@ import { parallax } from '../constants.js';
 import { MATERIAL_LIST, MATERIALS, classifyLUT, pieceRule } from './materials.js';
 import { createSpriteData } from '../art/spritedata.js';
 
+const BRICK = MATERIALS.ladrillo;
+/** brick tones of the masonry behind the skins (one per building) and the mortar */
+const BRICK_TONES = [[150, 70, 50], [136, 80, 58], [118, 58, 44], [158, 94, 68], [128, 72, 62]], MORTAR = [116, 108, 96];
+
 const ANCHORS = {
   building: { bottom: true, sides: true },
   sign: { top: true, sides: true },
@@ -45,6 +49,16 @@ const HOLD_CELLS = 260;
 const GRID = 16;
 /** dirty rectangles kept apart per target before they merge */
 const DIRTY_RECTS = 4;
+/**
+ * WALLS IN LAYERS. The wall materials of a building (plaster, concrete, brick, tiles) are a SKIN over MASONRY: the skin
+ * (the painted pixels) flakes off in plates, which shows bricks a level deeper with their mortar joints sunk another
+ * level; the bricks then go one by one, which leaves the hollow (the existing cavity) and at last a hole through. The
+ * cells of a wall are those bricks (BRICK_W x BRICK_H texels with the mortar, courses offset by half a brick); a
+ * plate of skin is a group of bricks around a jittered seed (cFlake), so each layer breaks with its own shape.
+ */
+const BRICK_W = 10, BRICK_H = 4;
+const brickKey = (x, y) => { const row = (y / BRICK_H) | 0; return row * 4096 + (((x + ((row & 1) ? BRICK_W >> 1 : 0)) / BRICK_W) | 0) + 2048; };
+const WALL = new Set(['yeso', 'hormigon', 'ladrillo', 'azulejo']);
 
 const hash2 = (x, y, s) => {
   let h = (Math.imul(x | 0, 0x27d4eb2d) ^ Math.imul(y | 0, 0x165667b1) ^ Math.imul(s | 0, 0x9e3779b1)) >>> 0;
@@ -238,7 +252,7 @@ export class Target {
     const A = this.sd.albedo, N = this.sd.normal, E = this.sd.emissive;
     const mat = this.mat = new Uint8Array(n);
     const cellOf = this.cellOf = new Int32Array(n).fill(-1);
-    const keyMap = new Map(), keyers = [], lut = classifyLUT(this.rule, this.forced);
+    const keyMap = new Map(), keyers = [], lut = classifyLUT(this.rule, this.forced), wallKind = this.kind === 'building';
     const seed = this.id * 31 + 7;
     let nc = 0, lastKey = -1, lastC = -1;
     const cMatL = [];
@@ -250,7 +264,7 @@ export class Target {
         const glow = E[i] > 70 || E[i + 1] > 70 || E[i + 2] > 70 ? 2 : 0, brick = A[i] > 45 && A[i + 1] < A[i] * 0.66 ? 1 : 0;
         const m = lut[(N[i + 2] << 2) | glow | brick];
         mat[t] = m;
-        const kf = keyers[m] || (keyers[m] = makeKeyer(MATERIAL_LIST[m], seed, fw, fh));
+        const kf = keyers[m] || (keyers[m] = wallKind && WALL.has(MATERIAL_LIST[m].name) ? brickKey : makeKeyer(MATERIAL_LIST[m], seed, fw, fh));
         const key = m * 4194304 + kf(tx, ty);
         // (runs of texels of one cell along a row skip the map)
         let c = key === lastKey ? lastC : keyMap.get(key);
@@ -320,7 +334,9 @@ export class Target {
       eA[e] = a; eB[e] = b;
       const ma = MATERIAL_LIST[cMat[a]], mb = MATERIAL_LIST[cMat[b]];
       // a joint is as strong as the weaker side; long joints hold a little better
-      eHp[e] = Math.min(ma.strength * ma.bond, mb.strength * mb.bond) * (0.75 + 0.25 * Math.min(2, Math.sqrt(cnt / 3)));
+      // a joint is as strong as the weaker side, long joints hold a little better, and no two joints are alike (some
+      // bricks drop at once, some hang on by a corner)
+      eHp[e] = Math.min(ma.strength * ma.bond, mb.strength * mb.bond) * (0.75 + 0.25 * Math.min(2, Math.sqrt(cnt / 3))) * (0.4 + 1.2 * hash2(a, b, seed));
       deg[a + 1]++; deg[b + 1]++;
       e++;
     }
@@ -343,6 +359,14 @@ export class Target {
     const gFill = new Int32Array(gw * gh);
     const gCells = this.gCells = new Int32Array(nc);
     for (let c = 0; c < nc; c++) gCells[gStart[tileOf[c]] + gFill[tileOf[c]]++] = c;
+    // the layers of the walls: which cells are wall (skin over masonry), their layer (0 skin, 1 bricks), their plate
+    this.cWall = new Uint8Array(nc); this.cLayer = new Uint8Array(nc); this.cFlake = new Int32Array(nc);
+    if (wallKind) for (let c = 0; c < nc; c++) {
+      if (!WALL.has(MATERIAL_LIST[cMat[c]].name)) continue;
+      this.cWall[c] = 1;
+      const fx = Math.floor(this.cCx[c] / 15), fy = Math.floor(this.cCy[c] / 11), j = hash2(fx, fy, seed + 9);
+      this.cFlake[c] = (fy + (j < 0.3 ? 1 : 0)) * 4096 + fx + (j > 0.7 ? 1 : 0);
+    }
     this.materialCount = new Int32Array(MATERIAL_LIST.length);
     for (let c = 0; c < nc; c++) this.materialCount[cMat[c]] += cN[c];
     this.ready = true;
@@ -445,6 +469,61 @@ export class Target {
       this.materialCount[this.cMat[c]] -= this.cN[c];
     }
     this._needSupport = true;
+  }
+
+  /**
+   * Paint the bricks behind the skin into wall cell c: brick faces a level deeper than the skin was, mortar joints a
+   * level deeper still, a tone per brick; the cell is brick from now on (layer 1).
+   */
+  paintMasonry(c) {
+    if (!this.cWall[c] || this.cLayer[c] !== 0 || this.cCavity[c]) return;
+    this.own();
+    this.cLayer[c] = 1;
+    const A = this.sd.albedo, N = this.sd.normal, E = this.sd.emissive, fw = this.fw;
+    const lv = Math.max(1, Math.round(1 / (this.levelScale || 0.25)));
+    const tone = BRICK_TONES[this.id % BRICK_TONES.length];
+    for (let k = this.cStart[c]; k < this.cStart[c + 1]; k++) {
+      const t = this.cTexels[k], tx = t % fw, ty = (t / fw) | 0, i = this.sheetIndex(tx, ty);
+      if (!A[i + 3]) continue;
+      const row = (ty / BRICK_H) | 0, bx = tx + ((row & 1) ? BRICK_W >> 1 : 0);
+      const mortar = ty % BRICK_H === BRICK_H - 1 || bx % BRICK_W === BRICK_W - 1;
+      const code = N[i + 3];
+      if (mortar) {
+        const j = 0.85 + 0.2 * hash2(tx, ty, 3);
+        A[i] = MORTAR[0] * j; A[i + 1] = MORTAR[1] * j; A[i + 2] = MORTAR[2] * j;
+        N[i + 3] = Math.max(0, code - 2 * lv);
+      } else {
+        // a tone per brick, a little grain, the top-left edge of the brick catching the light
+        const b = hash2((bx / BRICK_W) | 0, row, this.id), g = 0.92 + 0.12 * hash2(tx, ty, 7);
+        const edge = ty % BRICK_H === 0 || bx % BRICK_W === 0 ? 1.12 : 1;
+        const k2 = (0.78 + 0.4 * b) * g * edge;
+        A[i] = Math.min(255, tone[0] * k2); A[i + 1] = Math.min(255, tone[1] * k2); A[i + 2] = Math.min(255, tone[2] * k2);
+        N[i + 3] = Math.max(lv, code - lv);
+      }
+      N[i] = 128; N[i + 1] = 128; N[i + 2] = 26;
+      E[i] = 0; E[i + 1] = 0; E[i + 2] = 0;
+    }
+    this.materialCount[this.cMat[c]] -= this.cN[c];
+    this.cMat[c] = BRICK.id;
+    this.materialCount[BRICK.id] += this.cN[c];
+    const b = c * 4;
+    this.touch(this.cBox[b], this.cBox[b + 1], this.cBox[b + 2], this.cBox[b + 3]);
+  }
+
+  /** Raise a brick that came loose out of the wall by a level and shade it (it sticks out, ready to drop). */
+  dislodge(c) {
+    if (!this.cAlive[c] || (this.cDisl && this.cDisl[c])) return;
+    this.own();
+    (this.cDisl || (this.cDisl = new Uint8Array(this.nc)))[c] = 1;
+    const A = this.sd.albedo, N = this.sd.normal, fw = this.fw, lv = Math.max(1, Math.round(1 / (this.levelScale || 0.25)));
+    for (let k = this.cStart[c]; k < this.cStart[c + 1]; k++) {
+      const t = this.cTexels[k], i = this.sheetIndex(t % fw, (t / fw) | 0);
+      if (!A[i + 3]) continue;
+      N[i + 3] = Math.min(255, N[i + 3] + lv);
+      A[i] *= 0.9; A[i + 1] *= 0.88; A[i + 2] *= 0.88;
+    }
+    const b = c * 4;
+    this.touch(this.cBox[b], this.cBox[b + 1], this.cBox[b + 2], this.cBox[b + 3]);
   }
 
   /** Sink the texels of a cell by `levels` and darken them (dents in metal, craters in masonry). */
@@ -552,8 +631,18 @@ export class Target {
     }
     const T = this.sys.trace, k1 = T && performance.now();
     for (let h = 0; h < hit.length; h++) {
-      const c = hit[h], dmg = cDmg[c];
-      const m = MATERIAL_LIST[cMat[c]];
+      const c = hit[h];
+      let dmg = cDmg[c];
+      if (this.cWall[c] && this.cLayer[c] === 0 && !this.cCavity[c]) {
+        // the skin: it flakes off if hit hard enough, and what is left of the blast goes on into the bricks
+        const skin = MATERIAL_LIST[cMat[c]].strength;
+        if (dmg < skin) { if (dmg > skin * 0.35 && !o.pierce) this.dentCell(c, 1, 1 - 0.3 * dmg / skin); continue; }
+        (out.flake || (out.flake = [])).push(c);
+        dmg -= skin * 1.1;
+        if (dmg < BRICK.strength) continue;
+        cDmg[c] = dmg;
+      }
+      const m = this.cWall[c] && !this.cCavity[c] ? BRICK : MATERIAL_LIST[cMat[c]];
       const ratio = dmg / m.strength;
       if (m.fracture === 'bend') {
         if (ratio < 1) { if (ratio > 0.25) { this.dentCell(c, ratio > 0.6 ? 2 : 1, 1 - 0.35 * ratio); out.dent.push(c); } continue; }
