@@ -13,8 +13,8 @@
 //   });
 //   game.arsenal.select('arpon' | index)   game.arsenal.next(+1 | -1)   game.arsenal.active   game.arsenal.list
 //
-// CONTROLS: the digit of an entry picks it (the same digit again goes back to the carbine); the mouse wheel, Tab
-// (next) and Q (previous), gamepad RB / LB walk the list. Keys agreed between the sessions: 0 the carbine, 1..6 the
+// CONTROLS: the digit of an entry picks it (the same digit again goes back to the carbine); the mouse wheel and Q
+// (previous), gamepad RB walk the list; the weapon menu (wheel.js) shows them all. Keys: 0 the carbine, 1..6 the
 // powers of src/destruct/powers.js, 7 8 9 the physical weapons; more entries are reached with the wheel.
 // AIM (ctx.aim, from the hand) and TARGET (ctx.target, the point of the world under the sight, at the depth of what
 // is there; hit = what is there, or null): with the mouse or the right stick (aim.js) wherever the sight is; with
@@ -33,18 +33,17 @@ export function createArsenal(game, o = {}) {
   let active = 0, hud = null;
   const ctx = { game, aim: [1, 0], target: { x: 0, y: 0, z: 0, hit: null }, x: 0, y: 0, z: 0, facing: 1, t: 0 };
 
+  // the bar is discreet: only the active entry (the full list is the weapon menu, wheel.js)
   function drawHud() {
     if (!hud) return;
-    hud.innerHTML = list.map((w, i) => {
-      const on = i === active;
-      const label = [w.key, w.glyph, w.name].filter((s) => s !== null && s !== undefined && s !== '').join(' ');
-      return `<span style="padding:2px 6px;margin-right:3px;border:1px solid ${on ? '#ffd27a' : 'transparent'};color:${on ? '#fff3d6' : '#8a9a8a'};${on ? 'text-shadow:0 0 6px #ffb347;' : ''}">${label}</span>`;
-    }).join('');
+    const w = list[active];
+    const label = [w.key, w.glyph, w.name].filter((s) => s !== null && s !== undefined && s !== '').join(' ');
+    hud.innerHTML = `<span style="color:#fff3d6;text-shadow:0 0 6px #ffb347;">${label}</span><span style="color:#6c7c74;margin-left:10px;">Tab · menú</span>`;
   }
   if (o.hud !== false && typeof document !== 'undefined') {
     hud = document.createElement('div');
     hud.style.cssText = 'position:fixed;left:8px;bottom:8px;font:11px monospace;letter-spacing:1px;pointer-events:none;'
-      + 'background:rgba(0,4,8,0.45);padding:4px 6px;border-radius:2px;z-index:5;white-space:nowrap;';
+      + 'background:rgba(0,4,8,0.3);padding:3px 7px;border-radius:2px;z-index:5;white-space:nowrap;opacity:0.85;';
     document.body.appendChild(hud);
   }
 

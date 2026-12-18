@@ -8,8 +8,10 @@
 //           E (or W / up) at a shop door goes in, E (or S / down) at the door comes out.
 //           ARSENAL (src/game/arsenal.js): 0 the carbine, 1..6 the POWERS (src/destruct/powers.js), 7 8 9 the
 //           physical weapons (src/game/physical.js), the wave and the saw on the wheel; the same digit again = the
-//           carbine; mouse wheel, Tab / Q walk the list. Keys only: UP aims up, DOWN in the air aims down.
-//           Gamepad: left stick, A jump, X / RT fire, B / LT run, right stick aims, RB / LB weapons, Y grenade.
+//           carbine; mouse wheel, Q walk the list. WEAPON MENU (src/game/wheel.js): hold Tab or the middle button
+//           (gamepad LB): slow motion, a ring of everything, let go to pick; a tap of Tab = next weapon.
+//           Keys only: UP aims up, DOWN in the air aims down.
+//           Gamepad: left stick, A jump, X / RT fire, B / LT run, right stick aims, RB next weapon, LB menu, Y grenade.
 //           G throws a grenade at the shop in front (src/destruct/game.js). (dev) T = test explosion.
 //
 // URL parameters
