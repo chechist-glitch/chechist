@@ -17,9 +17,11 @@ import { placePiece } from '../art/city/core.js';
 import { makeNeonSign, makeBladeSign, makeOpenNeon, makeAdPanel } from '../art/city/signs.js';
 import { makeLampPost, makeFoodStall, makeVendingMachine, makeCrates, makeBin, makeStreetTree, makeStoolSet, makeMenuBoard } from '../art/city/props.js';
 import { makeBuilding } from '../art/city/buildings.js';
+import { makeShop } from '../art/city/shops.js';
 import { makeACUnit, makeCableSpan } from '../art/city/attachments.js';
 import { makeGroundTile } from '../art/city/ground.js';
 import { LAYER_Z, P } from '../world/layout.js';
+import { stripGround } from '../world/storefront.js';
 
 const HEAVY = '"Arial Black","Segoe UI Black","Helvetica Neue",Arial,sans-serif';
 const JPB = '"Yu Gothic UI","Yu Gothic","Meiryo","Hiragino Kaku Gothic ProN","Noto Sans JP","MS Gothic",sans-serif';
@@ -33,23 +35,24 @@ const backOut = (k) => { const c = 1.6; return 1 + (c + 1) * Math.pow(k - 1, 3) 
  * X, Y on a layer) and how. Every maker runs once, at the start (while it is still dark).
  */
 const PLAN = [
-  { at: 0.12, layer: 'facade', X: -6, Y: 0, make: () => makeBuilding(502, { style: 'tenement', w: 250, floors: 4, roof: false, billboard: false }) },
-  { at: 0.2, layer: 'kerb', X: -150, Y: 0, make: () => makeLampPost(3, { style: 'cobra', side: 'right' }), o: { caster: 0, lights: (l) => l.tag === 'street', lightGain: 2.2, radiusGain: 1.5 } },
-  { at: 0.28, layer: 'play', X: 92, Y: 0, make: () => makeFoodStall(11, { kind: 'noodles' }), o: { caster: 0, lightGain: 2, radiusGain: 2 }, steam: true },
-  { at: 0.34, layer: 'overhang', X: -150, Y: 132, make: () => makeBladeSign(7) },
-  { at: 0.4, layer: 'props', X: -70, Y: 0, make: () => makeVendingMachine(4, { kind: 'drinks' }) },
-  { at: 0.46, layer: 'overhang', X: -230, Y: 168, make: () => makeCableSpan(60, { w: 470, n: 2, drop: 26, festoon: 'warm' }), o: { lightGain: 1.6, radiusGain: 2.2 } },
-  { at: 0.52, layer: 'facade', X: 300, Y: 0, make: () => makeBuilding(418, { style: 'tile', w: 230, floors: 5, roof: false, billboard: false }) },
-  { at: 0.56, layer: 'overhang', X: 120, Y: 200, make: () => makeOpenNeon(3) },
-  { at: 0.6, layer: 'props', X: 30, Y: 0, make: () => makeCrates(2), o: { lights: false } },
-  { at: 0.63, layer: 'play', X: 170, Y: 0, make: () => makeStoolSet(3, { n: 3, table: true }), o: { lights: false } },
-  { at: 0.66, layer: 'facade', X: -300, Y: 0, make: () => makeBuilding(553, { style: 'plaster', w: 220, floors: 6, roof: false, billboard: false }) },
-  { at: 0.7, layer: 'overhang', X: 236, Y: 150, make: () => makeACUnit(911, { size: 'small' }), o: { lights: false } },
-  { at: 0.73, layer: 'props', X: -20, Y: 0, make: () => makeMenuBoard(4, { kind: 'totem' }) },
-  { at: 0.76, layer: 'kerb', X: 250, Y: 0, make: () => makeStreetTree(56, { kind: 'orange', layers: 10, bulbs: true }), o: { caster: 0, lightGain: 1.4, radiusGain: 1.6 } },
-  { at: 0.8, layer: 'facade', X: 130, Y: 236, make: () => makeAdPanel(3, { brand: 'iris', w: 120, h: 70 }), o: { lights: false } },
+  // the house over the noodle bar, its own ground storey taken out (the bar is there)
+  { at: 0.1, layer: 'facade', X: -125, Y: 0, make: () => stripGround(makeBuilding(502, { style: 'tenement', w: 250, floors: 4, roof: false, billboard: false })), o: { dz: 2 } },
+  { at: 0.17, layer: 'kerb', X: -175, Y: 0, make: () => makeLampPost(3, { style: 'cobra', side: 'right' }), o: { caster: 0, lights: (l) => l.tag === 'street', lightGain: 1.4, radiusGain: 1.3 } },
+  { at: 0.24, layer: 'play', X: 168, Y: 0, make: () => makeFoodStall(11, { kind: 'noodles' }), o: { caster: 0, lightGain: 1.5, radiusGain: 1.6 }, steam: true },
+  { at: 0.3, layer: 'overhang', X: -118, Y: 136, make: () => makeBladeSign(7) },
+  { at: 0.36, layer: 'props', X: -150, Y: 0, make: () => makeVendingMachine(4, { kind: 'drinks' }) },
+  { at: 0.42, layer: 'overhang', X: -270, Y: 162, make: () => makeCableSpan(60, { w: 540, n: 2, drop: 24, festoon: 'warm' }), o: { lightGain: 1.1, radiusGain: 1.8 } },
+  { at: 0.48, layer: 'facade', X: 125, Y: 0, make: () => makeBuilding(418, { style: 'tile', w: 230, floors: 5, roof: false, billboard: false }) },
+  { at: 0.53, layer: 'overhang', X: 150, Y: 196, make: () => makeOpenNeon(3) },
+  { at: 0.58, layer: 'props', X: 112, Y: 0, make: () => makeCrates(2), o: { lights: false } },
+  { at: 0.62, layer: 'play', X: 236, Y: 0, make: () => makeStoolSet(3, { n: 3, table: true }), o: { lights: false } },
+  { at: 0.66, layer: 'facade', X: -355, Y: 0, make: () => makeBuilding(553, { style: 'plaster', w: 230, floors: 6, roof: false, billboard: false }) },
+  { at: 0.7, layer: 'overhang', X: 96, Y: 152, make: () => makeACUnit(911, { size: 'small' }), o: { lights: false } },
+  { at: 0.73, layer: 'props', X: -78, Y: 0, make: () => makeMenuBoard(4, { kind: 'totem' }) },
+  { at: 0.76, layer: 'kerb', X: 290, Y: 0, make: () => makeStreetTree(56, { kind: 'orange', layers: 10, bulbs: true }), o: { caster: 0, lightGain: 1, radiusGain: 1.4 } },
+  { at: 0.8, layer: 'facade', X: 150, Y: 240, make: () => makeAdPanel(3, { brand: 'iris', w: 120, h: 70 }), o: { lights: false } },
   { at: 0.84, layer: 'kerb', X: -250, Y: 0, make: () => makeBin(52, { kind: 'wheelie' }), o: { lights: false } },
-  { at: 0.88, layer: 'fg1', X: 60, Y: 0, make: () => makeLampPost(61, { style: 'cobra', side: 'left' }), o: { caster: 0, lights: (l) => l.tag === 'street', lightGain: 1.6, radiusGain: 1.5 } },
+  { at: 0.88, layer: 'fg1', X: 70, Y: 0, make: () => makeLampPost(61, { style: 'cobra', side: 'left' }), o: { caster: 0, lights: (l) => l.tag === 'street', lightGain: 1.1, radiusGain: 1.3 } },
 ];
 
 /** @param {Object} self  the worker's global scope, or a stand-in with onmessage / postMessage / requestAnimationFrame */
@@ -66,7 +69,7 @@ export function runLoaderScene(self) {
   let target = 0, shown = 0, step = 'boot', stepT = -9, nextStep = null;
   let mode = 'load', modeT = 0, sentDark = false, sentReveal = false, started = false, last = 0, debug = false, dbgT = 0, reveal = 1.1;
   let pulse = 0, glitch = 0, glitchT = 2.5, rush = 0, t0 = 0, stage = 0;
-  let sign = null, done = null, ground = null;
+  let sign = null, done = null, shop = null, ground = null;
   const ptr = { x: 0, y: 0, sx: 0, sy: 0, in: false };
   const dts = [], sparks = [], anim = [], built = new Array(PLAN.length).fill(null), placed = new Array(PLAN.length).fill(false);
   const cache = new Map();
@@ -85,12 +88,14 @@ export function runLoaderScene(self) {
     Object.assign(scene.sky, { top: [0.002, 0.002, 0.006], horizon: [0.004, 0.003, 0.008], glow: [0, 0, 0], stars: 0 });
     Object.assign(scene.fog, { density: 0, heightFalloff: 0.0012, color: [0.02, 0.025, 0.045] });
     Object.assign(scene.rain, { intensity: 0, wind: 0.1 });
-    Object.assign(engine.post, { exposure: 1.0, bloom: 0.35, focusNear: -40, focusFar: 120, dofFar: 4, vignette: 0.6 });
+    Object.assign(engine.post, { exposure: 0.85, bloom: 0.3, focusNear: -30, focusFar: 90, dofFar: 5, vignette: 0.7 });
     // the hero: CARGANDO in neon, hanging in front of the house; LISTO waits behind it for the end
-    // (twice the size of the street's signs: it is what the camera comes to)
+    // a noodle bar: its window and the lit room behind the glass; its sign over the door is the one that loads
+    shop = put('facade', makeShop(7, { type: 'noodle', w: 250, h: 92, sign: false, awning: false }), -125, 0, { dz: -1, lightGain: 1.3, radiusGain: 1.4 });
+    for (const l of shop.lights) { l.base = l.intensity; l.intensity = 0; }
     const so = { color: 'magenta', color2: 'cyan', border: true, broken: false, icon: null, font: 'tall' };
-    sign = put('overhang', makeNeonSign(5, { ...so, text: 'CARGANDO' }), 0, 104, { scale: 2, lightGain: 2.6, radiusGain: 2.6, castShadow: false });
-    done = put('overhang', makeNeonSign(6, { ...so, text: 'LISTO', color: 'cyan', color2: 'magenta' }), 0, 104, { scale: 2, lightGain: 2.8, radiusGain: 2.6, castShadow: false });
+    sign = put('overhang', makeNeonSign(5, { ...so, text: 'CARGANDO', sub: 'ヨミコミ' }), 0, 100, { lightGain: 1.8, radiusGain: 1.5, castShadow: false });
+    done = put('overhang', makeNeonSign(6, { ...so, text: 'LISTO', sub: 'カンリョウ', color: 'cyan', color2: 'magenta' }), 0, 100, { lightGain: 2, radiusGain: 1.5, castShadow: false });
     for (const s of done.sprites) s.visible = false;
     for (const l of done.lights) { l.base = l.intensity; l.intensity = 0; }
     for (const l of sign.lights) { l.base = l.intensity; l.intensity = 0; }
@@ -98,7 +103,7 @@ export function runLoaderScene(self) {
     // the wet street (lit only by what stands on it)
     const slabs = makeGroundTile('slabs', 12, { w: 128, d: 128 });
     ground = scene.addGround({ x0: -900, x1: 900, z0: -300, z1: 60, y: 0, tex: slabs.sprite, tileW: 96, tileD: 96, gloss: 0.9, puddles: 0.6, seed: 5, tint: [0.5, 0.5, 0.58] });
-    Object.assign(engine.camera, { x: 0, y: 104, zoom: 0.8, shiftY: 0, pitch: 3 * Math.PI / 180, roll: 0, fisheye: 0.08 });
+    Object.assign(engine.camera, { x: 0, y: 66, zoom: 1.25, shiftY: 0, pitch: 3 * Math.PI / 180, roll: 0, fisheye: 0.08 });
   }
   /** a piece at world X, Y of a layer (as market.js places them) */
   function put(name, piece, X, Y, o = {}) {
@@ -138,25 +143,27 @@ export function runLoaderScene(self) {
     const lit = done.sprites[0].visible ? done : sign;
     for (const s of lit.sprites) { if (s.baseE === undefined) s.baseE = s.emissive || 1; s.emissive = s.baseE * flick; }
     for (const l of lit.lights) l.intensity = l.base * flick;
+    const room = ss(0.03, 0.12, q) * (mode === 'blackout' ? 0 : 1);
+    for (const l of shop.lights) l.intensity = l.base * room * (0.94 + 0.06 * Math.sin(t * 13 + l.base));
     // the night thickens as the corner fills: rain, haze, glow, grade
-    scene.rain.intensity = 0.34 * ss(0.06, 0.3, q);
+    scene.rain.intensity = 0.26 * ss(0.06, 0.3, q);
     scene.fog.density = 0.0009 * ss(0.45, 0.9, q);
-    const n = ss(0.25, 0.95, q);           // the city's own night comes up behind (market.js values)
+    const n = 0.45 * ss(0.25, 0.95, q);    // the city's own night comes up behind (under half of market.js)
     scene.ambient.sky = [0.002 + 0.024 * n, 0.003 + 0.037 * n, 0.006 + 0.064 * n];
     scene.ambient.ground = [0.002 + 0.028 * n, 0.002 + 0.024 * n, 0.004 + 0.036 * n];
     // (the sky stays dark: here it is not hidden behind towers as in the street)
     Object.assign(scene.sky, { top: [0.002, 0.002, 0.006 + 0.008 * n], horizon: [0.004 + 0.014 * n, 0.003 + 0.008 * n, 0.008 + 0.02 * n],
       glow: [0.04 * n, 0.012 * n, 0.03 * n] });
     const P2 = engine.post;
-    P2.bloom = 0.3 + 0.3 * ss(0.3, 1, q) + pulse * 0.4 + rush * 0.6;
-    P2.exposure = (0.95 + 0.15 * q) * (mode === 'blackout' ? blackout() : 1);
-    P2.vignette = 0.6 - 0.18 * q;
+    P2.bloom = 0.28 + 0.22 * ss(0.3, 1, q) + pulse * 0.4 + rush * 0.6;
+    P2.exposure = (0.74 + 0.08 * q) * (mode === 'blackout' ? blackout() : 1);
+    P2.vignette = 0.72 - 0.1 * q;
     // the camera: comes slowly towards the sign, the mouse moves it (the layers part), rushes in at the end
-    const cam = engine.camera, z = 0.8 + 0.85 * ss(0, 1, q) + 0.02 * Math.sin(t * 0.6) + rush * 1.4;
+    const cam = engine.camera, z = 1.25 + 1.0 * ss(0, 1, q) + 0.03 * Math.sin(t * 0.6) + rush * 2;
     cam.zoom = z;
-    cam.x = ptr.sx * 46 / z + Math.sin(t * 0.21) * 6;
-    cam.y = 104 - ptr.sy * 22 / z + Math.sin(t * 0.33) * 2;
-    cam.pitch = (3 - ptr.sy * 2) * Math.PI / 180;
+    cam.x = ptr.sx * 60 / z + Math.sin(t * 0.21) * 4;
+    cam.y = 66 - ptr.sy * 26 / z + Math.sin(t * 0.33) * 1.5;
+    cam.pitch = (1 - ptr.sy * 2) * Math.PI / 180;
     cam.roll = (Math.sin(t * 0.17) * 0.6 - ptr.sx * 0.8) * Math.PI / 180;
     engine.render(t, dt);
   }
