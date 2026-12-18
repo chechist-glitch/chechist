@@ -493,7 +493,8 @@ export function createSmoke(engine, sys, o = {}) {
     glx.bindTex(3, ctx.depthTex); glx.bindTex(5, ctx.glowTex);
     p.f1('u_glowNorm', ctx.glowNorm || 1);
     const am = engine.scene.ambient;
-    p.f3('u_sky', am.sky[0], am.sky[1], am.sky[2]); p.f3('u_ground', am.ground[0], am.ground[1], am.ground[2]);
+    const ak = engine.post && engine.post.ambient !== undefined ? engine.post.ambient : 1;   // (the street's light look, as the base pass)
+    p.f3('u_sky', am.sky[0] * ak, am.sky[1] * ak, am.sky[2] * ak); p.f3('u_ground', am.ground[0] * ak, am.ground[1] * ak, am.ground[2] * ak);
     p.f3('u_soot', 0.2, 0.19, 0.185);
     p.f4('u_look', 1.3, 0.55, 0.45, 1.0);
     p.f1('u_pix', 3);

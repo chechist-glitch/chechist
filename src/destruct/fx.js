@@ -26,6 +26,8 @@ export function createFx(sys, o = {}) {
   function addLight(spec, life, kind) {
     if (lights.length >= MAX_LIGHTS) { const old = lights.shift(); scene.removeLight(old.light); if (old.fire) old.fire.light = null; }
     const light = scene.addLight(spec);
+    // (out of the street's light look - shorter reach, softer - so a blast or a fire stands out of the dark street)
+    light.lookFree = true;
     const L = { light, t: 0, life, kind, i0: spec.intensity, fire: null };
     lights.push(L);
     return L;

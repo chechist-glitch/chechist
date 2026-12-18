@@ -124,7 +124,7 @@ export function attachDestruction(engine, game, o = {}) {
   function throwGrenade() {
     const p = game.player, z = game.rooms ? game.rooms.z : 0, street = z === 0;
     const dir = p.facing || 1;
-    destruct.throwGrenade({ x: p.x + dir * 10, y: p.y + 46, z: z - 2, vx: dir * (street ? 60 : 220) + p.vx * 0.4, vy: street ? 100 : 200,
+    destruct.throwGrenade({ x: p.x + dir * 10, y: p.y + 36, z: z - 2, vx: dir * (street ? 60 : 220) + p.vx * 0.4, vy: street ? 100 : 200,
       vz: street ? 80 : 0, fuse: GR.fuse, energy: GR.energy, radius: GR.radius });
   }
   game.abilities.push({

@@ -229,7 +229,9 @@ export function attachPowers(engine, game, bridge, o = {}) {
 
   // ---------------------------------------------------------------------------------------------- the powers
   const P = game.player;
-  const hand = () => [P.x + (P.facing || 1) * 14, P.y + 48];
+  const hand = () => [P.x + (P.facing || 1) * 14, P.y + 38];
+  /** a light of a power: out of the street's light look (full reach), so it stands out of the dark street */
+  const addL = (spec) => { const l = scene.addLight(spec); l.lookFree = true; return l; };
   // where the player aims (ctx.target of the game's arsenal), kept live while the trigger is held
   let aimCtx = null;
   const target = () => (aimCtx && aimCtx.target && isFinite(aimCtx.target.x) ? aimCtx.target : null);
@@ -275,7 +277,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
       const T = A ? [A.x, 0, Math.max(sp.in ? sp.zMin + 8 : -60, Math.min(sp.in ? sp.front : 60, A.z))] : [P.x + dir * 240 * sp.k, 0, sp.in ? sp.z + 10 : 18];
       const S0 = [T[0] - dir * 200 * sp.k, sp.in ? 420 : 640, T[2] - 58 * sp.k], dur = 0.62, z0 = rockLayer.z;
       const rock = rockLayer.add(rockTex, { x: S0[0] * pR, y: S0[1] * pR, dz: S0[2] - z0, scale: pR * 1.3 * (sp.in ? 0.75 : 1), caster: -1, emissive: 2.2 });
-      const glow = scene.addLight({ type: 'point', x: S0[0], y: S0[1], z: S0[2] - 6, color: [1, 0.5, 0.15], intensity: 2.4, radius: 240 * sp.kr, size: 10, castShadow: true, volumetric: 0.35 });
+      const glow = addL({ type: 'point', x: S0[0], y: S0[1], z: S0[2] - 6, color: [1, 0.5, 0.15], intensity: 2.4, radius: 240 * sp.kr, size: 10, castShadow: true, volumetric: 0.35 });
       let t = 0, k = 0;
       kick({ shake: 0.2 });
       effects.push({
@@ -319,7 +321,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
     key: 3, glyph: '断', name: 'RAYO', cool: 1.7,
     use() {
       const sp = S, dir = P.facing || 1, dur = 1.35, L = 560 * (sp.in ? 0.6 : 1);
-      const light = scene.addLight({ type: 'point', x: P.x, y: 60, z: sp.z - 6, color: [0.5, 0.85, 1], intensity: 3, radius: 300 * sp.kr, size: 8, castShadow: false, volumetric: 0.8 });
+      const light = addL({ type: 'point', x: P.x, y: 60, z: sp.z - 6, color: [0.5, 0.85, 1], intensity: 3, radius: 300 * sp.kr, size: 8, castShadow: false, volumetric: 0.8 });
       let t = 0, n = 0;
       kick({ punch: 1, flash: 0.2 });
       P.aim = 0;
@@ -421,7 +423,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
     use() {
       const sp = S, A = target(), dir = sideOf(A);
       const C = A ? [A.x, Math.max(30, A.y), Math.max(sp.in ? sp.zMin + 8 : -50, Math.min(sp.in ? sp.front : 60, A.z))] : [P.x + dir * 210 * sp.k, sp.in ? 50 : 70, sp.in ? sp.z + 10 : 16], dur = 1.15;
-      const light = scene.addLight({ type: 'point', x: C[0], y: C[1], z: C[2] - 10, color: [0.6, 0.35, 1], intensity: 0.5, radius: 260 * sp.kr, size: 6, castShadow: true, volumetric: 1.2 });
+      const light = addL({ type: 'point', x: C[0], y: C[1], z: C[2] - 10, color: [0.6, 0.35, 1], intensity: 0.5, radius: 260 * sp.kr, size: 6, castShadow: true, volumetric: 1.2 });
       const prey = near(C[0], C[1], 320 * sp.k, { prop: 1, sign: 1, screen: 1, fixture: 1, vehicle: 1, explosive: 1, cloth: 1 })
         .filter((t) => t.fw * t.fh < 80000 && (t.loose || liftable(t))).sort((a, b) => Math.hypot(center(a)[0] - C[0], center(a)[1] - C[1]) - Math.hypot(center(b)[0] - C[0], center(b)[1] - C[1]));
       let t = 0, next = 0.1, taken = 0;
@@ -511,7 +513,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
       Object.assign(held, { live: true, last: -1, used: false });
       const bodies = [], off = new Map();   // the pieces and where each sits in the whole (a car stays a car)
       let tt = 0, thrown = false;
-      const light = scene.addLight({ type: 'point', x: c[0], y: c[1], z: c[2] - 10, color: [0.55, 0.8, 1], intensity: 1.8, radius: 170 * sp.kr, size: 6, castShadow: false, volumetric: 0.6 });
+      const light = addL({ type: 'point', x: c[0], y: c[1], z: c[2] - 10, color: [0.55, 0.8, 1], intensity: 1.8, radius: 170 * sp.kr, size: 6, castShadow: false, volumetric: 0.6 });
       kick({ flash: 0.12, shake: 0.2 });
       effects.push({
         update(dt) {
