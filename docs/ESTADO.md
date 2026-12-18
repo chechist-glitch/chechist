@@ -34,7 +34,7 @@ git merge --no-edit claude/azahar-vida-1cc89d
 node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html --out dist/play.html --minify
 ```
 
-## Qué hay unido en la principal (18-12-2026, commit 7580378 y siguientes)
+## Qué hay unido en la principal (18-12-2026)
 
 - **Calle y ciudad:**
   - los 12 locales completos, con sala de verdad en cada hueco;
@@ -81,43 +81,49 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
   Guion `parkour` de 12,3 s.
   - textos en japonés.
 
-## Qué falta por terminar (en marcha)
+## Estado al cerrar la tanda (18-12-2026)
 
-- **Óptica:** ya están unidos la lente fina por lonchas, el bokeh CUADRADO por defecto (`post.bokehShape`:
-  `'square'`, `'round'` o `'blades'`) y los brillos especulares (`post.glints = 1`). Los brillos salen en la carretera
-  mojada, los charcos, el metal, el cristal y la chapa; reaccionan a cada luz (los fogonazos también), titilan y se
+Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.html`). Esto es lo último que entró:
+
+- **Óptica:** lente fina por lonchas, bokeh CUADRADO por defecto (`post.bokehShape`: `'square'`, `'round'` o
+  `'blades'`) y brillos especulares (`post.glints = 1`). Los brillos salen en la carretera mojada, los charcos, el
+  metal, el cristal y la chapa; siguen el especular de cada luz (`L.specular × post.specular`, 0cdb901), titilan y se
   vuelven bokeh. Ningún pase usa más de 4 salidas, así que va también en SwiftShader. Coste: +2,2 ms de GPU a
-  1920×804 en high. Falta: densidad de brillos por material y el vídeo.
-  Ojo al unir Jugabilidad y Destrucción: sus ramas llevan el 85e2dc2 viejo de Óptica. Si chocan en `dof.js`,
-  `shaders/dof.js`, `atmos.js` o `director.js`, hay que quedarse con la versión de la principal (la de Óptica nueva).
-  Lección para la principal: probar cada unión en una rama temporal y mover la principal solo cuando el juego
-  arranca, porque las ramas hijas unen la principal en cualquier momento. Ya pasó una vez: un primer intento de
-  Óptica (85e2dc2) se coló y se deshizo con el revert 54f5d73. Su versión nueva es otro commit y entra sin tocar
-  ese revert.
-- **Capturas:** `tools/shot.cjs --gpu` dibuja en la GPU de verdad (ANGLE / D3D11). Es unas tres veces más rápido
-  que SwiftShader y tiene los mismos límites que un navegador. Sin `--gpu` sigue usando SwiftShader.
-- **Jugabilidad:** fogonazo mucho más bestia con luz fuerte que proyecte sombras y dé especulares, y el fallo del
-  círculo oscuro en el centro al disparar.
-- **Destrucción:** HECHO y unido:
-  - destrucción dentro de los locales: cada cosa de la sala es un cuerpo propio, con cupo propio y disparos a las
-    paredes;
+  1920×804 en high.
+- **Jugabilidad:**
+  - fogonazo nuevo, con llama en lonchas, luz fuerte con sombras duras y distorsión de calor (2852325; especular del
+    fogonazo a 2,2);
+  - armas físicas dentro de los locales y medidas del personaje de 58 px (7ebb21d);
+  - el menú de armas ya no deja la calle desenfocada (01213ab);
+  - profundidad del plano del jugador al trepar, puertas y seguimiento en altura (f1b6ccd).
+- **Destrucción:**
+  - dentro de los locales, cada cosa de la sala es un cuerpo propio, con cupo propio y disparos a las paredes;
   - cráteres quemados con el borde roto;
   - cuatro poderes nuevos en el arsenal;
   - luces con `lookFree`;
   - alturas ajustadas al personaje de 58 px.
-  Queda pendiente: volutas en lo alto de la columna de humo (ahora arriba parece un velo).
-- **Movimiento:** HECHO y unido: el muñeco dinámico (`src/art/player/puppet.js`, redibujado cada fotograma desde un
-  esqueleto con muelles). `game.js` carga ahora `puppet.js` y `avatar.js` queda sin uso. Rinde 90 fps en vivo a
-  1920×804.
-- **Jugabilidad:** quitar el bloqueo de las armas dentro de los locales (cuando Destrucción lo tenga) y enganchar
-  el brazo al personaje nuevo de Movimiento.
-- **Jugabilidad:** fogonazo nuevo (2852325) y arreglo del menú (01213ab), ya en su rama y sin unir. Al unirlo,
-  ojo: su fogonazo puede depender de `avatar.js`, que ya no se usa. La boca del arma la da ahora el esqueleto del
-  muñeco (8451536 de Movimiento). Además tiene que marcar el fogonazo y el impacto con `lookFree`.
-- **Pantalla de carga:** HECHA y unida (Carga, 572fcd0). Es una ciudad de neón en 3D con paralaje que gana calidad con
-  el porcentaje, con carga por pasos y progreso real, y juego con el ratón (`src/ui/loader.js`, con cambios mínimos en
-  `market.js` y `atlas.js`). Se dibuja en un worker. Parámetros: `loader=0` sin pantalla, `loader=page` en la propia
-  página, `loader=demo:0.62` congelada en un porcentaje y `loaderDebug=1`.
+- **Movimiento:** muñeco dinámico (`src/art/player/puppet.js`, redibujado cada fotograma desde un esqueleto con
+  muelles). `game.js` carga `puppet.js` y `avatar.js` queda sin uso. Rinde 90 fps en vivo a 1920×804.
+- **Pantalla de carga:** primero una ciudad de neón en 3D, y al final nuestra propia calle: un cartel CARGANDO en el
+  letrero de una tienda de fideos y la esquina que se va montando (d5cc717). Carga por pasos con progreso real, se
+  juega con el ratón y se dibuja en un worker (`src/ui/loader.js`). Parámetros: `loader=0` sin pantalla, `loader=page`
+  en la propia página, `loader=demo:0.55` congelada en un porcentaje y `loaderDebug=1`.
+- **Capturas:** `tools/shot.cjs --gpu` dibuja en la GPU de verdad (ANGLE / D3D11). Es unas tres veces más rápido que
+  SwiftShader y tiene los mismos límites que un navegador. Sin `--gpu` sigue usando SwiftShader.
+
+## Pendiente para la próxima tanda
+
+- **Rendimiento:** la escena pasó de unos 375 draws a más de 650, con la cámara lejana, las salas de todas las plantas,
+  la plaza y los objetos sueltos. En la RTX 2080 Ti va a 60 fps, pero hay que hacer una pasada (hornear lo lejano,
+  `step: 2` en lo pequeño, `autoQuality`) para gráficas de gama media.
+- **Humo:** volutas en lo alto de la columna (ahora arriba parece un velo).
+- **Óptica:** densidad de brillos por material.
+- **Por comprobar a mano en el navegador:** que el círculo oscuro al disparar ha desaparecido con el fogonazo nuevo;
+  el mando físico; el ratón dentro de los locales.
+- **Lección para la principal:** probar cada unión en una rama temporal y mover la principal solo cuando el juego
+  arranca, porque las ramas hijas unen la principal en cualquier momento. Ya pasó una vez: un primer intento de
+  Óptica (85e2dc2) se coló y se deshizo con el revert 54f5d73. Si alguna rama vieja vuelve a traer ese commit y choca
+  en `dof.js`, `shaders/dof.js`, `atmos.js` o `director.js`, hay que quedarse con la versión de la principal.
 
 ## Qué había hecho la etapa en la nube
 
