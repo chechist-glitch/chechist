@@ -69,6 +69,7 @@ export function createGame(engine, o = {}) {
   bus.on('land', (e) => director.punch('land', 0.4 + 0.6 * e.k));
   bus.on('shoot', () => director.punch('shoot'));
   bus.on('shake', (e) => director.shake(+e.strength || 0));
+  bus.on('explode', (e) => { if ((+e.energy || 0) >= 90) director.reveal(Math.min(1, e.energy / 150)); });   // look what you did
   bus.on('camhit', (e) => game.cameraHit(e));
   let slowLeft = 0, slowScale = 1, flash = 0;
   // slow motion has two owners: a camera hit (a moment) and the weapon menu (while it is open); the slower wins
@@ -117,7 +118,7 @@ export function createGame(engine, o = {}) {
       const aim = game.aim, sight = aim.active && aim.recent;
       director.update(dt, t, { x: player.x, y: player.y, vx: player.vx, vy: player.vy, facing: player.facing,
         grounded: player.grounded, running: player.running, still: player.aim < 0.8 || sight ? 0 : player.still,
-        aiming: player.aim < player.tune.aimHold, z: rooms.z,
+        aiming: player.aim < player.tune.aimHold, z: rooms.z, support: player.support,
         sight: sight ? { x: aim.plane.x, y: aim.plane.y, z: aim.target.z } : null });
       director.pose(pose1);
       feel.update(dt, player, rooms.z, rooms.phase === 'street' && engine.scene.rain && engine.scene.rain.intensity > 0);
