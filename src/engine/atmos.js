@@ -20,13 +20,13 @@
 
 import { CAM_D, FG_Z } from '../constants.js';
 import { FULLSCREEN_VS } from './glx.js';
-import { installLens } from './dof.js';
 import { SpriteList, DEBUG_VIEWS } from './renderer.js';
 import { SPRITE_VS } from './shaders/gbuffer.js';
 import {
   VOL_FS, VOL_BLUR_FS, PYR_DOWN_FS, PYR_UP_FS, FOG_FS, REFLECT_FS, FORWARD_FS, PARTICLE_VS, PARTICLE_FS, RAIN_VS, RAIN_FS, PLUME_VS, PLUME_FS, SPLASH_VS, SPLASH_FS,
   FINAL_FS, LENS_FS, SHOW_FS,
 } from './shaders/atmos.js';
+import { installLens } from './dof.js';
 
 /** Defaults merged into engine.post (existing keys win). Lengths are in REFERENCE px (the 320 px tall frame). */
 export const POST_DEFAULTS = {
