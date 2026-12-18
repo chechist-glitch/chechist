@@ -81,8 +81,8 @@ export const DIRECTOR_TUNING = {
   shakeShoot: 0.16, shakeLand: 0.42, shakePx: 4.5, shakeRoll: 1.2,
   // pitch reacts to the vertical motion (degrees per 1000 px/s of vy)
   pitchVy: 2.2, pitchFreq: 1.2,
-  // focus (world z) and f-number of the lens; running opens the aperture (f-number / (1 + runDof)); framed tighter
-  // than the base zoom (the shops) it stops down by as much, so the blur on screen stays the same
+  // focus (world z) and f-number of the lens; running opens the aperture (f-number / (1 + runDof)); a focus zone
+  // wider than 1 (the sight away from the player, a whole room inside a shop) stops down by as much
   fStop: 1.4, runDof: 0.6,
   rackAfter: 1.1, rackFreq: 0.55, rackBack: 1.5, rackZone: 0.7, // seconds still before racking; rack speed out / back
   poiRange: 260,                               // px: points of interest closer than this compete for the rack
@@ -287,10 +287,9 @@ export function createDirector(engine, o = {}) {
       cam.yaw = a * (1 - m * 0.7);
       cam.roll = (S.roll.value * (1 - m * 0.6) + hr) * DEG + shakeNow.roll;
       cam.fisheye = T.fisheye + T.fisheyeRun * S.run.value;
-      // the lens: focused where the spring is (dioptres); running opens the aperture; a zone wider than 1 (the
-      // sight away from the player) stops down so both stay sharp
+      // the lens: focused where the spring is (dioptres); running opens the aperture; a zone wider than 1 stops down
       out.focusZ = 1 / S.focus.value - CAM_D;
-      out.fStop = T.fStop * Math.max(1, zoom / T.zoom) * Math.max(1, S.zone.value) / (1 + T.runDof * S.run.value);
+      out.fStop = T.fStop * Math.max(1, S.zone.value) / (1 + T.runDof * S.run.value);
       return out;
     },
     /**

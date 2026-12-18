@@ -15,9 +15,10 @@ export const mat = (hex, o = {}) => {
 export const shade = (m, k, o = {}) => ({ ...m, c: m.c.map((v) => Math.max(0, Math.min(255, Math.round(v * k)))), ...o });
 
 export class Cel {
-  /** @param {number} w @param {number} h @param {number} ox @param {number} oy  texel of the origin (feet) */
-  constructor(w, h, ox, oy) {
-    this.w = w; this.h = h; this.ox = ox; this.oy = oy;
+  /** @param {number} w @param {number} h @param {number} ox @param {number} oy  texel of the origin (feet)
+   *  @param {number} [k=1]  texels per unit of the shapes: the shapes are rasterised straight at that size */
+  constructor(w, h, ox, oy, k = 1) {
+    this.w = w; this.h = h; this.ox = ox; this.oy = oy; this.k = k;
     this.c = new Uint8ClampedArray(w * h * 4);     // rgba
     this.e = new Uint8ClampedArray(w * h * 3);
     this.g = new Uint8Array(w * h);
@@ -27,21 +28,25 @@ export class Cel {
   }
   /** turn everything drawn from now on by a radians (counterclockwise, y up) about (px, py); 0 = none */
   spin(a, px = 0, py = 0) { this.rot = a ? { c: Math.cos(a), s: Math.sin(a), px, py } : null; return this; }
-  /** shape space -> cel space (forward spin) */
+  /** shape space -> cel space (spin, then scale) */
   _fwd(x, y) {
-    const r = this.rot; if (!r) return [x, y];
+    const r = this.rot, k = this.k;
+    if (!r) return [x * k, y * k];
     const dx = x - r.px, dy = y - r.py;
-    return [r.px + dx * r.c - dy * r.s, r.py + dx * r.s + dy * r.c];
+    return [(r.px + dx * r.c - dy * r.s) * k, (r.py + dx * r.s + dy * r.c) * k];
   }
   /** cel space -> shape space */
   _inv(x, y) {
-    const r = this.rot; if (!r) return [x, y];
+    const r = this.rot, k = this.k;
+    x /= k; y /= k;
+    if (!r) return [x, y];
     const dx = x - r.px, dy = y - r.py;
     return [r.px + dx * r.c + dy * r.s, r.py - dx * r.s + dy * r.c];
   }
+  get _xf() { return this.rot || this.k !== 1; }
   /** texel index of a point (x, y up), or -1 */
   idx(x, y) {
-    if (this.rot) [x, y] = this._fwd(x, y);
+    if (this._xf) [x, y] = this._fwd(x, y);
     const tx = Math.floor(this.ox + x), ty = Math.floor(this.oy - y);
     return tx < 0 || ty < 0 || tx >= this.w || ty >= this.h ? -1 : ty * this.w + tx;
   }
@@ -58,7 +63,7 @@ export class Cel {
   dot(x, y, m) { this.put(this.idx(x, y), m); }
   /** run fn(i, cx, cy) for every texel whose centre (in origin space) lies in the box */
   _box(x0, y0, x1, y1, fn) {
-    if (this.rot) {
+    if (this._xf) {
       const c = [this._fwd(x0, y0), this._fwd(x1, y0), this._fwd(x0, y1), this._fwd(x1, y1)];
       const X0 = Math.min(...c.map((p) => p[0])), X1 = Math.max(...c.map((p) => p[0]));
       const Y0 = Math.min(...c.map((p) => p[1])), Y1 = Math.max(...c.map((p) => p[1]));
@@ -102,7 +107,7 @@ export class Cel {
   }
   /** a 1-texel line (Bresenham on the texel grid) */
   line(ax, ay, bx, by, m) {
-    if (this.rot) { [ax, ay] = this._fwd(ax, ay); [bx, by] = this._fwd(bx, by); }
+    if (this._xf) { [ax, ay] = this._fwd(ax, ay); [bx, by] = this._fwd(bx, by); }
     let x = Math.floor(this.ox + ax), y = Math.floor(this.oy - ay);
     const x1 = Math.floor(this.ox + bx), y1 = Math.floor(this.oy - by);
     const dx = Math.abs(x1 - x), dy = -Math.abs(y1 - y), sx = x < x1 ? 1 : -1, sy = y < y1 ? 1 : -1;

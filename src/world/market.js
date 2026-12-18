@@ -188,8 +188,24 @@ function haze(sd, rgb, k, kb, e) {
  *          on demand -> { sprites, pieces, structure, remove() }; foundations: the cimiento-<building> band of every
  *          front building (always there); climb: [{ kind: 'ladder'|'ledge'|'pipe'|'fireEscape'|'wall', x0, x1, y0, y1, z }]
  *          what can be grabbed or climbed; platforms: [{ x0, x1, y, z, kind }] what can be stood on (world px)
+ * o.onProgress(p, step): called between the steps of the build, p 0..1 (a loading screen; marketSteps lets it draw
+ * between them)
  */
-export function buildMarket(engine) {
+export function buildMarket(engine, o = {}) {
+  const it = marketSteps(engine);
+  for (let r = it.next(); ; r = it.next()) {
+    if (r.done) return r.value;
+    if (o.onProgress) o.onProgress(r.value[0], r.value[1]);
+  }
+}
+
+/** Where each step of the build starts, as a share of its time (measured on a desktop): the progress of marketSteps. */
+const STEP_AT = [['far', 0], ['back', 0.093], ['front', 0.311], ['closer', 0.698], ['bridges', 0.73], ['plaza', 0.737], ['roofs', 0.749],
+  ['stalls', 0.755], ['kerb', 0.764], ['atlas', 0.779], ['steam', 0.999], ['end', 1]];
+
+/** buildMarket one step at a time: yields [p 0..1, step] between the steps and returns what buildMarket returns. */
+export function* marketSteps(engine) {
+  const at = (step, k = 0) => { const i = STEP_AT.findIndex((s) => s[0] === step); return STEP_AT[i][1] + (STEP_AT[i + 1][1] - STEP_AT[i][1]) * k; };
   const scene = engine.scene;
   const L = (name, z, lit = true) => scene.addLayer({ name, z, lit });
   const A = createPlacer();
@@ -245,6 +261,7 @@ export function buildMarket(engine) {
     }
   };
   // the far wall (z 5000): megablocks shoulder to shoulder, two narrow notches of sky, giant adverts on them
+  yield [at('far'), 'far'];
   farRow(wall, [
     { piece: makeMegablock(31, { depth: 'far', w: 430, h: 640 }), u: -540 },
     { piece: makeMegablock(32, { depth: 'far', w: 380, h: 700 }), u: -120 },
@@ -267,6 +284,7 @@ export function buildMarket(engine) {
     { piece: makeGiantAd(146, { depth: 'far', w: 60, h: 100 }), u: 900, v: 330 },
   ], { rgb: [43, 56, 87], k: 0.31, kb: 0.56, e: 0.88, beacon: 4.2 }, 41);
   // fourth row (z 2200): two skyline strips of mid towers + a megablock and adverts
+  yield [at('far', 0.3), 'far'];
   farRow(row4, [
     { piece: makeSkyline(41, { depth: 'mid', w: 1024, h: 600, density: 0.9, wrap: false }), u: -780 },
     { piece: makeSkyline(42, { depth: 'mid', w: 1024, h: 620, density: 0.9, wrap: false }), u: 200 },
@@ -287,6 +305,7 @@ export function buildMarket(engine) {
     { piece: makeGiantAd(157, { depth: 'mid', w: 90, h: 130 }), u: 420, v: 320 },
   ], { rgb: [50, 64, 95], k: 0.21, kb: 0.45, e: 0.95, beacon: 3.8 }, 51);
   // third row (z 900): near-class towers, tall and close together
+  yield [at('far', 0.56), 'far'];
   farRow(row3, [
     { piece: makeSkyline(51, { depth: 'near', w: 1024, h: 560, density: 0.85, wrap: false, cranes: false }), u: -760 },
     { piece: makeSkyline(52, { depth: 'near', w: 1024, h: 580, density: 0.85, wrap: false, cranes: false }), u: 240 },
@@ -317,11 +336,13 @@ export function buildMarket(engine) {
 
   // ---- second row: kit buildings with shafts, each baked into ONE pixel-volume card, a few sign lights
   for (const [i, d] of BACK.entries()) {
+    yield [at('back', i / BACK.length), 'back'];
     const b = makeBuilding(d.seed, { style: d.style, roof: false, billboard: false, usedText });
     const sh = makeShaft(d.seed + 5, { w: Math.round(b.w * (0.72 + 0.04 * (i % 3))), floors: d.floors, signs: 1, ads: 0.7, usedText, gap: 0.6 });
     const inset = Math.round((b.w - sh.info.w) * (i % 2 ? 0.25 : 0.7));
     b.parts.push({ piece: sh, dx: inset, dy: b.h - 6, dz: 10 });
     b.parts.sort((p, q) => q.dz - p.dz);
+    yield [at('back', (i + 0.9) / BACK.length), 'back'];
     const card = bakePiece(b, { maxLevel: 20 });
     A.add(row2, card.sprite, { x: d.u, y: 0, ax: card.ax, ay: card.ay, tint: [0.62, 0.70, 0.92], emissive: 0.85, step: 2 });
     pieceFx(b).filter((f) => f.kind === 'beacon').forEach((f, k) => A.add(row2, beaconDot, { x: d.u + f.dx, y: f.dy, dz: -4, emissive: 3.2, driver: blink[(i + k) % 3] }));
@@ -393,6 +414,8 @@ export function buildMarket(engine) {
     return { x0: u0 + t.x0, x1: u0 + t.x1, top: y0 + sh.info.h, segs: sh.info.segments.map((s) => ({ x0: u0 + t.x0 + s.x0, x1: u0 + t.x0 + s.x1, y0: y0 + s.y0, y1: y0 + s.y1, dz: t.dz + s.dz, floors: s.floors, floorH: sh.info.floorH, style: s.style })), dz: t.dz };
   };
   for (const d of FRONT) {
+    const k = FRONT.indexOf(d) / FRONT.length, kw = 1 / FRONT.length;
+    yield [at('front', k), 'front'];
     if (d.alley) u += d.alley;
     const b = makeBuilding(d.seed, { style: d.style, w: d.w, floors: d.floors, roof: false, billboard: false, usedText });
     const W = b.w;
@@ -403,6 +426,7 @@ export function buildMarket(engine) {
     const keep = strongest(b, 2, (l) => l.tag !== 'window' && l.tag !== 'indicator' && l.tag !== 'warning');
     const rb = A.place(facade, b, u, 0, { lights: keep, radiusGain: 1.5, gap });
     fx.push(...rb.fx.filter((f) => f.kind !== 'drip'));
+    yield [at('front', k + 0.2 * kw), 'front'];
     // the new ground storey, cut into tagged slabs
     const gs = buildGroundStorey(d.seed + 1, W, segs, { R: M[d.pier], number: 3 + nShop * 7 });
     const gk = Math.min(gapFor(gs.pieces[0].piece), 1);
@@ -413,11 +437,13 @@ export function buildMarket(engine) {
       if (pc.tags && pc.tags.door) doors.push({ id: pc.tags.door, sprites: r.sprites });
     }
     for (const q of gs.slots) {
+      yield [at('front', k + 0.27 * kw), 'rooms'];
       const rec = slotRecord(q, u, pF, d.id);
       shops.push(rec);
       const room = makeRoom(rec.kind, rec, d.seed + q.x);
       rooms.push({ id: rec.id, room, ...placeRoom(scene, facade, room, { placer: A, tags: { room: rec.id }, maxLights: 3, shadows: 0 }) });
     }
+    yield [at('front', k + 0.32 * kw), 'tower'];
     const tw = tower(d, b, u, d.id === 'b1' || d.id === 'b3' || d.id === 'b5' ? 1 : 0);
     front.push({ ...d, u0: u, u1: u + W, x0: u / pF, x1: (u + W) / pF, h: b.h, tower: tw });
     foundation(d.id, u, W);
@@ -427,6 +453,7 @@ export function buildMarket(engine) {
   // the closer on the left (beyond the frames of the static views): a plain plinth with its kit ground storey
   {
     const d = LEFT_CLOSER;
+    yield [at('closer'), 'front'];
     const b = makeBuilding(d.seed, { style: d.style, w: d.w, floors: d.floors, roof: false, billboard: false, usedText });
     const u0 = FRONT_U0 - b.w;
     A.place(facade, b, u0, 0, { lights: strongest(b, 2, (l) => l.tag === 'shop' || l.tag === 'sign'), radiusGain: 1.4, gap: gapFor(b) });
@@ -465,6 +492,7 @@ export function buildMarket(engine) {
   const alley = { x0: F('b2').x1, x1: F('b3').x0 };
   const alleyMid = (alley.x0 + alley.x1) / 2;
 
+  yield [at('bridges'), 'bridges'];
   // ---- skybridges between neighbouring shafts (behind both faces), at several heights; none in the sky lanes
   const bridge = (a, b, y, seed, color) => {
     const x0 = a.tower.x1 - 10, x1 = b.tower.x0 + 10;
@@ -523,6 +551,7 @@ export function buildMarket(engine) {
     });
   }
 
+  yield [at('plaza'), 'plaza'];
   // ---- the ELEVATED PLAZA (y 320) in front of b3 .. b5: a wet deck with puddles, its lit front edge and railing, a
   //      fountain, trees, benches, vending machines, a stall, lamp posts and festoons, giant screens behind; the
   //      stairs up from the street at its left end; the MOTORWAY crossing above everything (y 520) on its piers
@@ -559,6 +588,7 @@ export function buildMarket(engine) {
       spots: [0.2, 0.35, 0.5, 0.65, 0.8].map((t) => ({ x: Math.round(X0 + (X1 - X0) * t), y: PLAZA_Y, z: 6 })) };
   })();
 
+  yield [at('roofs'), 'roofs'];
   // ---- the climbing route up b5, from the gallery (y 104) to y ~1340: a balcony, an AC unit on its brackets or a
   //      short fire escape every storey (74 px), alternating sides, every one a platform or a hold (climb)
   {
@@ -600,6 +630,7 @@ export function buildMarket(engine) {
     });
   });
 
+  yield [at('stalls'), 'stalls'];
   // ---- against the facades (props layer, z 16): in front of piers and lobbies, never across a shop opening
   const prop = (piece, X, o = {}) => { const r = put(props, piece, X, 0, { lights: strongest(piece, 1), ...o }); fx.push(...r.fx); return r; };
   const flat = { lights: false };
@@ -662,6 +693,7 @@ export function buildMarket(engine) {
   put(kerb, makePottedPlant(44, { kind: 'tub' }), -40, 0, flat);
   for (let X = -600, k = 0; X < 2400; X += 520, k++) put(kerb, makeLitter(300 + k, { w: 380 }), X, -1, flat);
 
+  yield [at('kerb'), 'kerb'];
   // ---- near kerb (z -44): bollards, hydrant, rubbish, scooters, a bicycle - parked on the edge of the road
   [470, 505, 950, 985, 1430, 1465].forEach((X, i) => put(near, makeBollard(1 + i, { kind: i < 4 ? 'steel' : 'concrete' }), X, 0, flat));
   put(near, makeHydrant(1), 760, 0, flat);
@@ -716,9 +748,10 @@ export function buildMarket(engine) {
   for (let X = GX0; X < GX1; X += 512) A.place(kerb, st.kerb, X * pK, -6 * pK, { scale: pK, lights: false });
 
   // ---- pack the atlases and add every sprite
-  A.commit();
+  for (const k of A.commitSteps()) yield [at('atlas', k), 'atlas'];
   if (cyanAd.pulse) for (const s of cyanAd.sprites) s.driver = cyanAd.pulse;
 
+  yield [at('steam'), 'steam'];
   // ---- steam and smoke from the stalls and the alley vent
   for (const f of fx) {
     if (f.kind !== 'steam' && f.kind !== 'smoke') continue;
