@@ -73,6 +73,12 @@ export const LENS_DEFAULTS = {
   nearDof: 0.55, nearMax: 0.022,
   /** rim light of the foreground layers: the light of the street behind wraps their edges (0 = off) */
   rimLight: 0.9,
+  /** lights in front of the focus open into BIG discs: scale of their thin-lens radius and their own cap (fraction of
+   *  the frame height); the lights behind need this radiance (and to stand out more) to open (a calm background) */
+  nearBokeh: 4, nearBokehMax: 0.075, farBokehThreshold: 1.6,
+  /** field curvature / light tilt-shift: extra blur towards the top of the frame (largest radius, fraction of the
+   *  frame height), from tiltStart to tiltEnd (output half heights above the centre) */
+  tilt: 0.01, tiltStart: 0.15, tiltEnd: 1.0,
   /** spherical aberration of the discs 0..1 (bright rim behind the focus, bright core in front) */
   sphere: 0.35,
   /** axial chromatic aberration of the discs 0..1 (purple fringe in front of the focus, green behind) */
@@ -183,7 +189,7 @@ export function installLens(engine) {
 
   let K = 0, invS = 1 / CAM_D, maxRef = 0, cMax = 0, pxr = 1;
   let inv = null, vel = 0, lastT = 0;
-  let nearK = 1, nearCap = 0;
+  let nearK = 1, nearCap = 0, tiltPx = 0;
   lens.cocRef = (z) => {
     let c = K * (invS - 1 / Math.max(CAM_D + z, 1));
     if (c < 0 && nearCap > 0) c = -nearCap * Math.tanh(-c * nearK / nearCap);
@@ -237,6 +243,7 @@ export function installLens(engine) {
     cMax = Math.max(1, (+post.dofMax || 0.09) * 2 * h0 * pxr);
     maxRef = cMax / pxr;
     nearK = Math.max(0, post.nearDof === undefined ? 1 : +post.nearDof);
+    tiltPx = lens.on ? Math.max(0, +post.tilt || 0) * 2 * h0 * pxr : 0;
     nearCap = Math.max(0, +post.nearMax || 0) * 2 * h0;
     const fpx = fmm / unitMm;
     // breathing: image distance of the thin lens against focus at the back of the street (z = BREATH_Z); the
@@ -280,9 +287,9 @@ export function installLens(engine) {
 
   function ladders(Q) {
     const dr = engine.scene._drawables;
-    const cFar = Math.min(cMax, K * invS * pxr);
+    const cFar = Math.min(cMax, K * invS * pxr + tiltPx);
     const zn = nearestMainZ(dr);
-    const cNear = zn < lens.focusZ ? Math.min(cMax, -lens.cocPx(zn)) : 0;
+    const cNear = zn < lens.focusZ ? Math.min(cMax, -lens.cocPx(zn) + tiltPx) : 0;
     const rf = ladder(R1, cFar, Math.min(Q.far, 3)), rn = ladder(R1, cNear, Math.min(Q.near, 5 - Math.min(Q.far, 3)));
     main.nf = rf.length; main.nn = rn.length; main.F = rf.length; main.n = rf.length + 1 + rn.length; main.r0 = R0;
     fill4(main.radF, rf); fill4(main.radN, rn);
@@ -309,6 +316,9 @@ export function installLens(engine) {
 
   function setLadder(p, L) {
     p.f4('u_lad', L.F, L.n, L.r0, pxr);
+    p.f4('u_tilt', tiltPx, +post.tiltStart || 0.15, Math.max((+post.tiltStart || 0.15) + 0.05, +post.tiltEnd || 1), VIEW_H / Math.max(F.zoom, 1e-4) / 2);
+    p.f4('u_bkn', Math.max(0, +post.nearBokeh || 0), Math.max(1, (+post.nearBokehMax || 0.07) * cMax / Math.max(+post.dofMax || 0.05, 1e-3)), 0, 0);
+    p.f4('u_hiF', +post.farBokehThreshold || 1.6, 2.4, 1.3, 0);
     p.f4('u_radF', L.radF[0], L.radF[1], L.radF[2], L.radF[3]);
     p.f4('u_radN', L.radN[0], L.radN[1], L.radN[2], L.radN[3]);
     p.f2('u_ladN', L.nf, L.nn);
