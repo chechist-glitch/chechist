@@ -25,7 +25,7 @@ import { createSpriteData } from '../spritedata.js';
 import { recordBond } from './bond.js';
 import { BUILDING_GAP, FLOOR_H } from './buildings.js';
 import { makeBladeSign, makeAdPanel, AD_BRANDS, SIGN_TEXTS } from './signs.js';
-import { makeFireEscape } from './attachments.js';
+import { makeFireEscape, makeBalcony, makeACUnit } from './attachments.js';
 import { drainpipe, conduit, cable, junctionBox, vent, grime, streaks } from './fixtures.js';
 
 const IR = PAL.iron;
@@ -62,6 +62,82 @@ const MATS = {
 const CM = { x: 6, t: 2, b: 4 };
 const CARD_DZ = 8;       // world px behind the wall slab
 const SERV_DZ = -6;      // services slab in front of the wall face
+// what stands proud of a segment's wall, each its own slab at its own depth (world px in front of the wall face):
+// the grid of fins and ledges, the cornice, the drainpipe, AC units on brackets, a protruding module, balconies
+const VOL_DZ = { pipe: -5, fins: -8, ac: -14, cornice: -13, module: -20, balcony: -28 };
+const volCache = new Map();
+const volPiece = (key, make) => { if (!volCache.has(key)) volCache.set(key, make()); return volCache.get(key); };
+
+/**
+ * The volume of a segment (see VOL_DZ): fins between the bays and ledges at every floor (one slab), the cornice of
+ * its top, a drainpipe off the wall, a module that stands out over one column of bays (its windows sunk behind
+ * it: the wall's own windows show through, with the module's reveals), balconies on another column, AC units on
+ * brackets under some windows. Everything goes on b as parts.
+ */
+function volumeDress(ctx, bays, b, H, r, grip) {
+  const { w, FH, style, R, floors, top } = ctx;
+  const rowOf = (f) => top + (floors - f) * FH;                 // bottom row of floor f (0 = lowest)
+  bays = bays.filter((q) => Number.isFinite(q.cx) && Number.isFinite(q.w));
+  const cols = [...new Set(bays.map((q) => q.cx))].sort((a, c) => a - c);
+  const wallM = (h) => ({ c: R[2], h, g: style === 'tile' ? GLOSS.tile : GLOSS.concrete });
+  // fins and ledges
+  const xs = cols.length >= 2 ? cols.slice(1).map((c, k) => Math.round((cols[k] + c) / 2) - 1) : [];
+  if (style === 'curtain' || style === 'ribbon' || xs.length < 1) for (let x = 24 + r.int(0, 8); x < w - 10; x += 32) xs.push(x);
+  const g = new Slab('torre-reticula', w, H);
+  for (const x of [1, ...xs, w - 4]) g.s.rect(x, top, 3, H - top, { c: R[3], h: 6, g: GLOSS.concrete }).vline(x, top, H - top, { c: R[4], h: 6 }).vline(x + 2, top, H - top, { c: R[1], h: 6 });
+  for (let f = 0; f < floors; f++) { const y = rowOf(f) - 5; g.s.rect(0, y, w, 3, { c: R[3], h: 6, g: GLOSS.concrete }).hline(0, y, w, { c: R[4], h: 6 }).hline(0, y + 2, w, { c: R[1], h: 6 }); }
+  edges(g.s);
+  b.attach(g.done(), 0, H, VOL_DZ.fins);
+  // the cornice of the top of the segment, wider than the wall
+  const cn = new Slab('torre-cornisa', w + 8, 7);
+  cn.s.rect(0, 0, w + 8, 7, { c: R[3], h: 8, g: GLOSS.concrete }).hline(0, 0, w + 8, R[4]).hline(0, 6, w + 8, R[0]);
+  edges(cn.s);
+  b.attach(cn.done(), -4, top + 3, VOL_DZ.cornice);
+  // a drainpipe standing off the wall
+  const px = r.chance(0.5) ? r.int(4, 12) : w - r.int(8, 14);
+  const dp = new Slab('torre-bajante', 5, H - top);
+  dp.s.rect(1, 0, 3, H - top, { c: M.metal[2], h: 7, g: GLOSS.metal }).vline(1, 0, H - top, { c: M.metal[3], h: 7 });
+  for (let y = 10; y < H - top; y += 37) dp.s.rect(0, y, 5, 2, { c: M.metal[1], h: 8, g: GLOSS.metal });
+  b.attach(dp.done(), px, H, VOL_DZ.pipe);
+  grip.climb.push({ kind: 'pipe', x0: px, x1: px + 5, top, bottom: H, dz: VOL_DZ.pipe });
+  if (cols.length < 2 || floors < 3) return;
+  const ww = bays[0].w, hh = bays[0].h, step = cols.length > 1 ? cols[1] - cols[0] : ww + 14;
+  // a module standing out over one column of bays, for a run of floors
+  const used = new Set();
+  if (style !== 'curtain' && style !== 'ribbon' && cols.length >= 3 && r.chance(0.75)) {
+    const ci = r.int(1, cols.length - 2), cx = cols[ci];
+    used.add(ci);
+    const f0 = r.int(0, Math.max(0, floors - 5)), f1 = Math.min(floors - 1, f0 + r.int(4, 12));
+    const mw = Math.min(step + 6, w - 8), mx = Math.round(cx - mw / 2), yTop = rowOf(f1) - FH, mh = rowOf(f0) - yTop;
+    const m = new Slab('torre-modulo', mw, mh);
+    m.s.rect(0, 0, mw, mh, wallM(4));
+    wallTex(m.s, mw, mh, style, R, r.fork('mtex'));
+    for (const q of bays) if (q.cx === cx && q.f >= f0 && q.f <= f1) {
+      const x = q.x - mx, y = q.y - yTop;
+      m.s.frame(x - 2, y - 2, q.w + 4, q.h + 4, { c: R[3], h: LV.frame, g: GLOSS.concrete }, 2).rect(x - 3, y + q.h + 1, q.w + 6, 3, { c: R[4], h: LV.sill, g: GLOSS.concrete });
+      m.s.rect(x, y, q.w, q.h, { erase: true });
+    }
+    m.s.rect(0, 0, mw, 3, { c: R[3], h: 7, g: GLOSS.concrete }).rect(0, mh - 3, mw, 3, { c: R[1], h: 7, g: GLOSS.concrete });
+    edges(m.s);
+    b.attach(m.done(), mx, rowOf(f0), VOL_DZ.module);
+  }
+  // balconies on another column, every other floor of a run
+  if (style !== 'curtain' && r.chance(0.7)) {
+    const free = cols.map((c, k) => k).filter((k) => !used.has(k));
+    const ci = r.pick(free), cx = cols[ci];
+    used.add(ci);
+    const bw = Math.max(36, Math.min(64, step - 4)), seed = (ctx.seed % 7) + 1;
+    const bal = volPiece('balcon:' + bw + ':' + seed, () => makeBalcony(900 + seed, { w: bw, clutter: 0.6 }));
+    const f0 = r.int(0, Math.max(0, floors - 6));
+    for (let f = f0; f < floors; f += r.pick([1, 2, 2])) if (r.chance(0.8)) {
+      b.attach(bal, Math.round(cx - bw / 2), rowOf(f) - 4, VOL_DZ.balcony);
+      grip.platforms.push({ kind: 'balcon', x0: Math.round(cx - bw / 2), x1: Math.round(cx + bw / 2), row: rowOf(f) - 4, dz: VOL_DZ.balcony });
+    }
+  }
+  // AC units on brackets under some windows
+  const ac = volPiece('ac:' + (ctx.seed % 3), () => makeACUnit(700 + (ctx.seed % 3), { size: 'small' }));
+  for (const q of bays) if (!used.has(cols.indexOf(q.cx)) && r.chance(0.12)) b.attach(ac, q.cx + r.int(-4, 4), q.y + q.h + 12, VOL_DZ.ac);
+}
 
 /** The exploded drawing of the kit's buildings, for a shaft segment and its parts. */
 function explode(root, k = 1) {
@@ -83,17 +159,25 @@ function explode(root, k = 1) {
 // Painters: rooms, glass, small services
 // ---------------------------------------------------------------------------------------------------------
 
-/** A lit interior on the rooms card around the opening x, y, w, h (card coordinates = wall coordinates). */
+/** While a segment paints: the surface of its DEEP rooms card (the back walls of the rooms, ROOM_BACK_DZ behind the
+ *  near card with the furniture and the people), so that every lit window shows a room in two layers. */
+let ROOM_BACK = null;
+const ROOM_BACK_DZ = 12;
+
+/** A lit interior on the rooms card around the opening x, y, w, h (card coordinates = wall coordinates): the back
+ *  wall, side walls, ceiling and floor on the deep card (ROOM_BACK, when a segment is painting), the things on s. */
 function roomArt(s, x, y, w, h, gname, rnd, o = {}) {
   const G = GLOWS[gname] || GLOWS.warm;
   const k = o.k === undefined ? 0.55 : o.k;
-  const X = x - CM.x, Y = y - CM.t, Wd = w + 2 * CM.x, Hd = h + CM.t + CM.b;
-  s.rect(X, Y, Wd, Hd, glow(G[1], k * 0.82, 0));
+  const bg = ROOM_BACK || s, m = ROOM_BACK ? 4 : 0;
+  const X = x - CM.x - m, Y = y - CM.t - m, Wd = w + 2 * CM.x + 2 * m, Hd = h + CM.t + CM.b + 2 * m;
+  bg.rect(X, Y, Wd, Hd, glow(G[1], k * 0.82, 0));
   // side walls on the margins (darker), ceiling band, floor
-  s.rect(X, Y, CM.x - 1, Hd, glow(G[0], k * 1.2, 0)).rect(X + Wd - CM.x + 1, Y, CM.x - 1, Hd, glow(G[0], k * 1.2, 0));
-  s.rect(X, Y, Wd, CM.t + 2, glow(G[2], k * 0.9, 0));
+  bg.rect(X, Y, CM.x + m - 1, Hd, glow(G[0], k * 1.2, 0)).rect(X + Wd - CM.x - m + 1, Y, CM.x + m - 1, Hd, glow(G[0], k * 1.2, 0));
+  bg.rect(X, Y, Wd, CM.t + m + 2, glow(G[2], k * 0.9, 0));
   const fy = y + h - Math.max(3, Math.round(h * 0.16));
-  s.rect(X, fy, Wd, Y + Hd - fy, glow(G[0], k * 1.05, 0));
+  bg.rect(X, fy, Wd, Y + Hd - fy, glow(G[0], k * 1.05, 0));
+  if (ROOM_BACK && w > 10 && rnd.chance(0.5)) bg.rect(x + rnd.int(1, Math.max(1, w - 9)), y + 3, 7, 5, glow(rnd.pick([G[2], G[0], PAL.paper[2]]), k * 1.1, 0));   // a picture
   const dark = { c: PAL.coat[0], e: dim(G[0], 0.22), g: 0.1 };
   const q = o.kind || rnd.pick(['lamp', 'shelf', 'person', 'tv', 'plant', 'bed', 'empty', 'person', 'lamp']);
   if (q === 'lamp' || q === 'person') {
@@ -578,12 +662,17 @@ function segmentPieces(seed, seg, o, i, nSeg) {
   const R = seg.R;
   const b = new Slab((o.name || 'torre') + '-tramo' + i, w, H);
   const card = new Slab('torre-salas', w, H);
+  const cardB = new Slab('torre-salas-fondo', w, H);
   const sv = new Slab('torre-servicios', w, H);
   const s = b.s;
   s.rect(0, 0, w, H, { c: R[2], h: LV.wall, g: seg.style === 'tile' ? GLOSS.tile : seg.style === 'ribbon' || seg.style === 'curtain' ? GLOSS.metal : GLOSS.concrete });
   wallTex(s, w, H, seg.style, R, rnd.fork('tex'));
   const ctx = { b, card, sv, w, floors: seg.f, FH, style: seg.style, R, rnd: rnd.fork('fl'), lit: o.lit, top: cap, seed: rnd.seed };
-  const bays = paintFloors(ctx);
+  // what a climber can grab (climb) or stand on (platforms), in segment rows from the top (see makeShaft info)
+  const grip = { climb: [], platforms: [] };
+  ROOM_BACK = cardB.s;
+  let bays;
+  try { bays = paintFloors(ctx); } finally { ROOM_BACK = null; }
   // crown: a ledge (setback below the next segment) or the parapet of the roof with a beacon
   s.rect(0, 0, w, 4, { c: R[3], h: LV.cornice, g: GLOSS.concrete }).hline(0, 3, w, R[1]);
   if (i === nSeg - 1) {
@@ -615,7 +704,7 @@ function segmentPieces(seed, seg, o, i, nSeg) {
     const sx0 = left ? x : x - sign.w, sx1 = left ? x + sign.w : x;
     if (yb - sign.h < cap || !free(sx0, yb - sign.h, sx1, yb)) continue;
     used.push([sx0, yb - sign.h, sx1, yb]);
-    b.attach(sign, x, yb - 10, -r.int(16, 26));
+    b.attach(sign, x, yb - 10, -r.int(34, 56));          // banderolas stand well off the wall, on their brackets
   }
   if (r.chance(o.ads)) {
     const aw = Math.min(w - 40, r.int(96, 150)), ah = r.int(90, 170);
@@ -640,14 +729,18 @@ function segmentPieces(seed, seg, o, i, nSeg) {
     const fl = Math.min(seg.f, r.int(4, 7));
     const fw = 78;
     const fx = r.chance(0.5) ? r.int(12, 30) : w - fw - r.int(12, 30);
-    if (free(fx, H - fl * FH, fx + fw, H)) b.attach(makeFireEscape(r.int(1, 99999), { floors: fl, floorH: FH, w: fw }), fx, H - 2, -16);
+    if (free(fx, H - fl * FH, fx + fw, H)) {
+      b.attach(makeFireEscape(r.int(1, 99999), { floors: fl, floorH: FH, w: fw }), fx, H - 2, -16);
+      grip.climb.push({ kind: 'fireEscape', x0: fx, x1: fx + fw, top: H - fl * FH, bottom: H, dz: -16 });
+    }
   }
-  if (card.used) b.attach(card.done(), 0, H, CARD_DZ);
+  volumeDress(ctx, bays, b, H, rnd.fork('vol'), grip);
+  if (card.used) { b.attach(cardB.done(), 0, H, CARD_DZ + ROOM_BACK_DZ); b.attach(card.done(), 0, H, CARD_DZ); }
   b.attach(sv.done(), 0, H, SERV_DZ);
   const p = b.done();
   p.isSegment = true;
   explode(p, o.gap);
-  return { piece: p, bays, H };
+  return { piece: p, bays, H, grip };
 }
 
 /**
@@ -707,11 +800,15 @@ export function makeShaft(seed, o = {}) {
     lo.parts.sort((a, b) => b.dz - a.dz);
   }
   const p = built[0].piece;
+  const segY = built.map((q, i) => built.slice(0, i).reduce((a, z) => a + z.H, 0));
   let y = 0;
   p.info = {
     w: W, floors, floorH: opts.floorH, h: built.reduce((a, q) => a + q.H, 0),
     segments: segs.map((sg, i) => { const r = { x0: sg.x0, x1: sg.x1, y0: y, y1: y + built[i].H, dz: sg.dz, style: sg.style, floors: sg.f }; y += built[i].H; return r; }),
     holo: opts.holo,
+    // climbable things and platforms of the shaft: x from its left, y up from its bottom (texels), dz from its face
+    climb: segs.flatMap((sg, i) => built[i].grip.climb.map((c) => ({ kind: c.kind, x0: sg.x0 + c.x0, x1: sg.x0 + c.x1, y0: segY[i] + built[i].H - c.bottom, y1: segY[i] + built[i].H - c.top, dz: sg.dz + c.dz }))),
+    platforms: segs.flatMap((sg, i) => built[i].grip.platforms.map((c) => ({ kind: c.kind, x0: sg.x0 + c.x0, x1: sg.x0 + c.x1, y: segY[i] + built[i].H - c.row, dz: sg.dz + c.dz }))),
   };
   return p;
 }
