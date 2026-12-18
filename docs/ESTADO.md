@@ -157,7 +157,7 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 - En los edificios de delante, interiores de 2 o 3 salas de fondo, con plantas y salas de tamaños distintos, para que se
   vea macizo. La última capa (núcleo o medianera, `estructura-nucleo-…`) es casi indestructible y la endurece
   Destrucción.
-- (Sesión nueva «Fondo de la ciudad»: fustes de las torres y filas lejanas variados y con detalle; se reparte
+- **Fondo de la ciudad: HECHO y unido (53ca8d9, ad0e44c y ffc61a7):** `farcity.js` con 14 formas de edificio y ventanas por estados, filas lejanas, torres altas y segunda fila variadas, piezas lejanas prehorneadas y planas, y el neón de la calle reflejado en las torres lejanas. (Antes: fustes y filas lejanas sin variedad; se reparte
   `towers.js` con Edificios.)
 
 **Destrucción: HECHO y unido (ca0921a, ef3bb5a, a3d410e, 0723b4f y 6324d74), con plantas altas y su estructura, locales rotos desde fuera, cubitos limpios, poderes del tiempo, meteorito desde el fondo, imán con física, colores por poder, humo en vóxeles, coches que se despiezan, tiro curvo en 3D y primer plano rompible:**
