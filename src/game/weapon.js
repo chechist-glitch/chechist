@@ -3,10 +3,16 @@
 // REPORTS what happens: the Destruction session (src/destruct/*) listens to the bus and breaks things.
 //
 //   emits  'shoot'   { x, y, z, dir: [dx, dy], weapon: 'carbine' }
-//          'impact'  { x, y, z, dir: [dx, dy], energy, normal: [nx, ny], target }   bullet hit (target: 'solid' |
-//                    'floor' | 'wall')
-//   explode helper:  weapon.explode(x, y, radius, energy) emits 'explode' { x, y, z, radius, energy } (a test
-//                    button for the Destruction session; no grenade exists yet)
+//          'impact'  { x, y, z, dir: [dx, dy], energy, normal: [nx, ny], surface, target? }   bullet hit; surface:
+//                    'solid' | 'floor' | 'wall' (the walk plane's own shapes) | 'target' (found by hitTest); target:
+//                    ONLY the object weapon.hitTest returned (src/destruct reads e.target as one of its Targets)
+//   hit test hook:   weapon.hitTest = (x, y, z, dx, dy, maxT) => ({ t, x, y, z?, normal?: [nx, ny], target? }) | null
+//                    lets another system (Destruction's stalls, posts, shop windows) stop the bullet: the nearest of
+//                    it and the walk plane's raycast wins. Without it bullets only meet the crates, the floor and the
+//                    ends of the street.
+//   explode helper:  weapon.explode(x, y, radius = 60, energy = 100) emits 'explode' { x, y, z, radius, energy } (a
+//                    test button for the Destruction session; no grenade exists yet)
+//   Units as src/destruct/index.js: world px, energy 30 = a bullet, 100 = a hand grenade at its centre.
 //
 // Engine cost: one forward layer (tracers + flash share one texture: one draw call), two pooled lights.
 
@@ -19,7 +25,7 @@ export const WEAPON_TUNING = {
   speed: 2600,        // tracer speed, px/s
   range: 900,
   spread: 0.018,      // radians
-  energy: 1,          // per bullet, for 'impact'
+  energy: 30,         // per bullet, for 'impact' (src/destruct units: 30 = a bullet, 100 = a hand grenade)
   flashTime: 0.055, flashIntensity: 3.2, flashRadius: 150,
   recoil: 30,         // px/s pushed back on the player per shot (on the ground)
 };
@@ -82,7 +88,14 @@ export function createWeapon(engine, o) {
     const z = o.getZ(), [mx, my] = avatar.muzzle(player);
     const ang = (dir > 0 ? 0 : Math.PI) + (rnd() - 0.5) * 2 * T.spread;
     const dx = Math.cos(ang), dy = Math.sin(ang);
-    const hit = raycast(o.getWorld(), mx, my, dx, dy, T.range);
+    let hit = raycast(o.getWorld(), mx, my, dx, dy, T.range);
+    if (w.hitTest) {
+      const h = w.hitTest(mx, my, z, dx, dy, hit ? hit.t : T.range);
+      if (h && h.t >= 0 && (!hit || h.t < hit.t)) {
+        const n = h.normal || [-dx, -dy];
+        hit = { t: h.t, x: h.x, y: h.y, z: h.z, nx: n[0], ny: n[1], shape: null, target: h.target, ext: true };
+      }
+    }
     const len = hit ? hit.t : T.range;
     const tr = tracers.find((t) => !t.live) || tracers[shots % tracers.length];
     Object.assign(tr, { live: true, x: mx, y: my, dx, dy, d: 0, len, hit, z });
@@ -100,6 +113,8 @@ export function createWeapon(engine, o) {
 
   const w = {
     tune: T, layer,
+    /** null, or (x, y, z, dx, dy, maxT) => { t, x, y, z?, normal?, target? } | null (see the header) */
+    hitTest: null,
     get shots() { return shots; },
     /** one simulation step */
     update(dt, player, avatar, input, enabled = true) {
@@ -137,20 +152,25 @@ export function createWeapon(engine, o) {
           t.live = false; s.visible = false;
           if (t.hit) {
             const h = t.hit;
-            sparks(h.x, h.y, t.z, h.nx, h.ny, 7, true);
-            Object.assign(iLight, { x: h.x + h.nx * 3, y: h.y + h.ny * 3, z: t.z - 4 });
+            const hz = h.z === undefined ? t.z : h.z;
+            sparks(h.x, h.y, hz, h.nx, h.ny, 7, true);
+            Object.assign(iLight, { x: h.x + h.nx * 3, y: h.y + h.ny * 3, z: hz - 4 });
             impactT = 0;
-            if (bus) bus.emit('impact', { x: h.x, y: h.y, z: t.z, dir: [t.dx, t.dy], energy: T.energy, normal: [h.nx, h.ny],
-              target: h.shape ? 'solid' : (h.ny > 0.5 ? 'floor' : 'wall') });
+            if (bus) {
+              const e = { x: h.x, y: h.y, z: hz, dir: [t.dx, t.dy], energy: T.energy, normal: [h.nx, h.ny],
+                surface: h.ext ? 'target' : h.shape ? 'solid' : (h.ny > 0.5 ? 'floor' : 'wall') };
+              if (h.target) e.target = h.target;
+              bus.emit('impact', e);
+            }
           }
         }
       }
     },
     /** Emit an 'explode' event (a test hook for the Destruction session) with sparks and a big shake. */
-    explode(x, y, radius = 60, energy = 3) {
+    explode(x, y, radius = 60, energy = 100) {
       const z = o.getZ();
       sparks(x, y, z, 0, 1, 24, true);
-      if (bus) { bus.emit('explode', { x, y, z, radius, energy }); bus.emit('shake', { strength: Math.min(1, 0.3 * energy) }); }
+      if (bus) { bus.emit('explode', { x, y, z, radius, energy }); bus.emit('shake', { strength: Math.min(1, 0.6 * energy / 100) }); }
     },
   };
   return w;

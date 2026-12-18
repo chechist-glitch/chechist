@@ -55,6 +55,52 @@ node tools/cine.cjs src/dev/market_entry.js opening /tmp/opening 24 1280 536
 - En un navegador sin GPU (SwiftShader) la calle va a 3–7 s por frame. Con una GPU de verdad debería
   ir en tiempo real, pero aún no se ha medido.
 
+## Rendimiento (medido el 18-12-2026 en una RTX 2080 Ti)
+
+Medido con `node tools/bench.cjs` (Chromium sin ventana sobre la GPU de verdad: ANGLE / D3D11). Cada número es
+el tiempo de un fotograma entero, CPU más GPU, esperando a que la GPU acabe.
+
+| Toma | 1280×536 | 1920×804 | 2560×1072 | draws | lonchas | luces |
+|---|---|---|---|---|---|---|
+| Calle, x = 800 | 6,3 ms (158 fps) | 8,5–10,4 ms (~100–118 fps) | — | 204 | 1286 | 51 |
+| Calle, plano `opening` (peor caso) | — | 12,4 ms (81 fps) | — | 211 | 1771 | 49 |
+| Calle, plano `rise` / `market` | — | 8,8 / 10,2 ms | — | 217 / 213 | 1309 / 1595 | 53 / 51 |
+| Juego, x = 620 (cámara de cine, 12 salas reales) | 10,8 ms | 10,8 ms (93 fps) | — | 226 | 916 | 45 |
+| Juego, junto al bar (x = 1400) | 8,4 ms | 12,2 ms (82 fps) | — | 229 | 933 | 45 |
+| Juego, dentro del bar | 8,6 ms | 13,8 ms (72 fps) | — | 211 | 697 | 42 |
+
+- La CPU no es el problema: 1–2 ms por fotograma. Todo el peso está en la GPU y crece con los píxeles.
+- Las lonchas son casi la mitad del coste: el peor plano baja de 12,4 a 6,7 ms con `vol=0`. El resto se lo
+  llevan las luces y el posproceso. Solapamiento medio de lonchas: 8–9 capas por píxel (máximo 71).
+- Calidad `medium` (80 % de resolución): 8,2 ms en el peor plano; `low` (60 %): 5,8 ms.
+- La cámara de cine del juego (inclinación, giro y ojo de pez) dibuja un 45 % de margen alrededor de la pantalla
+  para poder girar la imagen: eso cuesta píxeles, pero el encuadre más cerrado lo compensa.
+- Las 12 salas en las que se puede entrar cuestan unos 2 ms a 1920×804 respecto a las cajas provisionales. Vistas
+  desde la calle tienen solo 2 luces y sin sombra; con sombra costaban 4 ms más. Al entrar se encienden todas.
+- Jugando en tiempo real a 60 Hz va a 60 fps clavados, también al entrar y salir de los locales. Había un tirón de 30–60 ms la primera vez que se veía
+  cada parte de la calle (la GPU prepara texturas al primer uso). `game.warm()` recorre la calle durante la
+  carga y lo quita. La carga tarda unos 10–14 s, casi todo en generar la calle.
+- Carga: el primer fotograma tarda unos 3 s (shaders).
+
+Presupuestos propuestos, para que en una gráfica de gama media (unas 3–4 veces más lenta que esta) vaya a 60 fps
+en calidad `medium` a 1920×804:
+
+| Por fotograma | Tope | Ahora (peor caso) |
+|---|---|---|
+| Draws | 250 | 229 (juego, junto al bar) |
+| Lonchas visibles | 1800 | 1771 (plano `opening`) |
+| Solapamiento medio de lonchas | 9 por píxel | 9,3 (plano `rise`) |
+| Luces visibles | 56, de ellas como mucho 8 con sombra | 53 |
+| Luces por local (CONTRATO.md) | 6, 2 con sombra | — |
+| Tiempo en esta GPU a 1920×804, `high` | 10 ms | 13,8 ms (juego, dentro del bar) |
+
+- Se pasan del tope de tiempo el plano `opening` (12,4 ms) y el juego junto al bar y dentro de él (12,2–13,8 ms).
+  En la calle, lo más barato es poner `step: 2` o `relief: 0` en las piezas lejanas o pequeñas (consejo del kit
+  de ciudad). En el juego, bajar el margen de la lente de 0,45 a 0,4 ahorra un 7 % de píxeles.
+- El jugador (muñeco, disparos y su luz de relleno) añade 4–5 draws, 33 lonchas y 1 luz; mientras dispara,
+  1–2 luces más (una con sombra).
+- Pendiente: que el motor baje solo la calidad si una máquina no llega (`autoQuality`).
+
 ## Pendiente
 
 - Unir las cuatro ramas hijas cuando tengan avances.

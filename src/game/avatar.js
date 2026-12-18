@@ -3,6 +3,9 @@
 //
 // The puppet layer lives at the depth of the plane the player walks on: z = 0 on the street, deeper inside a shop
 // (rooms.js moves it; the perspective shrinks the character by itself). Positions are world px of that plane.
+//
+// Render interpolation: update() (every simulation step) decides the frame and where the puppet IS; place(alpha)
+// (every drawn frame) puts the sprites between where it was one step ago (snapshot()) and where it is now.
 
 import { makePlayerSheet } from '../art/player/character.js';
 import { CAM_D } from '../constants.js';
@@ -20,14 +23,15 @@ export function createAvatar(engine, o = {}) {
   // silhouette off the busy street without flattening the neon lighting
   const fill = engine.scene.addLight({ type: 'point', color: [0.62, 0.74, 1.0], intensity: o.fill === undefined ? 0.75 : o.fill, radius: 95, size: 10, castShadow: false, rim: 1.6 });
   fill._noDim = true;
+  const cur = { x: 0, y: 0, z: o.z || 0 }, prev = { ...cur };
   const av = {
     fill,
     sheet, layer, sprites,
     /** current clip and frame (for the muzzle / head points) */
     clip: 'idle', frame: 0, aim: false,
     /** world z of the plane the puppet stands on */
-    get z() { return layer.z; },
-    set z(v) { layer.z = v; },
+    get z() { return cur.z; },
+    set z(v) { cur.z = v; },
     /** extra uniform scale (1; the shop entrance uses perspective, not this) */
     scale: 1,
     /** Pick the frame for the controller state and place the sprites. @param {Object} p  player.js */
@@ -43,17 +47,26 @@ export function createAvatar(engine, o = {}) {
         default: clip = 'idle';
       }
       av.clip = clip; av.frame = i; av.aim = p.aim < p.tune.aimHold;
-      const pz = CAM_D / (CAM_D + layer.z);
       const flip = p.facing < 0;
-      fill.x = p.x - p.facing * 26; fill.y = p.y + 58; fill.z = layer.z - 46;
+      cur.x = p.x; cur.y = p.y; cur.facing = p.facing;
       for (let k = 0; k < sprites.length; k++) {
         const s = sprites[k];
         s.frame = sheet.frame(sheet.parts[k], clip, i, av.aim);
-        s.x = p.x * pz; s.y = p.y * pz;
         s.flipX = flip;
-        s.scale = av.scale * pz;               // world px of its plane: the perspective shrinks it
         s.visible = av.visible !== false;
       }
+      av.place(1);
+    },
+    /** Remember where the puppet is (call once at the start of every simulation step). */
+    snapshot() { prev.x = cur.x; prev.y = cur.y; prev.z = cur.z; },
+    /** Put the sprites between the last two steps (alpha 0 = one step ago, 1 = now). */
+    place(alpha = 1) {
+      const x = prev.x + (cur.x - prev.x) * alpha, y = prev.y + (cur.y - prev.y) * alpha;
+      const z = prev.z + (cur.z - prev.z) * alpha;
+      layer.z = z;
+      const pz = CAM_D / (CAM_D + z);
+      fill.x = x - (cur.facing || 1) * 26; fill.y = y + 58; fill.z = z - 46;
+      for (const s of sprites) { s.x = x * pz; s.y = y * pz; s.scale = av.scale * pz; }   // world px of its plane
     },
     /** World point of the muzzle (plane coordinates) for the current frame. */
     muzzle(p) {

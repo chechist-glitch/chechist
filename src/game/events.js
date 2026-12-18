@@ -4,12 +4,19 @@
 //   const off = bus.on('impact', (e) => { ... });   // e = { x, y, z, dir: [dx, dy], energy }
 //   bus.emit('impact', { x, y, z, dir, energy });
 //
-// Events of the game (the contract with the Destruction session, src/destruct/*):
-//   'impact'  { x, y, z, dir: [dx, dy], energy, normal?: [nx, ny], target?: string }  a bullet hit something
+// Events of the game (the contract with the Destruction session, src/destruct/*). World px (1 m = 42 px), z = depth
+// of the plane where it happens (0 on the street, 38.4 + zRel inside a shop); energy in src/destruct units:
+// 30 = a bullet, 100 = a hand grenade at its centre.
+//   'impact'  { x, y, z, dir: [dx, dy], energy, normal: [nx, ny], surface, target? }  a bullet hit something
+//             (dir: unit vector of the shot; surface: 'solid' | 'floor' | 'wall' | 'target'; target: only an object
+//             handed back by weapon.hitTest - src/destruct takes e.target as one of its Targets, never a string)
 //   'explode' { x, y, z, radius, energy }                                             something blew up
-//   'shake'   { strength }               anyone -> the camera director (0..1, adds camera trauma)
-//   'shoot'   { x, y, z, dir, weapon }   'jump' { x, y }   'land' { x, y, speed }
-//   'enter' { shop }   'exit' { shop }   (rooms.js)
+//             (radius in world px, default 60)
+//   'shake'   { strength }               anyone -> the camera director (0..1, adds camera trauma; more is capped)
+//   'camhit'  { shake, zoom, slow, slowTime }  anyone -> game.cameraHit: trauma, zoom punch (fraction, 0.06 = 6 %
+//             in), a moment of slow motion (time scale, e.g. 0.25, for slowTime real seconds)
+//   'shoot'   { x, y, z, dir, weapon }   'jump' { x, y, vx }   'land' { x, y, speed, k }   'step' { x, y, z, run }
+//   'enter' { shop }   'exit' { shop }   (rooms.js; shop = the slot record of CONTRATO.md)
 
 /** @returns {{on:(type:string, fn:Function) => () => void, emit:(type:string, ev?:Object) => void, off:(type:string, fn:Function) => void}} */
 export function createBus() {

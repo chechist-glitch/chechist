@@ -6,6 +6,7 @@
 //   const loop = createLoop({ step: 1 / 120, update(dt, t) { ... }, render(t, alpha, frameDt) { ... } });
 //   loop.start();          // requestAnimationFrame driven
 //   loop.advance(0.5);     // or drive it by hand (captures): runs the steps of 0.5 s and nothing else
+//   loop.timeScale = 0.25; // slow motion in real time (start() only: advance() is always simulation seconds)
 
 /**
  * @param {Object} o
@@ -24,6 +25,8 @@ export function createLoop(o) {
     /** number of steps run so far */
     steps: 0,
     running: false,
+    /** simulation seconds per real second while start()ed (1 = normal; < 1 slow motion) */
+    timeScale: 1,
     /** Run the simulation steps that fit in `seconds` (plus what was left over before). Returns the steps run. */
     advance(seconds) {
       acc += Math.max(0, seconds);
@@ -46,7 +49,7 @@ export function createLoop(o) {
         const fdt = Math.min(0.25, (now - last) / 1000);
         last = now;
         acc = Math.min(acc, step * maxSteps);
-        loop.advance(Math.min(fdt, step * maxSteps));
+        loop.advance(Math.min(fdt, step * maxSteps) * Math.max(0, loop.timeScale));
         if (o.render) o.render(loop.t, acc / step, fdt);
         raf = requestAnimationFrame(frame);
       };

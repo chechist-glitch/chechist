@@ -1,6 +1,7 @@
 // AZAHAR game - the PLAYER CONTROLLER of the side-scrolling walk plane: walk, run, jump (coyote time, jump buffer,
-// variable height), fall, land, crouch. Pure simulation: it reads the input actions, moves a box through a
-// physics world (physics.js) and exposes the state that the art (src/art/player) and the camera director read.
+// variable height, a little hang at the top while the button is held), fall, land, crouch. Pure simulation: it
+// reads the input actions, moves a box through a physics world (physics.js) and exposes the state that the art
+// (src/art/player) and the camera director read.
 // It knows nothing about the engine.
 //
 // Units: world px of the walk plane (1 m = 42 px, the player is 74 px tall), seconds. All tuning lives in
@@ -15,6 +16,7 @@ export const PLAYER_TUNING = {
   gravity: 1750, fallGravity: 1.3, maxFall: 920, // fallGravity multiplies gravity once past the apex
   jumpSpeed: 530, runJumpBonus: 40,              // px/s up (jump ~ 80 px, a bit more when running)
   jumpCut: 0.45,                                 // vy multiplier when jump is released while still rising
+  apexV: 90, apexGravity: 0.6,                   // holding jump near the top (|vy| < apexV): gravity x apexGravity
   coyote: 0.1, buffer: 0.13,                     // seconds
   landHard: 640, landSoft: 300,                  // fall speed (px/s) of a hard / soft landing
   landTime: 0.22, landTimeSoft: 0.1,             // how long the landing pose holds (hard / soft)
@@ -92,7 +94,10 @@ export function createPlayer(o) {
       if (p._jumpHeld && (!A.jump.held || !ctl) && p.vy > 0) { p.vy *= T.jumpCut; p._jumpHeld = false; }
       if (p.vy <= 0) p._jumpHeld = false;
       // ---- gravity
-      if (!p.grounded || drop) p.vy -= T.gravity * (p.vy < 0 ? T.fallGravity : 1) * dt;
+      if (!p.grounded || drop) {
+        const hang = ctl && A.jump.held && Math.abs(p.vy) < T.apexV ? T.apexGravity : 1;   // a little float at the top
+        p.vy -= T.gravity * (p.vy < 0 ? T.fallGravity : 1) * hang * dt;
+      }
       else p.vy = -30;                                           // keep pressing on the ground (slopes)
       p.vy = Math.max(p.vy, -T.maxFall);
       // ---- move

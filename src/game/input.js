@@ -35,6 +35,17 @@ export function createInput(target = typeof window !== 'undefined' ? window : nu
     pad: false,
     /** null, or (t) => { action: boolean, ..., axis?: number }: replaces the devices */
     script: null,
+    /**
+     * Rumble the gamepad that was used last (no-op on keyboard, scripts, or browsers without vibrationActuator).
+     * @param {number} strong 0..1 (low-frequency motor) @param {number} weak 0..1 (high-frequency) @param {number} ms
+     */
+    rumble(strong, weak, ms) {
+      if (!input.pad || input.script || typeof navigator === 'undefined' || !navigator.getGamepads) return;
+      for (const gp of navigator.getGamepads() || []) {
+        const va = gp && gp.connected && gp.vibrationActuator;
+        if (va && va.playEffect) va.playEffect('dual-rumble', { duration: ms, strongMagnitude: Math.min(1, strong), weakMagnitude: Math.min(1, weak) }).catch(() => {});
+      }
+    },
     /** Read the devices (or the script) and update the action states. Call once per simulation step. */
     poll(t) {
       const now = {};
