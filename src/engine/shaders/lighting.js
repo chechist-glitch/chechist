@@ -43,7 +43,7 @@ void main() {
  *   u_lcolor = (rgb x intensity x driver, source size)
  *   u_ldir   = (spot direction normalised, falloff length h)
  *   u_lcone  = (cos outer angle, cos inner angle, castShadow 0/1, rim strength)
- *   u_lmisc  = (specular strength, lightOnly 0/1, 0, 0)
+ *   u_lmisc  = (specular strength, lightOnly 0/1, specular model (look 2), glint strength (0 = off))
  *   u_contact = (steps (0 = off), reach in layer px, thickness in layer px, strength 0..1) of the screen-space
  *               contact shadows: a short ray marched from the shaded point towards the light through the G-buffer
  *               depth (RT3.r). Every slice of a pixel volume and every part with its own dz has its own depth
@@ -70,6 +70,10 @@ uniform vec4 u_contact;
 out vec4 o_color;
 ${FRAME_GLSL}
 ${SHADOW_GLSL}
+float glintHash(uint n, uint s) {
+  n ^= s * 0x9E3779B9u; n ^= n >> 16; n *= 0x7FEB352Du; n ^= n >> 15; n *= 0x846CA68Bu; n ^= n >> 16;
+  return float(n >> 8) * (1.0 / 16777216.0);
+}
 float contactShadow(vec3 P, vec3 Ld, float dist) {
   int n = int(u_contact.x);
   float wsc = (u_cam.w + P.z) / u_cam.w;                 // world px per layer px at this depth
@@ -146,6 +150,19 @@ void main() {
     float norm = (sexp + 8.0) / 40.0;
     spec = mix(spec, spec * norm * (0.35 + 2.2 * fres), u_lmisc.z);
     alb *= mix(1.0, 1.0 - 0.35 * smoothstep(0.55, 0.95, gloss), u_lmisc.z);
+  }
+  // GLINTS: wet ground, puddles, metal, glass and car paint catch the light in tiny strong points - one microfacet
+  // per world cell (~1.3 px), tilted at random, flashes when it lines up with this light and the camera. They twinkle
+  // as the camera moves (the half vector turns) and as the rain strikes the facets anew; HDR, so out of focus they
+  // open into bokeh (dof.js)
+  if (u_lmisc.w > 0.0 && gloss > 0.3) {
+    uvec3 q = uvec3(ivec3(floor(P * 0.75)));
+    uint h = q.x * 0x9E3779B1u ^ q.y * 0x85EBCA77u ^ q.z * 0xC2B2AE3Du;
+    float strike = floor(u_time * (0.4 + 1.6 * glintHash(h, 1u)) + glintHash(h, 2u) * 9.0);
+    uint h2 = h ^ (uint(strike) * 0x27D4EB2Du);
+    vec3 Nm = normalize(N + (vec3(glintHash(h2, 3u), glintHash(h2, 4u), glintHash(h2, 5u)) - 0.5) * 0.55);
+    float g = pow(max(dot(Nm, H), 0.0), 2400.0) * smoothstep(0.45, 0.9, gloss) * step(0.0, ndl) * g0.a;
+    spec += g * u_lmisc.w * 90.0;
   }
 
   float sh = 1.0, cs = 1.0;
