@@ -59,11 +59,14 @@ float ladderT(float c) {
 export const APERTURE_GLSL = `
 uniform vec4 u_ap;
 uniform vec4 u_ap2;   // (irregular edge 0..1, onion rings 0..1, dust 0..1, size of the scattered discs)
+uniform vec4 u_ap3;   // (scratches 0..1, seed of the lens: which dust, scratches and wobble, 0, 0)
 const float CAT_R = 1.12;
 // the edge of a real iris is not a perfect line: a fixed wobble around it (same for every disc, as one lens)
 float irisEdge(vec2 o) {
   float a = atan(o.y, o.x);
-  return 1.0 + u_ap2.x * (0.035 * sin(3.0 * a + 1.3) + 0.025 * sin(7.0 * a + 0.4) + 0.018 * sin(13.0 * a + 2.1) + 0.012 * sin(23.0 * a + 4.0));
+  float s = u_ap3.y * 1.618;
+  return 1.0 + u_ap2.x * (0.035 * sin(3.0 * a + 1.3 + s) + 0.025 * sin(7.0 * a + 0.4 + 2.0 * s) + 0.018 * sin(13.0 * a + 2.1 + 3.0 * s)
+                         + 0.012 * sin(23.0 * a + 4.0 + 5.0 * s));
 }
 vec2 catShift(vec2 p) { return p * (u_ap.w * 0.75); }
 // polygon of circumradius 1 against the unit disc: area ratio
@@ -205,6 +208,7 @@ void main() {
   ivec2 ip = ivec2(gl_FragCoord.xy);
   float cov = texelFetch(u_g0, ip, 0).a;
   vec3 rgb = max(texelFetch(u_color, ip, 0).rgb, vec3(0.0));
+#ifndef SPLIT_K
   if (u_rim.x > 0.0 && cov > 0.0) {
     // RIM LIGHT: the light of the street behind wraps the edges of what is right in front of the lens, so its
     // blurred shape still reads (a backlit silhouette)
@@ -218,6 +222,7 @@ void main() {
     float edge = cov * clamp((cov - nb * 0.125) * 2.5, 0.0, 1.0);
     rgb += textureLod(u_back, uv, u_rim.z).rgb * (edge * u_rim.x);
   }
+#endif
   float zf = texelFetch(u_g3, ip, 0).r;
   float tilt = tiltAt(gl_FragCoord.xy);
   float c = cov > 0.0 ? withTilt(cocPx(zf), tilt) : 0.0;
@@ -390,14 +395,25 @@ float disc(vec2 o, float r, vec2 p, float sg) {
   if (u_ap2.z > 0.0) {
     vec2 g = (u + 1.2) * 4.5;
     vec2 cell = floor(g);
-    float hs = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+    float hs = fract(sin(dot(cell + u_ap3.y * 7.31, vec2(127.1, 311.7))) * 43758.5453);
     if (hs < 0.22) {
       vec2 c0 = cell + 0.25 + 0.5 * vec2(fract(hs * 91.7), fract(hs * 57.3));
       float dd = length(g - c0) / (0.12 + 0.1 * fract(hs * 13.1));
       k *= 1.0 - u_ap2.z * 0.55 * (1.0 - smoothstep(0.6, 1.0, dd));
     }
   }
-  return m * k;
+  // SCRATCHES / cleaning marks on the front element: a few thin streaks across the disc, some darker, some brighter
+  if (u_ap3.x > 0.0) {
+    for (int i = 0; i < 3; i++) {
+      float fi = float(i) + u_ap3.y * 3.0;
+      float an = fract(sin(fi * 12.9898) * 43758.5453) * 3.14159265;
+      float off = (fract(sin(fi * 78.233) * 43758.5453) - 0.5) * 1.2;
+      float dl = abs(dot(u, vec2(cos(an), sin(an))) - off);
+      float sgn = i == 1 ? 0.6 : -1.0;
+      k *= 1.0 + sgn * u_ap3.x * 0.35 * exp(-dl * dl * 900.0);
+    }
+  }
+  return m * max(k, 0.0);
 }
 void main() {
   float r = v_s.x;

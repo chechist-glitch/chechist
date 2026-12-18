@@ -59,15 +59,18 @@ export const LENS_DEFAULTS = {
   breathing: 1,
   /** shape of the aperture, so of the bokeh: 'square' (it goes with the pixel art), 'round' or 'blades' (`blades`
    *  of them, 5..9, rounded by bladeRound 0..1); extra rotation in degrees */
-  bokehShape: 'square', blades: 6, bladeRound: 0.35, bladeAngle: 0,
+  bokehShape: 'round', blades: 6, bladeRound: 0.35, bladeAngle: 0,
   /** cat's eye towards the frame edges (optical vignetting) 0..1 */
   catEye: 0.6,
   /** the analogue lens: irregular edge of the iris, onion rings of the discs, dust on the iris (0..1 each) and the
    *  size of the light discs against the blur around them (1 = the thin lens; a little more reads as lens character) */
-  irisEdge: 0.6, onion: 0.5, dust: 0.45, bokehSize: 1.3,
+  irisEdge: 0.85, onion: 0.6, dust: 0.6, bokehSize: 1.3,
+  /** scratches on the front element 0..1, and the seed of the lens (another seed, another lens: its dust, its
+   *  scratches, the wobble of its iris) */
+  scratches: 0.5, lensSeed: 0,
   /** how much the wet reflections take the depth of what they mirror (1, the physics) or of the ground (0): the
    *  ground stays readable */
-  reflectionDof: 0.3,
+  reflectionDof: 0,
   /** in front of the focus: blur scale and the cap it eases towards (fraction of the frame height): the blur grows
    *  progressively towards the lens instead of shooting up (1 and 0 = the thin lens) */
   nearDof: 0.4, nearMax: 0.02,
@@ -93,7 +96,7 @@ export const LENS_DEFAULTS = {
 export const LENS_QUALITY = {
   low: { far: 1, near: 1, fg: 1, rings: 2, bokeh: false },
   medium: { far: 2, near: 1, fg: 2, rings: 2, bokeh: true },
-  high: { far: 3, near: 2, fg: 3, rings: 3, bokeh: true },
+  high: { far: 2, near: 3, fg: 3, rings: 3, bokeh: true },
 };
 
 const R0 = 2;            // px: zone F (full resolution) up to this radius
@@ -290,24 +293,32 @@ export function installLens(engine) {
     const cFar = Math.min(cMax, K * invS * pxr + tiltPx);
     const zn = nearestMainZ(dr);
     const cNear = zn < lens.focusZ ? Math.min(cMax, -lens.cocPx(zn) + tiltPx) : 0;
-    const rf = ladder(R1, cFar, Math.min(Q.far, 3)), rn = ladder(R1, cNear, Math.min(Q.near, 5 - Math.min(Q.far, 3)));
-    main.nf = rf.length; main.nn = rn.length; main.F = rf.length; main.n = rf.length + 1 + rn.length; main.r0 = R0;
-    fill4(main.radF, rf); fill4(main.radN, rn);
-    // foreground layers: few and flat, at known depths - one slab exactly at the blur of each (layers within 15 % of
-    // each other share one); more layers than slabs: a geometric ladder over their range
+    // ONE set of near radii for the main picture (the ground, the pieces in front of the focus) and the foreground
+    // layers, so that the same depth gets the same blur whatever it is: the blur of each foreground layer (they are
+    // few and flat, at known depths; within 15 % they share one) and the near range of the main picture
     fgC.length = 0;
     for (let i = 0; i < dr.length; i++) {
       const d = dr[i];
       if (d._kind === 0 && d.visible && d.z < FG_Z) fgC.push(Math.max(Math.abs(lens.cocPx(d.z)), 1));
     }
+    fgC.sort((x, y) => x - y);
+    const nmax = Math.min(Q.near, 4);
+    let near = [];
+    const keys = fgC.concat(cNear > R0 + 0.25 ? [Math.max(cNear, R1)] : []).filter((c) => c > R0 + 0.25).sort((x, y) => x - y);
+    for (const c of keys) if (!near.length || c > near[near.length - 1] * 1.15) near.push(c); else near[near.length - 1] = Math.max(near[near.length - 1], c);
+    if (near.length && near[0] > R1 * 1.6 && near.length < nmax) near.unshift(R1);       // the start of the near ramp
+    if (near.length > nmax) near = ladder(Math.max(Math.min(R1, keys[0]), R0 + 0.5), keys[keys.length - 1], nmax);
+    const rf = ladder(R1, cFar, Math.min(Q.far, 3));
+    const rn = near.filter((c, i) => c <= cNear * 1.15 || (i > 0 && near[i - 1] < cNear)).slice(0, 5 - rf.length);
+    main.nf = rf.length; main.nn = rn.length; main.F = rf.length; main.n = rf.length + 1 + rn.length; main.r0 = R0;
+    fill4(main.radF, rf); fill4(main.radN, rn);
     fg.n = 0;
     if (fgC.length) {
-      fgC.sort((x, y) => x - y);
-      let rg = [];
-      for (const c of fgC) if (!rg.length || c > rg[rg.length - 1] * 1.15) rg.push(c); else rg[rg.length - 1] = Math.max(rg[rg.length - 1], c);
-      const nmax = Math.min(Q.fg, 4);
-      if (rg.length > nmax) rg = ladder(Math.max(fgC[0], 1), Math.max(fgC[fgC.length - 1], 1.01), nmax);
-      if (!rg.length) rg.push(fgC[fgC.length - 1]);
+      // the foreground uses the same radii, from the one below its nearest-to-focus layer
+      let lo = 0;
+      while (lo < near.length - 1 && near[lo + 1] <= fgC[0]) lo++;
+      let rg = near.slice(lo, lo + Math.min(Q.fg, 4));
+      if (!rg.length) rg = [fgC[fgC.length - 1]];
       fg.n = rg.length; fg.F = 0; fg.nf = 0; fg.nn = rg.length - 1; fg.r0 = rg[0];
       fill4(fg.radF, []); fill4(fg.radN, rg.slice(1));
     }
@@ -335,6 +346,7 @@ export function installLens(engine) {
     p.f4('u_ap', n, rot * Math.PI / 180, round, Math.min(1, Math.max(0, +post.catEye || 0)));
     const c01 = (v) => Math.min(1, Math.max(0, +v || 0));
     p.f4('u_ap2', c01(post.irisEdge), c01(post.onion), c01(post.dust), Math.max(0.5, +post.bokehSize || 1));
+    p.f4('u_ap3', c01(post.scratches), (+post.lensSeed || 0) % 64, 0, 0);
   }
   /** u_frame of a half-res target: the frame position p (cat's eye) is measured in the OUTPUT frame */
   function setFrame(p, t) {
