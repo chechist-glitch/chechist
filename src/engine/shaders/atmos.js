@@ -859,9 +859,13 @@ void main() {
  *           u_li = (1 / internal width, 1 / internal height in frame units, internal width, height in px)
  *           u_fin = (vignette, grain, chroma in internal px at the corners, noise seed)
  *           u_ly = (cos yaw, sin yaw, -, -)  (yaw: the turn about the vertical axis, lens.js; (1, 0) = none)
+ *           u_heat = heat haze round one screen point (engine.post.heat, game/weapon.js: the muzzle flash):
+ *                    (output uv x, y, radius in screen heights, strength in internal uv; 0 = off), u_heatT = time
  */
 export const LENS_FS = `
 uniform sampler2D u_src;
+uniform vec4 u_heat;
+uniform float u_heatT;
 uniform vec4 u_ly;
 uniform vec4 u_lq;
 uniform vec4 u_lr;
@@ -912,6 +916,12 @@ void main() {
   vec2 d = v_uv - 0.5;
   float rr = dot(d, d) * 2.0;                                  // 0 at the centre, 1 in the corners
   vec2 uv = u_ls.w > 0.5 ? lensUV(v_uv) : (v_uv - 0.5) * 2.0 * u_lq.xy * u_li.xy + 0.5;
+  if (u_heat.w > 0.0) {                                        // heat haze: rising ripples round one point
+    vec2 hd = (v_uv - u_heat.xy) * vec2(u_lq.x / u_lq.y, 1.0);
+    float hf = 1.0 - smoothstep(0.0, u_heat.z, length(hd));
+    float ph = v_uv.y * 150.0 - u_heatT * 21.0;
+    uv += u_heat.w * hf * hf * vec2(sin(ph + v_uv.x * 47.0), 0.55 * sin(ph * 1.37 + v_uv.x * 29.0 + 1.7));
+  }
   vec3 col = catmullRom(uv);
   // lateral chromatic aberration: red and blue split radially, in screen directions (the difference of two
   // bilinear taps, so the centre stays exactly as crisp as the Catmull-Rom tap)

@@ -826,6 +826,9 @@ export function installAtmosphere(engine) {
     p.f4('u_li', 1 / (2 * F.halfW), 1 / (2 * F.halfH), F.w, F.h);
     p.f4('u_fin', post.vignette, post.grain, post.chroma * F.pxPerRef, (F.time * 7.31) % 1);
     p.f1('u_lens2', post.filmGrain || 0);
+    const hz = post.heat;                          // heat haze round one screen point (game/weapon.js)
+    p.f4('u_heat', hz ? hz[0] : 0, hz ? hz[1] : 0, hz ? hz[2] : 1, hz ? hz[3] : 0);
+    p.f1('u_heatT', F.time || 0);
     glx.drawFullscreen();
     return undefined;
   }
