@@ -122,6 +122,8 @@ const BACK = [
   { seed: 418, style: 'tile', u: 690, floors: 10 },
   { seed: 486, style: 'galeria', u: 1040, floors: 11 },
   { seed: 435, style: 'workshop', u: 1410, floors: 12 },
+  { seed: 611, style: 'tile', u: -1060, floors: 12 },
+  { seed: 644, style: 'plaster', u: 1780, floors: 10 },
 ];
 const Z_ROW2 = 340;
 
@@ -207,6 +209,10 @@ export function buildMarket(engine) {
 
   // ---- layers, far to near
   const wall = L('wall5000', 5000, false), row4 = L('row2200', 2200, false), row3 = L('row900', 900, false);
+  // in-between rows, so that a far camera sees plane after plane with its own parallax and haze
+  const row35 = L('row3400', 3400, false), row14 = L('row1400', 1400, false), row56 = L('row560', 560, false);
+  // a layer in front of the street for walkways and cables crossing the frame
+  const spanL = L('span', -100);
   const row2 = L('row2', Z_ROW2);
   const alleyL = L('alley', 150);
   const wiresFar = L('wiresFar', 52);
@@ -246,7 +252,20 @@ export function buildMarket(engine) {
     { piece: makeMegablock(34, { depth: 'far', w: 400, h: 690 }), u: 712 },
     { piece: makeGiantAd(35, { depth: 'far', w: 64, h: 90 }), u: -300, v: 420 },
     { piece: makeGiantAd(36, { depth: 'far', w: 52, h: 120 }), u: 520, v: 380 },
+    { piece: makeMegablock(37, { depth: 'far', w: 420, h: 650 }), u: -980 },
+    { piece: makeMegablock(38, { depth: 'far', w: 440, h: 700 }), u: -1420 },
+    { piece: makeMegablock(39, { depth: 'far', w: 400, h: 680 }), u: 1112 },
+    { piece: makeMegablock(40, { depth: 'far', w: 420, h: 640 }), u: 1512 },
   ], { rgb: [40, 52, 82], k: 0.36, kb: 0.62, e: 0.85, beacon: 4.5 }, 11);
+  // the row at z 3400: far skyline, megablocks
+  farRow(row35, [
+    { piece: makeSkyline(141, { depth: 'far', w: 1024, h: 520, density: 0.95, wrap: false }), u: -1800 },
+    { piece: makeSkyline(142, { depth: 'far', w: 1024, h: 540, density: 0.95, wrap: false }), u: -776 },
+    { piece: makeSkyline(143, { depth: 'far', w: 1024, h: 500, density: 0.95, wrap: false }), u: 248 },
+    { piece: makeSkyline(144, { depth: 'far', w: 1024, h: 530, density: 0.95, wrap: false }), u: 1272 },
+    { piece: makeMegablock(145, { depth: 'far', w: 340, h: 600 }), u: -300 },
+    { piece: makeGiantAd(146, { depth: 'far', w: 60, h: 100 }), u: 900, v: 330 },
+  ], { rgb: [43, 56, 87], k: 0.31, kb: 0.56, e: 0.88, beacon: 4.2 }, 41);
   // fourth row (z 2200): two skyline strips of mid towers + a megablock and adverts
   farRow(row4, [
     { piece: makeSkyline(41, { depth: 'mid', w: 1024, h: 600, density: 0.9, wrap: false }), u: -780 },
@@ -254,7 +273,19 @@ export function buildMarket(engine) {
     { piece: makeMegablock(43, { depth: 'mid', w: 300, h: 560 }), u: -180 },
     { piece: makeTower(44, { depth: 'mid', kind: 'needle', h: 640 }), u: 640 },
     { piece: makeGiantAd(45, { depth: 'mid', w: 70, h: 110 }), u: 330, v: 300 },
+    { piece: makeSkyline(46, { depth: 'mid', w: 1024, h: 610, density: 0.9, wrap: false }), u: -1804 },
+    { piece: makeSkyline(47, { depth: 'mid', w: 1024, h: 590, density: 0.9, wrap: false }), u: 1224 },
   ], { rgb: [46, 60, 92], k: 0.26, kb: 0.5, e: 0.9, beacon: 4 }, 21);
+  // the row at z 1400: mid towers, a needle, adverts
+  farRow(row14, [
+    { piece: makeSkyline(151, { depth: 'mid', w: 1024, h: 640, density: 0.85, wrap: false }), u: -1820 },
+    { piece: makeSkyline(152, { depth: 'mid', w: 1024, h: 660, density: 0.85, wrap: false }), u: -796 },
+    { piece: makeSkyline(153, { depth: 'mid', w: 1024, h: 620, density: 0.85, wrap: false }), u: 228 },
+    { piece: makeSkyline(154, { depth: 'mid', w: 1024, h: 650, density: 0.85, wrap: false }), u: 1252 },
+    { piece: makeTower(155, { depth: 'mid', kind: 'twin', w: 150, h: 700 }), u: -120 },
+    { piece: makeTower(156, { depth: 'mid', kind: 'stepped', w: 140, h: 720 }), u: 900 },
+    { piece: makeGiantAd(157, { depth: 'mid', w: 90, h: 130 }), u: 420, v: 320 },
+  ], { rgb: [50, 64, 95], k: 0.21, kb: 0.45, e: 0.95, beacon: 3.8 }, 51);
   // third row (z 900): near-class towers, tall and close together
   farRow(row3, [
     { piece: makeSkyline(51, { depth: 'near', w: 1024, h: 560, density: 0.85, wrap: false, cranes: false }), u: -760 },
@@ -264,7 +295,18 @@ export function buildMarket(engine) {
     { piece: makeTower(55, { depth: 'near', kind: 'twin', w: 160, h: 690 }), u: 620 },
     { piece: makeTower(56, { depth: 'near', kind: 'frame', w: 120, h: 660 }), u: 1060 },
     { piece: makeGiantAd(57, { depth: 'near', w: 120, h: 150 }), u: -110, v: 250 },
+    { piece: makeSkyline(58, { depth: 'near', w: 1024, h: 570, density: 0.85, wrap: false, cranes: false }), u: -1784 },
+    { piece: makeSkyline(59, { depth: 'near', w: 1024, h: 560, density: 0.85, wrap: false, cranes: false }), u: 1264 },
   ], { rgb: [52, 68, 98], k: 0.16, kb: 0.4, e: 1.0, beacon: 3.5 }, 31);
+  // the row at z 560: near towers close behind the second row, tall enough to show over it
+  farRow(row56, [
+    { piece: makeSkyline(161, { depth: 'near', w: 1024, h: 640, density: 0.8, wrap: false, cranes: false }), u: -1800 },
+    { piece: makeSkyline(162, { depth: 'near', w: 1024, h: 660, density: 0.8, wrap: false, cranes: false }), u: -776 },
+    { piece: makeSkyline(163, { depth: 'near', w: 1024, h: 650, density: 0.8, wrap: false, cranes: false }), u: 248 },
+    { piece: makeSkyline(164, { depth: 'near', w: 1024, h: 640, density: 0.8, wrap: false, cranes: false }), u: 1272 },
+    { piece: makeTower(165, { depth: 'near', kind: 'frame', w: 130, h: 760 }), u: 560 },
+    { piece: makeTower(166, { depth: 'near', kind: 'slab', w: 160, h: 740 }), u: -520 },
+  ], { rgb: [56, 72, 102], k: 0.1, kb: 0.32, e: 1.0, beacon: 3.2 }, 61);
   // dark "city floor" under the far layers
   const asphalt = makeGroundTile('asphalt', 4, { w: 128, d: 128 });
   scene.addGround({ x0: -90000, x1: 90000, z0: Z_ROW2 - 10, z1: 14000, tex: asphalt.sprite, tileW: 128, tileD: 128, lit: false, reflective: false, tint: [0.10, 0.11, 0.15] });
@@ -393,8 +435,32 @@ export function buildMarket(engine) {
     addFloors('closer', u0, b.w, b.info.floors - 1, front[0].tower, [], d.style);
   }
   linkSupports(floors);
+  // the vertical cores (stairs / lift) of every stretch, from its lowest storey to its top; the plinths' go down
+  // to the street, so every building can be walked into and up (the shaft's stand on the plinth's top storey)
+  const cores = [];
+  for (const f of floors) {
+    if (!f.coreX) continue;
+    const id = f.id.replace(/-p[0-9]+[ab]?$/, '');
+    let c = cores.find((q) => q.id === id);
+    if (!c) cores.push(c = { id, building: f.building, kind: f.core, x0: f.coreX[0], x1: f.coreX[1], y0: /-base$/.test(id) ? 0 : f.y0, y1: f.y1, z: f.zFacade + 32, floors: [] });
+    c.y0 = Math.min(c.y0, /-base$/.test(id) ? 0 : f.y0); c.y1 = Math.max(c.y1, f.y1); c.floors.push(f.id);
+  }
   // the floor line of every upper storey is a ledge to grab (one storey = 74 px)
   for (const f of floors) climb.push({ kind: 'ledge', x0: f.x0, x1: f.x1, y0: f.y0 - 4, y1: f.y0, z: f.zFacade });
+  // beyond both ends of the front row (out of the static views, in the far camera's): kit buildings with shafts,
+  // each baked into one pixel-volume card on the facade layer (no lights, no rooms)
+  {
+    const uL = front[0].u0, uR = front[front.length - 1].u1;
+    [[627, 'tenement', 420, 18, uR], [633, 'tile', 380, 24, uR + 420], [639, 'glass', 360, 20, uR + 800],
+      [645, 'plaster', 400, 16, uL - 400], [651, 'workshop', 360, 22, uL - 760]].forEach(([seed, style, w, fl, u]) => {
+      const b = makeBuilding(seed, { style, w, floors: 4, roof: false, billboard: false, usedText });
+      const sh = makeShaft(seed + 5, { w: Math.round(b.w * 0.8), floors: fl, signs: 2, ads: 0.6, usedText, gap: 0.6 });
+      b.parts.push({ piece: sh, dx: Math.round(b.w * 0.1), dy: b.h - 8, dz: 12 });
+      b.parts.sort((p, q) => q.dz - p.dz);
+      const card = bakePiece(b, { maxLevel: 20 });
+      A.add(facade, card.sprite, { x: u, y: 0, ax: card.ax, ay: card.ay, emissive: 0.9, step: 2 });
+    });
+  }
   const F = (id) => front.find((f) => f.id === id);
   const alley = { x0: F('b2').x1, x1: F('b3').x0 };
   const alleyMid = (alley.x0 + alley.x1) / 2;
@@ -506,6 +572,16 @@ export function buildMarket(engine) {
       else { A.place(facade, fe, (X - 30) * pF, (y - 74) * pF, { dz: dzR, lights: false }); climb.push({ kind: 'fireEscape', x0: X - 30, x1: X + 30, y0: y - 74, y1: y, z: zR }); platforms.push({ kind: 'escalera', x0: X - 30, x1: X + 30, y, z: zR }); }
       if (k % 4 === 0) put(wiresHigh, makeLaundryLine(930 + k, { w: Math.round(74 * P(wiresHigh.z)), drop: 6, fill: 0.6 }), RX, y + 30, { lights: false });
     }
+  }
+
+  // ---- crossing the frame in front of the street (layer 'span', z -100): two enclosed walkways high up and
+  //      bundles of cables with festoons at three heights
+  {
+    const pS = P(spanL.z);
+    put(spanL, makeSkybridge(171, { w: Math.round(760 * pS), color: 'cyan' }), -260, 760, { lights: false });
+    put(spanL, makeSkybridge(172, { w: Math.round(820 * pS), color: 'warm' }), 1180, 1080, { lights: false });
+    [[-400, 420, 700, 'mixed'], [420, 470, 640, false], [1080, 440, 720, 'warm'], [1820, 500, 620, false], [200, 620, 900, false]]
+      .forEach(([X, Y, w, f], i) => put(spanL, makeCableSpan(180 + i, { w: Math.round(w * pS), n: 3, drop: 28, festoon: f || undefined }), X, Y, { lights: false }));
   }
 
   // ---- high up: a rooftop set on every front tower (antennas, water tanks, AC cages, beacons, now and then a
@@ -630,7 +706,7 @@ export function buildMarket(engine) {
 
   // ---- ground: road, sidewalk, kerb face, the near pavement up to the lens
   const st = makeStreetGround(5, { w: 512, crossing: false });
-  const GX0 = -1024, GX1 = 2560;
+  const GX0 = -3072, GX1 = 5120;
   for (const g of [st.road, st.sidewalk]) {
     scene.addGround({ x0: GX0, x1: GX1, z0: g.info.z0, z1: g.info.z1, y: g.info.y, tex: g.sprite, tileW: g.info.tileW, tileD: g.info.tileD, gloss: 1.0, puddles: g === st.road ? 0.85 : 0.6, seed: 3, tint: g === st.road ? [1.15, 1.12, 1.2] : [1, 1, 1] });
   }
@@ -703,7 +779,7 @@ export function buildMarket(engine) {
     anchors: { alley: [alleyMid, 0, 60] },
     shops, rooms, plaza,
     lanes: { ...LANES, motorway: [{ z: -56, y: MOTOR_Y, x0: -1600, x1: 3600, dir: 1 }, { z: -32, y: MOTOR_Y, x0: -1600, x1: 3600, dir: -1 }] },
-    climb, platforms, floors, foundations, placeFloorRoom: (eng, fl, o = {}) => placeFloorRoom(eng, fl, { layer: facade, ...o }),
+    climb, platforms, cores, floors, foundations, placeFloorRoom: (eng, fl, o = {}) => placeFloorRoom(eng, fl, { layer: facade, ...o }),
     cutaways: cutaways.map((c) => ({ id: c.id, sprites: c.sprites })),
     doors: doors.map((c) => ({ id: c.id, sprites: c.sprites })),
   };
