@@ -47,8 +47,10 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
   - edificios conectados por núcleos de escalera o ascensor;
   - rótulos en japonés y glifos inventados (`src/art/font.js`).
 - **Juego:**
-  - cámara de operador lejana (zoom 0,78, se ven cinco plantas): retraso, zoom dinámico y cámara al hombro
-    (`DIRECTOR_TUNING.handheld`, o `cam=handheld:x` en la URL);
+  - cámara de operador lejana y orbitada (zoom 0,62, órbita de reposo de −6°; 98b5be4): retraso, zoom dinámico,
+    cámara al hombro (`DIRECTOR_TUNING.handheld`, o `cam=handheld:x` en la URL) y REVEAL (se aleja hasta un 40 %
+    con explosiones grandes). Ojo: la escena ya pinta unos 668 draws (antes 375), y este plano añade un 15 % de draws
+    y un 34 % de lonchas. Falta una pasada de rendimiento al final;
   - menú radial a cámara lenta (`src/game/wheel.js`): se abre manteniendo Tab, el botón central o LB; los
     poderes que se registran en el arsenal salen solos (con `entry.desc` como descripción);
   - apuntado libre con el ratón (`src/game/aim.js`), una mira animada por arma (`sights.js`) y ayuda con H;
@@ -78,9 +80,13 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
 ## Qué falta por terminar (en marcha)
 
 - **Óptica:** profundidad de campo más definida, bokeh cuadrado y brillos especulares que se conviertan en bokeh.
-  Su primer commit (85e2dc2) no está unido: el shader `lensSplit` usa 8 salidas MRT y no compila donde
-  `MAX_DRAW_BUFFERS` es menor (WebGL2 solo garantiza 4). Al unirla, el bloque `r.forwardHooks` de Destrucción va
-  delante de su comentario «the rain is drawn after the lens» en `atmos.js`.
+  Su primer commit (85e2dc2) se coló en la principal a través de otras ramas y está DESHECHO con el revert 54f5d73:
+  el shader `lensSplit` usa 8 salidas MRT y no compila donde `MAX_DRAW_BUFFERS` es menor (WebGL2 solo garantiza
+  4). Cuando Óptica entregue el arreglo, antes de unir su rama hay que deshacer el revert (`git revert 54f5d73`),
+  porque si no git no vuelve a aplicar 85e2dc2. En `atmos.js`, el bloque `r.forwardHooks` de Destrucción va delante
+  de su comentario «the rain is drawn after the lens».
+  Lección para la principal: probar cada unión en una rama temporal y mover la principal solo cuando el juego
+  arranca, porque las ramas hijas unen la principal en cualquier momento.
 - **Vida:** menos luz general, caída de luces más corta, más contraste, exposición, tonemap y bloom.
 - **Jugabilidad:** fogonazo mucho más bestia con luz fuerte que proyecte sombras y dé especulares, y el fallo del
   círculo oscuro en el centro al disparar.
