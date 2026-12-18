@@ -46,6 +46,12 @@ const drawsBefore = (a, b) => {
  *  lookFree (the player's fill, the flash of a shot) keeps its own reach, falloff and intensity */
 export const lookReach = (L, post) => (L.lookFree ? 1 : (L.type === 'spot' ? post.spotReach : post.lightReach) || 1);
 export const lookFalloff = (L, post) => (L.lookFree ? 1 : post.lightFalloff || 1);
+/** THE DUCK (post.duck 0..0.95, default 0 = off): while a blast flashes, everything else of the scene dims - the
+ *  ambient, every light that is not lookFree (street lamps, neons, windows), the emissive maps (signs, screens, the
+ *  unlit city far away) and the sky - so the blast's own lookFree lights carry the frame. Its emissive sprites must
+ *  divide their gain by glowDuck() to stay as bright (src/destruct/booms/kit.js does). */
+export const lightDuck = (L, post) => (L.lookFree || !post.duck ? 1 : 1 - Math.min(0.95, Math.max(0, post.duck)));
+export const glowDuck = (post) => (post.duck ? 1 - Math.min(0.95, Math.max(0, post.duck)) : 1);
 
 function sortDrawables(arr) {          // insertion sort: one comparison per element when already sorted
   for (let i = 1; i < arr.length; i++) {
@@ -549,10 +555,11 @@ export function createRenderer(engine) {
     r.setFrameUniforms(b);
     r.setSkyUniforms(b);
     // (engine.post.ambient: the look 3 of the light in atmos.js, POST_DEFAULTS)
-    const ak = engine.post.ambient === undefined ? 1 : engine.post.ambient, as = scene.ambient.sky, ag = scene.ambient.ground;
+    const ak = (engine.post.ambient === undefined ? 1 : engine.post.ambient) * glowDuck(engine.post), as = scene.ambient.sky, ag = scene.ambient.ground;
     b.f3('u_ambSky', as[0] * ak, as[1] * ak, as[2] * ak);
     b.f3('u_ambGround', ag[0] * ak, ag[1] * ak, ag[2] * ak);
     b.f1('u_lightOnly', F.lightOnly);
+    b.f1('u_glow', glowDuck(engine.post));   // the duck: emissive and sky
     glx.drawFullscreen();
 
     // 6b. lights
@@ -573,7 +580,7 @@ export function createRenderer(engine) {
     const rects = r.lightRects;
     for (let i = 0; i < vis.length; i++) {
       const L = vis[i];
-      const k = (L.driver ? L.intensity * L.driver.value : L.intensity) * (L.lookFree ? 1 : post.lightGain || 1);
+      const k = (L.driver ? L.intensity * L.driver.value : L.intensity) * (L.lookFree ? 1 : post.lightGain || 1) * lightDuck(L, post);
       const type = L.type === 'spot' ? 1 : (L.type === 'tube' ? 2 : 0);
       const reach = lookReach(L, post);
       lp.f4('u_lpos', L.x, L.y, L.z, L.radius * reach);

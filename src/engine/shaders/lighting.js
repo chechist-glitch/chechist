@@ -15,6 +15,7 @@ uniform sampler2D u_g3;
 uniform vec3 u_ambSky;
 uniform vec3 u_ambGround;
 uniform float u_lightOnly;
+uniform float u_glow;       // the duck of renderer.js (1 = off): emissive and sky dim while a blast flashes
 out vec4 o_color;
 ${FRAME_GLSL}
 ${NOISE_GLSL}
@@ -27,11 +28,11 @@ void main() {
   vec3 alb = pow(g0.rgb / max(g0.a, 1e-4), vec3(2.2)) * g0.a;
   if (u_lightOnly > 0.5) { alb = vec3(0.5 * g0.a * texelFetch(u_g3, ip, 0).g); em = vec3(0.0); }
   vec3 N = decodeNormal(g2.xy);
-  vec3 col = alb * mix(u_ambGround, u_ambSky, N.y * 0.5 + 0.5) + em;
+  vec3 col = alb * mix(u_ambGround, u_ambSky, N.y * 0.5 + 0.5) + em * u_glow;
   if (g0.a < 0.999) {
     vec2 f = fragToFrame(gl_FragCoord.xy);
     vec2 q = vec2(f.x, f.y + u_cam.z);                 // horizon-relative position, reference px
-    col += (skyGradient(q.y / u_cam.w) + skyStars(q)) * (1.0 - g0.a);
+    col += (skyGradient(q.y / u_cam.w) + skyStars(q)) * (1.0 - g0.a) * u_glow;
   }
   o_color = vec4(col, 1.0);
 }`;

@@ -20,7 +20,7 @@
 
 import { CAM_D, FG_Z } from '../constants.js';
 import { FULLSCREEN_VS } from './glx.js';
-import { SpriteList, DEBUG_VIEWS, lookReach, lookFalloff } from './renderer.js';
+import { SpriteList, DEBUG_VIEWS, lookReach, lookFalloff, lightDuck, glowDuck } from './renderer.js';
 import { SPRITE_VS } from './shaders/gbuffer.js';
 import {
   VOL_FS, VOL_BLUR_FS, PYR_DOWN_FS, PYR_UP_FS, FOG_FS, REFLECT_FS, FORWARD_FS, PARTICLE_VS, PARTICLE_FS, RAIN_VS, RAIN_FS, PLUME_VS, PLUME_FS, SPLASH_VS, SPLASH_FS,
@@ -430,7 +430,7 @@ export function installAtmosphere(engine) {
   }
   const setDof = lensStage.setCoc;
   function setLight(p, L, shadows) {
-    const k = L.driver ? L.intensity * L.driver.value : L.intensity;
+    const k = (L.driver ? L.intensity * L.driver.value : L.intensity) * lightDuck(L, post);
     const type = L.type === 'spot' ? 1 : (L.type === 'tube' ? 2 : 0);
     p.f4('u_lpos', L.x, L.y, L.z, L.radius * lookReach(L, post));
     p.f4('u_lpos2', L.x2, L.y2, L.z2, type);
@@ -455,7 +455,7 @@ export function installAtmosphere(engine) {
     plPick.sort((a, b) => score(b) - score(a));
     plN = Math.min(8, plPick.length);
     for (let i = 0; i < plN; i++) {
-      const L = plPick[i], k = L.driver ? L.intensity * L.driver.value : L.intensity, o = i * 4;
+      const L = plPick[i], k = (L.driver ? L.intensity * L.driver.value : L.intensity) * lightDuck(L, post), o = i * 4;
       let x = L.x, y = L.y, z = L.z, rad = L.radius * lookReach(L, post);
       if (L.type === 'tube') {
         x = (L.x + L.x2) * 0.5; y = (L.y + L.y2) * 0.5; z = (L.z + L.z2) * 0.5;
@@ -470,7 +470,7 @@ export function installAtmosphere(engine) {
       plCone[o] = outer; plCone[o + 1] = Math.max(Math.cos(Math.min(L.angle, 3.1) * (1 - Math.min(Math.max(L.softness, 0.02), 1))), outer + 1e-4);
     }
     const a = scene.ambient;
-    for (let i = 0; i < 3; i++) ambient[i] = (a.sky[i] + a.ground[i]) * 0.5 * (post.ambient === undefined ? 1 : post.ambient);
+    for (let i = 0; i < 3; i++) ambient[i] = (a.sky[i] + a.ground[i]) * 0.5 * (post.ambient === undefined ? 1 : post.ambient) * glowDuck(post);
   }
   function setPLights(p) {
     p.fv('u_plPos', 4, plPos); p.fv('u_plCol', 4, plCol); p.fv('u_plDir', 4, plDir); p.fv('u_plCone', 4, plCone);
