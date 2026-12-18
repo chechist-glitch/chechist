@@ -34,6 +34,12 @@ const TEXT = {
   truck: { es: ['FRESCOS DEL SUR', 'REPARTO 24H'], ja: ['フレッシュ食品', '24時間営業'] },
   ambulance: { es: 'URGENCIAS', ja: '非常' },
   hauler: { es: 'CARGA', ja: glyphs('CARGO') },
+  // the city kit's vehicles (src/art/city/vehicles.js, handed to life by the buildings session): what is drawn in
+  // FONT_TINY (taxi sign, van slogans, courier boxes) goes into the invented glyphs, the van names into Japanese
+  taxi: { es: 'TAXI', ja: glyphs('TAXI') },
+  vanNames: { es: ['HIELO POLAR', 'TRANSPORTES LUNA', 'FRÍO NORTE', 'PAN DE NOCHE', 'CERRAJERO'], ja: ['ポーラーアイス', 'ルナ エクスプレス', 'ノルテ フィッシュ', 'ナイトパン', 'カギ 修理'] },
+  vanSubs: { es: ['CUBITOS Y BARRAS', 'MUDANZAS 24H', 'PESCADO FRESCO', 'REPARTO DIARIO', 'URGENCIAS'], ja: ['CUBITOS Y BARRAS', 'MUDANZAS 24H', 'PESCADO FRESCO', 'REPARTO DIARIO', 'URGENCIAS'].map(glyphs) },
+  boxWords: { es: ['YA VOY', 'RAYO', 'PIDE', 'VUELA', 'CALDO'], ja: ['YA VOY', 'RAYO', 'PIDE', 'VUELA', 'CALDO'].map(glyphs) },
 };
 
 // (looked up by name: toGlyphs only exists once the font of the buildings session is merged into this branch)
