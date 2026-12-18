@@ -24,6 +24,13 @@
 //   凍 CONGELACIÓN  a zone frosts over: what is in it turns to ice, and the next knock bursts it into shards
 //   電 PULSO EM     the lights and the neons round the player go out (the city goes dark), the screens crack and
 //                   fizz; a few seconds later it all comes back, flickering
+//   (the weather:)
+//   嵐 TORMENTA     a black cloud over the sight: a downpour, and lightning strikes one thing after another in it
+//   雹 GRANIZO      hail pours on the zone under the sight: balls of ice that riddle the facades and burst
+//   颶 HURACÁN      a hurricane down the street: everything loose is swept along, awnings, signs and litter are torn
+//                   off and flung, the smoke streams away, the rain flies sideways
+// METEOR: on the street it comes from the depth (from high above the far rows, through the facade in front of the
+// street: the hole shows), inside a shop through the ceiling. Every power's blasts have its own colour (COL).
 //
 // CAMERA: every power hits the camera through game.cameraHit (trauma, zoom punch, exposure flash, a moment of slow
 // motion in real time); a game without it gets the director's kicks and our own flash and slowed loop.
@@ -228,6 +235,9 @@ export function attachPowers(engine, game, bridge, o = {}) {
   }
 
   // ---------------------------------------------------------------------------------------------- the powers
+  /** the colour of every power's blasts (its flash, fireball, flames, sparks): each one its own */
+  const COL = { stomp: [1, 0.7, 0.25], meteor: [1, 0.3, 0.08], ray: [0.3, 0.9, 1], storm: [0.55, 0.5, 1], implode: [0.75, 0.3, 1], dash: [1, 0.85, 0.5],
+    tele: [0.4, 0.7, 1], tornado: [0.5, 0.95, 0.55], freeze: [0.6, 0.9, 1], pulse: [0.4, 0.6, 1], thunder: [0.75, 0.85, 1], hail: [0.7, 0.9, 1], hurricane: [0.4, 1, 0.8] };
   const P = game.player;
   const hand = () => [P.x + (P.facing || 1) * 14, P.y + 38];
   /** a light of a power: out of the street's light look (full reach), so it stands out of the dark street */
@@ -275,7 +285,14 @@ export function attachPowers(engine, game, bridge, o = {}) {
     use() {
       const sp = S, A = target(), dir = sideOf(A);
       const T = A ? [A.x, 0, Math.max(sp.in ? sp.zMin + 8 : -60, Math.min(sp.in ? sp.front : 60, A.z))] : [P.x + dir * 240 * sp.k, 0, sp.in ? sp.z + 10 : 18];
-      const S0 = [T[0] - dir * 200 * sp.k, sp.in ? 420 : 640, T[2] - 58 * sp.k], dur = 0.62, z0 = rockLayer.z;
+      // on the street it comes FROM THE DEPTH: from high above the far rows, straight through the facade in front of
+      // it (the hole it punches shows), onto the street; inside a shop, through the ceiling
+      const deep = !sp.in;
+      const S0 = deep ? [T[0] + dir * 120, 620, T[2] + 900] : [T[0] - dir * 200 * sp.k, 420, T[2] - 58 * sp.k], dur = deep ? 1.35 : 0.62;
+      // (from the depth: first to the point where it bursts out of the facade, high up, then down onto the street)
+      const B = [T[0] + dir * 50, 300, 40];
+      if (deep) { rockLayer.z = S0[2]; pR = parallax(S0[2]); }
+      const z0 = rockLayer.z;
       const rock = rockLayer.add(rockTex, { x: S0[0] * pR, y: S0[1] * pR, dz: S0[2] - z0, scale: pR * 1.3 * (sp.in ? 0.75 : 1), caster: -1, emissive: 2.2 });
       const glow = addL({ type: 'point', x: S0[0], y: S0[1], z: S0[2] - 6, color: [1, 0.5, 0.15], intensity: 2.4, radius: 240 * sp.kr, size: 10, castShadow: true, volumetric: 0.35 });
       let t = 0, k = 0;
@@ -284,8 +301,18 @@ export function attachPowers(engine, game, bridge, o = {}) {
         update(dt) {
           t += dt;
           const a = Math.min(1, t / dur), e = a * a;
-          const x = S0[0] + (T[0] - S0[0]) * e, y = S0[1] + (T[1] + 14 - S0[1]) * e, z = S0[2] + (T[2] - S0[2]) * e;
-          rock.x = x * pR; rock.y = y * pR; rock.dz = z - z0; rock.rot += dt * 7;
+          let x, y, z;
+          if (deep && a < 0.55) { const u = a / 0.55; x = S0[0] + (B[0] - S0[0]) * u; y = S0[1] + (B[1] - S0[1]) * u; z = S0[2] + (B[2] - S0[2]) * u; }
+          else if (deep) { const u = (a - 0.55) / 0.45; x = B[0] + (T[0] - B[0]) * u; y = B[1] + (T[1] + 14 - B[1]) * u * u; z = B[2] + (T[2] - B[2]) * u; }
+          else { x = S0[0] + (T[0] - S0[0]) * e; y = S0[1] + (T[1] + 14 - S0[1]) * e; z = S0[2] + (T[2] - S0[2]) * e; }
+          if (deep) {
+            // drawn at its own depth, so the buildings hide it until it bursts through
+            rockLayer.z = z; pR = parallax(z);
+            rock.x = x * pR; rock.y = y * pR; rock.dz = 0; rock.scale = pR * 1.3;
+            // through the facade in front of the street: a big hole, its pieces thrown out at the camera
+            if (z < 70 && z > 0 && !rock._through) { rock._through = true; D.explode({ x, y, z: 40, radius: 62, energy: 260, quiet: true, crater: false }); fx.dust(x, y, 30, 12, [0.2, 0.19, 0.18], 30, 70); kick({ shake: 0.6 }); }
+          } else { rock.x = x * pR; rock.y = y * pR; rock.dz = z - z0; }
+          rock.rot += dt * 7;
           Object.assign(glow, { x, y: y + 6, z: z - 8 });
           // the burning trail: flame voxels that cool to smoke voxels (opaque, in lonchas)
           if (!busy() || k % 2 === 0) sys.flame(x + (rnd() - 0.5) * 10, y, z - 2, 1.3, [(rnd() - 0.5) * 40, 40 + rnd() * 40, (rnd() - 0.5) * 10], 0.6);
@@ -296,7 +323,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
           // the damage of a huge blast, the look of a big one (a huge fireball lit by its own lights is a white screen)
           S = sp;
           D.explode({ x: T[0], y: 6, z: T[2], radius: 150 * sp.kr, energy: 300 * sp.e, quiet: true });
-          D.explode({ x: T[0], y: 6, z: T[2], radius: 80 * sp.kr, energy: 150 * sp.e });
+          D.explode({ x: T[0], y: 6, z: T[2], radius: 80 * sp.kr, energy: 150 * sp.e, color: COL.meteor });
           D.explode({ x: T[0] - 80 * sp.k, y: 30, z: sp.front, radius: 70 * sp.kr, energy: 200 * sp.e, quiet: true });
           D.explode({ x: T[0] + 80 * sp.k, y: 30, z: sp.front, radius: 70 * sp.kr, energy: 200 * sp.e, quiet: true });
           crater(T[0], T[2], Math.round((busy() ? 10 : 28) * sp.k), 320 * sp.kr);
@@ -308,7 +335,8 @@ export function attachPowers(engine, game, bridge, o = {}) {
           fx.dust(T[0], 4, T[2], busy() ? 4 : 10, [0.16, 0.15, 0.15], 30, 120 * sp.k);
           kick({ shake: 1.5, punch: 4.5, flash: 0.45, slow: 0.4, slowFor: 0.4 });
           // the rock stays in its crater, glowing out
-          rock.y = 14 * pR; rock.dz = T[2] - z0;
+          if (deep) { rockLayer.z = T[2]; pR = parallax(T[2]); rock.x = T[0] * pR; rock.y = 14 * pR; rock.dz = 0; rock.scale = pR * 1.3; }
+          else { rock.y = 14 * pR; rock.dz = T[2] - z0; }
           let g = 0;
           effects.push({ update(d2) { g += d2; rock.emissive = 2.2 * Math.max(0, 1 - g / 8); glow.intensity = 1.2 * Math.max(0, 1 - g / 3); if (g < 8) return true; scene.removeLight(glow); return false; } });
           return false;
@@ -413,7 +441,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
         const X = hx + (P.facing || 1) * 160 * sp.k;
         let life = 0.2;
         effects.push({ update(dt) { life -= dt; bolt(X, sp.in ? sp.top : 700, X, 2, tint); return life > 0; } });
-        D.explode({ x: X, y: 4, z: sp.z + 6, radius: 50 * sp.kr, energy: 120 * sp.e });
+        D.explode({ x: X, y: 4, z: sp.z + 6, radius: 50 * sp.kr, energy: 120 * sp.e, color: COL.storm });
       }
     },
   };
@@ -451,7 +479,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
           scene.removeLight(light);
           S = sp;
           D.explode({ x: C[0], y: C[1] - 30, z: C[2], radius: 150 * sp.kr, energy: 260 * sp.e, quiet: true });
-          D.explode({ x: C[0], y: C[1] - 30, z: C[2], radius: 85 * sp.kr, energy: 160 * sp.e });
+          D.explode({ x: C[0], y: C[1] - 30, z: C[2], radius: 85 * sp.kr, energy: 160 * sp.e, color: COL.implode });
           phys.blast(C[0], C[1], C[2], 420 * sp.k, 1600 * sp.e);
           fx.zap(C[0], C[1], C[2], [0.7, 0.4, 1], 2.5);
           kick({ shake: 1.4, punch: 4, flash: 0.6, slow: 0.3, slowFor: 0.4 });
@@ -488,7 +516,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
           }
           if (t < dur) return true;
           P.control = true; P.vx = dir * 120;
-          D.explode({ x: P.x + dir * 30, y: 30, z: sp.z + 6, radius: 70 * sp.kr, energy: 160 * sp.e });
+          D.explode({ x: P.x + dir * 30, y: 30, z: sp.z + 6, radius: 70 * sp.kr, energy: 160 * sp.e, color: COL.dash });
           kick({ shake: 0.9, punch: 2.5, flash: 0.35, slow: 0.4, slowFor: 0.25 });
           return false;
         },
@@ -700,7 +728,120 @@ export function attachPowers(engine, game, bridge, o = {}) {
     },
   };
 
-  const list = [stomp, meteor, ray, storm, implode, dash, tele, tornado, freeze, pulse];
+  // ---------------------------------------------------------------------------------------------- the weather
+  const thunder = {
+    key: 11, id: 'tormenta-local', glyph: '嵐', name: 'TORMENTA', cool: 4, desc: 'Una nube negra sobre la mira: aguacero y rayos.',
+    use() {
+      const sp = S, T = target(), dir = sideOf(T);
+      const C = T ? [T.x, sp.in ? sp.z + 20 : Math.max(-20, Math.min(40, T.z))] : [P.x + dir * 260 * sp.k, sp.in ? sp.z + 20 : 20];
+      const top = sp.in ? sp.top - 6 : 430, dur = 6.5, R = 170 * sp.k + 40, rain = scene.rain, r0 = rain ? rain.intensity || 0 : 0;
+      let t = 0, next = 0.5, puff = 0;
+      kick({ flash: -0.3, shake: 0.2 });
+      effects.push({
+        update(dt) {
+          t += dt; S = sp;
+          const k = Math.min(1, t / 0.8) * Math.min(1, Math.max(0, (dur - t) / 1));
+          if (rain) rain.intensity = r0 + (Math.max(r0, 1.2) - r0) * k;
+          // the cloud: dark billows churning up high (particles: they leave no lasting veil)
+          if ((puff += dt) > 0.18) {
+            puff = 0;
+            if (!busy()) for (let n = 0; n < 3; n++) scene.spawn({ x: C[0] + (rnd() - 0.5) * R * 1.4, y: top - rnd() * 50, z: C[1] - 4, vx: (rnd() - 0.5) * 30, vy: (rnd() - 0.5) * 8, life: 1.6, size: [30, 80], color: [0.05, 0.05, 0.07], alpha: [0.7 * k, 0], gravity: 0, drag: 1, turbulence: 20, shape: 'soft', lit: true, blend: 'alpha' });
+          }
+          // the strikes: one thing after another under the cloud
+          if (t > next && k > 0.4) {
+            next = t + 0.35 + 0.45 * rnd();
+            const q = nearest(near(C[0] + (rnd() - 0.5) * R, 60, R * 0.7, null).filter((u) => !u._launched && u.kind !== 'cable'), C[0] + (rnd() - 0.5) * R, 120);
+            const c = q ? center(q) : [C[0] + (rnd() - 0.5) * R, 4, C[1]];
+            const hx = c[0], hy = q ? Math.min(c[1] + (q.Y1 - q.Y0) * 0.3, q.Y1) : 4;
+            let life = 0.14;
+            effects.push({ update(d2) { life -= d2; bolt(hx + (rnd() - 0.5) * 40, top, hx, hy, [0.8, 0.85, 1.3]); return life > 0; } });
+            fx.glowLight(hx, Math.max(hy, 40), c[2] - 20, [0.7, 0.8, 1.2], 6, 420 * sp.kr, 0.12);
+            D.explode({ x: hx, y: hy, z: c[2], radius: 28 * sp.kr + 6, energy: 130 * sp.e, color: COL.thunder });
+            if (q) D.impact({ x: hx, y: hy, z: c[2], dir: [0, -1, 0], energy: 80, target: q });
+            if (rnd() < 0.3) fx.fire(hx, Math.max(2, hy - 4), c[2], 3 + 3 * rnd(), 0.6);
+            kick({ flash: 0.35, shake: 0.35 });
+          }
+          if (t < dur) return true;
+          if (rain) rain.intensity = r0;
+          return false;
+        },
+      });
+    },
+  };
+
+  const hail = {
+    key: 12, id: 'granizo', glyph: '雹', name: 'GRANIZO', cool: 3.5, desc: 'Granizo sobre la zona: acribilla las fachadas.',
+    use() {
+      const sp = S, T = target(), dir = sideOf(T);
+      const C = T ? [T.x, sp.in ? sp.z + 20 : Math.max(-20, Math.min(40, T.z))] : [P.x + dir * 220 * sp.k, sp.in ? sp.z + 20 : 20];
+      const W = 150 * sp.k + 30, top = sp.in ? sp.top : 460, dur = 3.2, ICE = MATERIALS.hielo.id;
+      let t = 0, acc = 0, hits = 0;
+      kick({ shake: 0.2 });
+      effects.push({
+        update(dt) {
+          t += dt; S = sp;
+          const k = Math.min(1, t / 0.4) * Math.min(1, Math.max(0, (dur - t) / 0.6));
+          // the falling hail (fast white streaks) and its balls of ice, that bounce and burst
+          if (!busy()) for (let n = 0; n < 8 * k; n++) scene.spawn({ x: C[0] + (rnd() - 0.5) * W * 2, y: top * (0.6 + 0.4 * rnd()), z: C[1] - 6 - rnd() * 20, vx: 40, vy: -900, life: 0.7,
+            size: [1.6, 1.2], color: [2.2, 2.5, 3], alpha: [1, 0.6], gravity: 300, drag: 0, turbulence: 0, shape: 'pixel', lit: false, blend: 'add' });
+          acc += dt * 26 * k;
+          while (acc >= 1) {
+            acc -= 1;
+            const w = 2 + Math.floor(rnd() * 3), px = new Uint8Array(w * w * 12);
+            for (let i = 0; i < w * w; i++) { const o = i * 12, g = 200 + 40 * rnd(); px[o] = g * 0.85; px[o + 1] = g * 0.93; px[o + 2] = g; px[o + 3] = 255; px[o + 4] = 128; px[o + 5] = 128; px[o + 6] = 220; px[o + 7] = 8; }
+            sys.queuePiece({ w, h: w, px, mat: ICE, x: C[0] + (rnd() - 0.5) * W * 2, y: top * 0.5, z: C[1] - rnd() * 30, tw: 1, brk: 60 }, 30 + (rnd() - 0.5) * 40, -650, (rnd() - 0.5) * 20, (rnd() - 0.5) * 10);
+            // and it riddles what is under it: the facades, the stalls, the awnings
+            const x = C[0] + (rnd() - 0.5) * W * 2, y = 10 + rnd() * (sp.in ? sp.top * 0.8 : 260);
+            D.impact({ x, y, z: sp.in ? sp.back - 10 : (rnd() < 0.5 ? 36 : 14), dir: [0.1, -1, 0], energy: 20, radius: 3 });
+            hits++;
+          }
+          game.director.shake(0.02 * k);
+          return t < dur;
+        },
+      });
+    },
+  };
+
+  const hurricane = {
+    key: 13, id: 'huracan', glyph: '颶', name: 'HURACÁN', cool: 4, desc: 'Viento huracanado: arrastra todo calle abajo.',
+    use() {
+      const sp = S, T = target(), dir = sideOf(T), dur = 4.5, X0 = P.x, span = 700 * sp.k + 100, rain = scene.rain, w0 = rain ? rain.wind || 0 : 0;
+      const smoke0 = sys.smoke ? sys.smoke.wind : 5;
+      let t = 0, next = 0, torn = 0;
+      kick({ shake: 0.4 });
+      effects.push({
+        update(dt) {
+          t += dt; S = sp;
+          const k = Math.min(1, t / 0.7) * Math.min(1, Math.max(0, (dur - t) / 0.8));
+          if (sys.smoke) sys.smoke.wind = smoke0 + dir * 140 * k;
+          if (rain) rain.wind = w0 + dir * 1.6 * k;
+          // everything loose is swept down the street
+          for (const i of phys.near(X0 + dir * span * 0.3, 60, sp.z + 20, span, 220)) {
+            const b = phys.body(i);
+            if (!b || b.kind === 1) continue;
+            phys.wake(i);
+            phys.vel(i, b.vx + dir * 1500 * k * dt * sp.e, b.vy + 260 * k * dt, b.vz);
+          }
+          // awnings, signs, litter, stalls are torn off and flung
+          if (t > next && torn < (busy() ? 8 : 24) && k > 0.5) {
+            next = t + 0.1;
+            const q = nearest(near(X0 + dir * (60 + rnd() * span * 0.6), 40, span * 0.4, { cloth: 1, sign: 1, prop: 1, fixture: 1 }).filter((u) => u.loose || u.kind === 'cloth' || liftable(u)), X0 + dir * 80, 40);
+            if (q) { toss(q, [dir * (500 + 300 * rnd()) * sp.e, 160 + 160 * rnd(), (rnd() - 0.5) * 40]); torn++; }
+          }
+          // the wind itself: grit and drops streaking past
+          if (!busy()) for (let n = 0; n < 10 * k; n++) scene.spawn({ x: X0 - dir * span * 0.6 + rnd() * span * 0.2 * dir, y: rnd() * 300, z: sp.z - 10 - rnd() * 40, vx: dir * (1200 + 600 * rnd()), vy: -40 + 80 * rnd(),
+            life: 0.9, size: [1.6, 1.2], color: [0.55, 0.6, 0.62], alpha: [0.7, 0], gravity: 0, drag: 0, turbulence: 20, shape: 'pixel', lit: true, blend: 'alpha' });
+          game.director.shake(0.04 * k);
+          if (t < dur) return true;
+          if (sys.smoke) sys.smoke.wind = smoke0;
+          if (rain) rain.wind = w0;
+          return false;
+        },
+      });
+    },
+  };
+
+  const list = [stomp, meteor, ray, storm, implode, dash, tele, tornado, freeze, pulse, thunder, hail, hurricane];
   let active = 0;                   // 0 = the carbine, 1..6 a power
   const cool = new Array(list.length + 1).fill(0);
 

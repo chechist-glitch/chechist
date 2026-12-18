@@ -192,18 +192,10 @@ export function attachPhysicalWeapons(engine, game, bridge) {
         M.pulled += n;
         if (n && rnd() < 0.4) fx.sparks(C.x + (rnd() - 0.5) * 200 * r, C.y + rnd() * 120 * r, C.z + 20, 3, [1.2, 1.8, 3], 120, 0.2);
       }
-      // the pieces in reach circle the hand as a ball
+      // the pieces in reach orbit the hand, slowly and by physics (src/destruct orbit: the heavy ones lag and sag)
       M.ball = phys.near(C.x, C.y, C.z, 320 * r, 90);
       const n = M.ball.length;
-      M.ball.forEach((i, k) => {
-        const b = phys.body(i);
-        if (!b) return;
-        const th = M.spin + k * 2.399, r = 26 + 22 * ((k * 0.618) % 1) + n * 0.25;
-        const tx = C.x + Math.cos(th) * r, ty = C.y + Math.sin(th) * r * 0.75, tz = C.z - 6 + Math.sin(th) * 8;
-        phys.wake(i);
-        const cl = (v) => Math.max(-900, Math.min(900, v));
-        phys.vel(i, cl((tx - b.x) * 9), cl((ty - b.y) * 9), cl((tz - b.z) * 9));
-      });
+      D.orbit(M.ball, C.x, C.y, C.z - 6, dt, { radius: 28 + n * 0.3, spin: 1.3 });
       // the field: blue sparks spiralling in, and a hum in the camera
       for (let k = 0; k < 2; k++) {
         const a = rnd() * 6.283, r = 60 + rnd() * 80;
@@ -216,7 +208,7 @@ export function attachPhysicalWeapons(engine, game, bridge) {
       M.on = false;
       const C = { x: P.x + c.facing * 6, y: P.y + HAND, z: c.z - 6 }, f = F(), room = inside();
       const ball = phys.near(C.x, C.y, C.z, 340 * R(), 90);
-      for (const i of ball) { phys.wake(i); phys.vel(i, (c.aim[0] * (950 + 250 * rnd()) + (rnd() - 0.5) * 120) * f, (c.aim[1] * 950 + 60 + (rnd() - 0.5) * 120) * f, 40 + (rnd() - 0.5) * 80); }
+      D.fling(ball, c.aim[0], c.aim[1], 1050 * f, 120);   // (src/destruct: the heavy pieces go slower and drop sooner)
       // where the ball lands it hits like a car: the point under the sight, else the first thing along the throw
       const g = c.target && c.target.hit;
       const hit = g ? { x: c.target.x, y: c.target.y, z: c.target.z, t: Math.hypot(c.target.x - C.x, c.target.y - C.y) }

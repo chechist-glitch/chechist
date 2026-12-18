@@ -175,5 +175,15 @@ export function attachDestruction(engine, game, o = {}) {
     }
   }
 
-  return { destruct, street, rooms, floors, throwGrenade, grenade: GR };
+  /**
+   * The smoke of a shot, at the muzzle (x, y, z) along dir [dx, dy] (k = how much, 1 = a shot): wisps that drift
+   * out of the barrel, rise and linger a few seconds, lit by the street, and a breath of it into the smoke of the
+   * blasts (the fluid, smoke.js) so it joins it. For the game's weapons (weapon.js).
+   */
+  function muzzleSmoke(x, y, z, dir = [1, 0], k = 1) {
+    const sys = destruct._sys, fx = sys.fx;
+    for (let i = 0; i < Math.round(2 + 2 * k); i++) fx.puff(x + dir[0] * (4 + 6 * i), y + dir[1] * (4 + 6 * i), z - 2, 2.5 + 1.5 * k);
+    if (sys.smoke) sys.smoke.emit({ x: x + dir[0] * 8, y, z, r: 6, soot: 0.5 * k, heat: 0.4 * k, up: 10, dur: 0.15 });
+  }
+  return { destruct, street, rooms, floors, throwGrenade, muzzleSmoke, grenade: GR };
 }

@@ -134,7 +134,7 @@ export function createDestruct(engine, opts = {}) {
    * A FLAME VOXEL: a little opaque stack of lonchas that glows (white-yellow cooling to dark red), rises fast and
    * shrinks; most turn into a smoke voxel when they die. v = [vx, vy, vz] (default: a lick of flame going up).
    */
-  sys.flame = (X, Y, Z, s = 1, v = null, smoke = 0.55) => phys.add({
+  sys.flame = (X, Y, Z, s = 1, v = null, smoke = 0.55, hueC = null) => phys.add({ hue: hueC,
     x: X, y: Y, z: Z, vx: v ? v[0] : (rnd() - 0.5) * 24 * s, vy: v ? v[1] : 30 + 50 * rnd() * s, vz: v ? v[2] : (rnd() - 0.5) * 10,
     a: rnd() * 6.28, va: (rnd() - 0.5) * 4, hw: 5 * s, hh: 5 * s, mat: 0, cell: sys.flameCells[Math.floor(rnd() * 4)], kind: 2,
     fuse: 0.3 + 0.4 * rnd(), grow: -0.55, texelWorld: 5 * s / 6, drag: 0, glow: 1.25 + 0.5 * rnd(), lift: 70,
@@ -967,7 +967,8 @@ export function createDestruct(engine, opts = {}) {
   /**
    * An explosion at a world point.
    * @param {{x: number, y: number, z: number, radius?: number, energy?: number, chain?: boolean, quiet?: boolean, crater?: boolean}} e
-   *        radius in world px (default 60 = 1.4 m), energy 100 = a grenade; quiet = no fireball (pure damage)
+   *        radius in world px (default 60 = 1.4 m), energy 100 = a grenade; quiet = no fireball (pure damage);
+   *        color = [r, g, b] the colour of its flash, fireball, flames and sparks (each weapon / power its own)
    */
   function explode(e) {
     const t0 = performance.now();
@@ -977,7 +978,7 @@ export function createDestruct(engine, opts = {}) {
     for (const h of sys.blastHooks) h(X, Y, Z, R);
     if (e.quiet && e.crater && sys.craters) sys.craters.blast(X, Y, Z, R, E);
     if (!e.quiet) {
-      fx.explosion(X, Y, Z, R, E); voxelSmoke(X, Y, Z, R, E); bounceLight(X, Y, Z, R, E); flashCasters(X, Z, R, 0.6);
+      fx.explosion(X, Y, Z, R, E, e.color); voxelSmoke(X, Y, Z, R, E); bounceLight(X, Y, Z, R, E); flashCasters(X, Z, R, 0.6);
       if (sys.smoke) {
         // the fireball (fuel burning into heat: it rolls up into a mushroom) and the big smoke that climbs and stays
         const k = Math.min(2.5, E / 100);
@@ -1308,6 +1309,39 @@ export function createDestruct(engine, opts = {}) {
     return cells.length;
   }
 
+  /**
+   * LOOSE PIECES ORBITING A POINT (a magnet): every body is pulled to a ring round (X, Y, Z) and carried round it,
+   * slowly, by physics - gravity still acts, so the heavier ones (density x size) lag, swing out and sag; dt seconds.
+   * o: radius (px, default 40), spin (rad / s, default 1.4), grip (how hard it holds, default 1).
+   */
+  function orbit(bodies, X, Y, Z, dt, o = {}) {
+    const R0 = o.radius || 40, w = o.spin || 1.4, grip = o.grip || 1, now = performance.now() / 1000;
+    bodies.forEach((i, k) => {
+      const b = phys.body(i);
+      if (!b || b.kind !== 0) return;
+      const m = Math.max(0.25, MATERIAL_LIST[b.mat].density * b.hw * b.hh * 0.05), lag = 1 / Math.sqrt(m);
+      const dx = b.x - X, dy = (b.y - Y) / 0.75, d = Math.hypot(dx, dy) + 1e-3;
+      const ring = R0 + 22 * ((k * 0.618) % 1) + bodies.length * 0.25;
+      const radial = (ring - d) * 2.6, tang = w * ring * (0.8 + 0.4 * ((k * 0.37) % 1));
+      const tvx = (dx / d) * radial - (dy / d) * tang, tvy = ((dy / d) * radial + (dx / d) * tang) * 0.75;
+      const tvz = (Z + Math.sin(k * 1.7 + now * w) * 10 - b.z) * 1.5;
+      const a = Math.min(1, dt * 2.4 * lag * grip);
+      phys.wake(i);
+      // most of their weight is held (the heavy sag more)
+      phys.vel(i, b.vx + (tvx - b.vx) * a, b.vy + (tvy - b.vy) * a + 412 * dt * (0.55 + 0.4 * Math.min(1, lag)), b.vz + (tvz - b.vz) * a);
+    });
+  }
+  /** Throw bodies along (dx, dy) at speed px/s: the heavier go slower and drop sooner (they weigh). */
+  function fling(bodies, dx, dy, speed, spread = 100) {
+    for (const i of bodies) {
+      const b = phys.body(i);
+      if (!b || b.kind !== 0) continue;
+      const m = Math.max(0.25, MATERIAL_LIST[b.mat].density * b.hw * b.hh * 0.05), k = 1 / (0.5 + 0.5 * Math.sqrt(m));
+      phys.wake(i);
+      phys.vel(i, dx * speed * k + (rnd() - 0.5) * spread, dy * speed * k + 40 + (rnd() - 0.5) * spread, (rnd() - 0.5) * spread * 0.6);
+    }
+  }
+
   function launch(t, v) {
     if (t._launched) return false;
     for (const q of t.group ? t.group.targets : [t]) if (q.dressPiece && !q.dressPiece.stopped) q.dressPiece.stop();
@@ -1477,7 +1511,7 @@ export function createDestruct(engine, opts = {}) {
   if (opts.autoUpdate !== false) engine.scene.onUpdate((time, dt) => update(dt));
 
   return {
-    explode, impact, cut, launch, dropRegion, tear, crush, update, register, throwGrenade, pick, prepareAll, prepareIdle,
+    explode, impact, cut, launch, dropRegion, orbit, fling, tear, crush, update, register, throwGrenade, pick, prepareAll, prepareIdle,
     on(name, fn) { (listeners[name] || (listeners[name] = [])).push(fn); return fn; },
     off(name, fn) { const l = listeners[name]; if (l) { const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1); } },
     /** live numbers: bodies (awake + asleep), pending pieces, uploads, cpuMs of the last update, explosions ... */
