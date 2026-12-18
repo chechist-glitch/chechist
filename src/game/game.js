@@ -79,6 +79,13 @@ export function createGame(engine, o = {}) {
   bus.on('shake', (e) => director.shake(+e.strength || 0));
   bus.on('explode', (e) => { if ((+e.energy || 0) >= 90) director.reveal(Math.min(1, e.energy / 150)); });   // look what you did
   bus.on('camhit', (e) => game.cameraHit(e));
+  // ACTION round the player (director: a lot happening pulls the operator's zoom out): blasts near, shakes, things
+  // breaking, plus game.activity() (the page: bodies tumbling, traffic), fading over a couple of seconds
+  let actionPulse = 0;
+  const near = (x) => (x === undefined ? 1 : Math.max(0, 1 - Math.abs(x - player.x) / 700));
+  bus.on('explode', (e) => { actionPulse += Math.min(1, (+e.energy || 100) / 120) * near(e.x); });
+  bus.on('shake', (e) => { actionPulse += 0.6 * Math.min(1, +e.strength || 0); });
+  for (const ev of ['break', 'pop', 'ignite']) bus.on(ev, (e) => { actionPulse += 0.04 * near(e && e.x); });
   let slowLeft = 0, slowScale = 1, flash = 0;
   let dofBase = null;                              // engine.post.dof before the weapon menu softened it
   // slow motion has two owners: a camera hit (a moment) and the weapon menu (while it is open); the slower wins
@@ -92,6 +99,8 @@ export function createGame(engine, o = {}) {
     aim: null,
     /** the secondary action (right mouse button) when the active entry has no alt(ctx): set by the page */
     secondary: null,
+    /** null, or () => 0..1: what moves round the player beyond the events (the page: bodies tumbling, traffic) */
+    activity: null,
     /** the ways in at height (heights.js, set by the page from the city's entrances), or null */
     heights: null,
     /** the weapon menu (wheel.js): Tab / middle button / LB held, slow motion while it is open */
@@ -137,7 +146,9 @@ export function createGame(engine, o = {}) {
       director.update(dt, t, { x: player.x, y: player.y, vx: player.vx, vy: player.vy, facing: player.facing,
         grounded: player.grounded, running: player.running, still: player.aim < 0.8 || sight ? 0 : player.still,
         aiming: player.aim < player.tune.aimHold, z: planeZ(), support: player.support,
+        action: Math.min(1, actionPulse + (game.activity ? game.activity() : 0)),
         sight: sight ? { x: aim.plane.x, y: aim.plane.y, z: aim.target.z } : null });
+      actionPulse = Math.min(1.5, actionPulse) * Math.exp(-dt / 2.5);
       director.pose(pose1);
       feel.update(dt, player, baseZ(), rooms.phase === 'street' && engine.scene.rain && engine.scene.rain.intensity > 0);
       occluders.update(dt, player, baseZ(), pose1, rooms.opening);

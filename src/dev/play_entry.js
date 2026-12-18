@@ -200,6 +200,14 @@ async function load(params, num, loader, at) {
   // the sight finds what is under it at its own depth (the nearest destructible texel along the view ray)
   game.aim.pick = (cx, cy) => destruct.destruct.pick(cx, cy);
   if (destruct.muzzleSmoke) game.weapon.smoke = destruct.muzzleSmoke;   // the carbine's barrel smoke (Destruction's)
+  // what moves round the player (the director's zoom pulls out with it): bodies tumbling, traffic going by
+  game.activity = () => {
+    const st = destruct.destruct.stats || {}, bodies = Math.min(1, (st.awake || 0) / 180);
+    const tr = game.traffic;
+    let cars = 0;
+    if (tr && tr.vehicles) for (const v of tr.vehicles) if (Math.abs((v.x || 0) - game.player.x) < 500 && Math.abs(v.speed || v.vx || 0) > 20) cars += 0.2;
+    return Math.min(1, 0.8 * bodies + Math.min(0.5, cars));
+  };
   // the ways in at height (src/game/heights.js): the city's entrances into the rooms of the upper storeys, built by the
   // destruction's floors (every piece a target); what stands in front of a room fades while the player is in it
   if (info.entrances && destruct.floors) {
