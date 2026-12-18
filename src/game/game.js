@@ -60,9 +60,11 @@ export function createGame(engine, o = {}) {
     placeholders: o.placeholders, bus, director, floor: o.roomFloor, tune: o.roomTune });
   for (const b of rooms.built) for (const p of b.room.pois || []) director.pois.push({ x: p.x, z: 38.4 + p.zRel, weight: p.weight, r: 200 });
   // the depth of the player's plane: the street / a room's walk plane, plus how far into a facade a climb takes it
-  const planeZ = () => rooms.z + (player.depth || 0);
+  // (inside a room of the upper storeys, heights.js: that room's plane)
+  const baseZ = () => (game.heights && game.heights.z !== null ? game.heights.z : rooms.z);
+  const planeZ = () => baseZ() + (player.depth || 0);
   const weapon = createWeapon(engine, { bus, getWorld: () => player.world, getZ: planeZ, tune: tune.weapon,
-    room: () => (rooms.phase === 'street' ? null : { ceiling: rooms.ceiling, front: rooms.front }) });
+    room: () => (game.heights && game.heights.room) || (rooms.phase === 'street' ? null : { ceiling: rooms.ceiling, front: rooms.front }) });
   // the player always stands out from the street: a stronger eye light (lookFree: it keeps its reach under the look's
   // shorter lights); the rims are the puppet's own (two small back lights in the colours of the neon around them)
   if (avatar.fill) { avatar.fill.lookFree = true; avatar.fill.intensity *= 1.5; avatar.fill.radius = Math.max(avatar.fill.radius || 0, 110); }
@@ -77,6 +79,13 @@ export function createGame(engine, o = {}) {
   bus.on('shake', (e) => director.shake(+e.strength || 0));
   bus.on('explode', (e) => { if ((+e.energy || 0) >= 90) director.reveal(Math.min(1, e.energy / 150)); });   // look what you did
   bus.on('camhit', (e) => game.cameraHit(e));
+  // ACTION round the player (director: a lot happening pulls the operator's zoom out): blasts near, shakes, things
+  // breaking, plus game.activity() (the page: bodies tumbling, traffic), fading over a couple of seconds
+  let actionPulse = 0;
+  const near = (x) => (x === undefined ? 1 : Math.max(0, 1 - Math.abs(x - player.x) / 700));
+  bus.on('explode', (e) => { actionPulse += Math.min(1, (+e.energy || 100) / 120) * near(e.x); });
+  bus.on('shake', (e) => { actionPulse += 0.6 * Math.min(1, +e.strength || 0); });
+  for (const ev of ['break', 'pop', 'ignite']) bus.on(ev, (e) => { actionPulse += 0.04 * near(e && e.x); });
   let slowLeft = 0, slowScale = 1, flash = 0;
   let dofBase = null;                              // engine.post.dof before the weapon menu softened it
   // slow motion has two owners: a camera hit (a moment) and the weapon menu (while it is open); the slower wins
@@ -90,6 +99,10 @@ export function createGame(engine, o = {}) {
     aim: null,
     /** the secondary action (right mouse button) when the active entry has no alt(ctx): set by the page */
     secondary: null,
+    /** null, or () => 0..1: what moves round the player beyond the events (the page: bodies tumbling, traffic) */
+    activity: null,
+    /** the ways in at height (heights.js, set by the page from the city's entrances), or null */
+    heights: null,
     /** the weapon menu (wheel.js): Tab / middle button / LB held, slow motion while it is open */
     wheel: null,
     /** depth of the plane the player is on now (rooms.z + player.depth while climbing a facade) */
@@ -117,10 +130,12 @@ export function createGame(engine, o = {}) {
       Object.assign(pose0, pose1);
       avatar.snapshot();
       input.poll(t);
-      const busy = rooms.update(dt, player, input, avatar);
+      // the ways in at height (heights.js) first; the street's shops only while not up there
+      const high = game.heights ? game.heights.update(dt, player, input) : false;
+      const busy = high || (game.heights && game.heights.active ? false : rooms.update(dt, player, input, avatar));
       if (!busy) player.update(input, dt);
       for (const a of game.abilities) a.update(dt, game);
-      avatar.z = rooms.z;
+      avatar.z = baseZ();
       avatar.update(player, t);
       game.aim.update(dt);
       const free = !busy && rooms.phase !== 'entering';
@@ -131,10 +146,12 @@ export function createGame(engine, o = {}) {
       director.update(dt, t, { x: player.x, y: player.y, vx: player.vx, vy: player.vy, facing: player.facing,
         grounded: player.grounded, running: player.running, still: player.aim < 0.8 || sight ? 0 : player.still,
         aiming: player.aim < player.tune.aimHold, z: planeZ(), support: player.support,
+        action: Math.min(1, actionPulse + (game.activity ? game.activity() : 0)),
         sight: sight ? { x: aim.plane.x, y: aim.plane.y, z: aim.target.z } : null });
+      actionPulse = Math.min(1.5, actionPulse) * Math.exp(-dt / 2.5);
       director.pose(pose1);
-      feel.update(dt, player, rooms.z, rooms.phase === 'street' && engine.scene.rain && engine.scene.rain.intensity > 0);
-      occluders.update(dt, player, rooms.z, pose1, rooms.opening);
+      feel.update(dt, player, baseZ(), rooms.phase === 'street' && engine.scene.rain && engine.scene.rain.intensity > 0);
+      occluders.update(dt, player, baseZ(), pose1, rooms.opening);
       engine.update(t, dt);
     },
     /** Draw the frame. alpha (0..1, default 1): where between the last two simulation steps it is shown. */

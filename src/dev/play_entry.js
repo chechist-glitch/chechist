@@ -51,6 +51,7 @@ import { placePiece } from '../art/city/core.js';
 import { makeCrates, makePallet } from '../art/city/props.js';
 import { attachDestruction } from '../destruct/game.js';
 import { attachPowers } from '../destruct/powers.js';
+import { createHeights } from '../game/heights.js';
 import { attachPhysicalWeapons } from '../game/physical.js';
 import { attachDress } from '../life/dress.js';
 import { installGameLife } from '../life/game.js';
@@ -202,6 +203,24 @@ async function load(params, num, loader, at) {
   // the sight finds what is under it at its own depth (the nearest destructible texel along the view ray)
   game.aim.pick = (cx, cy) => destruct.destruct.pick(cx, cy);
   if (destruct.muzzleSmoke) game.weapon.smoke = destruct.muzzleSmoke;   // the carbine's barrel smoke (Destruction's)
+  // what moves round the player (the director's zoom pulls out with it): bodies tumbling, traffic going by
+  game.activity = () => {
+    const st = destruct.destruct.stats || {}, bodies = Math.min(1, (st.awake || 0) / 180);
+    const tr = game.traffic;
+    let cars = 0;
+    if (tr && tr.vehicles) for (const v of tr.vehicles) if (Math.abs((v.x || 0) - game.player.x) < 500 && Math.abs(v.speed || v.vx || 0) > 20) cars += 0.2;
+    return Math.min(1, 0.8 * bodies + Math.min(0.5, cars));
+  };
+  // the ways in at height (src/game/heights.js): the city's entrances into the rooms of the upper storeys, built by the
+  // destruction's floors (every piece a target); what stands in front of a room fades while the player is in it
+  if (info.entrances && destruct.floors) {
+    game.heights = createHeights(game, { entrances: info.entrances, floors: info.floors || destruct.floors.floors,
+      build: (f) => { const r = destruct.floors.build(f); return r && r.r ? { walk: r.r.room.walk, sprites: r.r.sprites } : null; },
+      // (everything of the building in front of the room's plane - facade slabs, the wall leaves of the storeys'
+      // structure, balconies, air conditioners, signs on the wall - from just off the street to the room; not its cards)
+      cover: (q) => destruct.destruct.targets.filter((t) => t.zBase > 4 && t.zBase < q.z - 1 &&
+        t.X0 < q.x1 && t.X1 > q.x0 && t.Y0 < q.y1 && t.Y1 > q.y0).map((t) => t.sprite) });
+  }
   // holes: the front of a room (its cutaway wall, its door and the ground-floor wall they sit in, as destruction
   // pieces) broken through where the player stands - nothing solid across a body's width from over a low sill (14 px)
   // to over the head - lets them in and out there
