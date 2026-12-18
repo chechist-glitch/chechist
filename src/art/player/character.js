@@ -12,15 +12,17 @@
 // (one texture = the whole character batches into a single draw call per layer run).
 
 import { Cel, mat, shade } from './raster.js';
-import { poseOf, CLIPS, BONES } from './poses.js';
+import { poseOf, CLIPS, BONES, SCALE } from './poses.js';
 import { createSpriteData, setRelief, RELIEF_SCALE } from '../spritedata.js';
 import { levelNormals } from '../city/core.js';
 
 /** Draw order and depth (world px; - = nearer the camera) of the layers. */
 export const PARTS = ['backArm', 'backLeg', 'pack', 'body', 'frontLeg', 'coat', 'gun', 'frontArm'];
-export const PART_DZ = { backArm: 5, backLeg: 3, pack: 2.2, body: 0, frontLeg: -2.2, coat: -3.4, gun: -4.6, frontArm: -5.6 };
+export const PART_DZ = Object.fromEntries(Object.entries({ backArm: 5, backLeg: 3, pack: 2.2, body: 0, frontLeg: -2.2, coat: -3.4, gun: -4.6, frontArm: -5.6 }).map(([k, v]) => [k, v * SCALE]));
 /** parts that have a second version for the aiming pose */
 export const AIM_PARTS = ['backArm', 'gun', 'frontArm'];
+/** world px from the aiming shoulder to the muzzle of the aiming pose (facing right; the same in every frame) */
+export const SH_TO_MUZZLE = [30.1 * SCALE, -0.9 * SCALE];
 
 const PAL = {
   coat: mat('#4a6270', { g: 48, lv: 3 }), coatDk: mat('#33444f', { g: 40 }), coatHi: mat('#6d8a97', { g: 60 }),
@@ -223,10 +225,11 @@ function drawPack(cel, K) {
  */
 export function drawPose(P, aim = true) {
   const K = skeleton(P, false), KA = skeleton(P, true);
-  const mk = () => new Cel(96, 100, 48, 92).spin(P.spin || 0, ...(P.pivot || [0, 0]));
+  const mk = () => new Cel(80, 82, 40, 74, SCALE).spin(P.spin || 0, ...(P.pivot || [0, 0]));
   const cels = {};
   const c = (name, fn) => { if (!aim && name.endsWith('Aim')) return; const cel = mk(); fn(cel); cel.rot = null; cel.outline(0.52); cels[name] = cel; };
-  const turn = (p) => { if (!P.spin) return p; const [px, py] = P.pivot || [0, 0], a = P.spin, dx = p[0] - px, dy = p[1] - py; return [px + dx * Math.cos(a) - dy * Math.sin(a), py + dx * Math.sin(a) + dy * Math.cos(a)]; };
+  // feet space of the drawing (design px, spun) -> world px
+  const turn = (p) => { let [x, y] = p; if (P.spin) { const [px, py] = P.pivot || [0, 0], a = P.spin, dx = x - px, dy = y - py; x = px + dx * Math.cos(a) - dy * Math.sin(a); y = py + dx * Math.sin(a) + dy * Math.cos(a); } return [x * SCALE, y * SCALE]; };
   c('backArm', (cel) => drawArm(cel, K.arms.back, true));
   c('backArmAim', (cel) => drawArm(cel, KA.arms.back, true));
   c('backLeg', (cel) => drawLeg(cel, K.legs.back, true));
@@ -238,7 +241,7 @@ export function drawPose(P, aim = true) {
   c('gunAim', (cel) => drawGun(cel, KA.gun));
   c('frontArm', (cel) => drawArm(cel, K.arms.front, false));
   c('frontArmAim', (cel) => drawArm(cel, KA.arms.front, false));
-  return { cels, muzzle: turn(muzzleOf(K.gun)), muzzleAim: aim ? muzzleOf(KA.gun) : turn(muzzleOf(K.gun)), head: turn(K.head) };
+  return { cels, muzzle: turn(muzzleOf(K.gun)), muzzleAim: aim ? turn(muzzleOf(KA.gun)) : turn(muzzleOf(K.gun)), head: turn(K.head), shoulderAim: turn(KA.arms.front.sh) };
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -256,7 +259,7 @@ export function makePlayerSheet() {
   for (const clip in CLIPS) {
     for (let i = 0; i < CLIPS[clip].n; i++) {
       const d = drawPose(poseOf(clip, i), CLIPS[clip].aim !== false);
-      meta[clip + i] = { muzzle: d.muzzle, muzzleAim: d.muzzleAim, head: d.head };
+      meta[clip + i] = { muzzle: d.muzzle, muzzleAim: d.muzzleAim, head: d.head, shoulder: d.shoulderAim };
       for (const name in d.cels) {
         const cel = d.cels[name], box = cel.bbox() || { x: 0, y: 0, w: 1, h: 1 };
         list.push({ key: `${name}:${clip}${i}`, cel, box });
@@ -295,6 +298,8 @@ export function makePlayerSheet() {
   sd.meta = { kind: 'player' };
   return {
     sd, clips: CLIPS, parts: PARTS, dz: PART_DZ,
+    /** world px per design px (the character stands 58 px), the shoulder -> muzzle vector of the aiming pose */
+    scale: SCALE, shToMuzzle: SH_TO_MUZZLE,
     /** frame index of a part in frame i of a clip (aim: the aiming version where there is one) */
     frame(part, clip, i, aim) {
       const k = index[`${part}${aim && AIM_PARTS.includes(part) ? 'Aim' : ''}:${clip}${i}`];
@@ -303,5 +308,7 @@ export function makePlayerSheet() {
     /** muzzle point (feet space, facing right) */
     muzzle(clip, i, aim) { const m = meta[clip + i]; return aim ? m.muzzleAim : m.muzzle; },
     head(clip, i) { return meta[clip + i].head; },
+    /** the aiming shoulder (feet space, facing right, world px) */
+    shoulder(clip, i) { return meta[clip + i].shoulder; },
   };
 }
