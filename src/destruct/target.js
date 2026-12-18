@@ -544,6 +544,32 @@ export class Target {
     this.touch(this.cBox[b], this.cBox[b + 1], this.cBox[b + 2], this.cBox[b + 3]);
   }
 
+  /**
+   * Crack a screen at frame texel (cx, cy): a few jagged dark lines running out from the point (its picture dies
+   * along them) and the whole picture dimmed to dim (0..1).
+   */
+  crack(cx, cy, rnd, dim) {
+    this.own();
+    const A = this.sd.albedo, E = this.sd.emissive, fw = this.fw, fh = this.fh, len = Math.max(fw, fh) * 0.8;
+    for (let k = 0, n = 4 + Math.floor(rnd() * 3); k < n; k++) {
+      let a = (k / n) * Math.PI * 2 + rnd(), x = cx, y = cy;
+      for (let st = 0; st < len; st++) {
+        a += (rnd() - 0.5) * 0.8; x += Math.cos(a); y += Math.sin(a);
+        const tx = Math.round(x), ty = Math.round(y);
+        if (tx < 0 || ty < 0 || tx >= fw || ty >= fh) break;
+        const i = this.sheetIndex(tx, ty);
+        if (!A[i + 3]) break;
+        A[i] = A[i] * 0.2 + 12; A[i + 1] = A[i + 1] * 0.2 + 12; A[i + 2] = A[i + 2] * 0.2 + 14;
+        E[i] = 0; E[i + 1] = 0; E[i + 2] = 0;
+      }
+    }
+    if (dim < 1) for (let ty = 0; ty < fh; ty++) {
+      let i = this.sheetIndex(0, ty);
+      for (let tx = 0; tx < fw; tx++, i += 4) { E[i] *= dim; E[i + 1] *= dim; E[i + 2] *= dim; }
+    }
+    this.touch(0, 0, fw - 1, fh - 1);
+  }
+
   /** Darken the texels around (cx, cy) (scorch of a blast): f = strength 0..1 at the centre, r in texels. */
   scorch(cx, cy, r, f) {
     this.own();

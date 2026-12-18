@@ -22,7 +22,9 @@
 // AIM: use(i, ctx) - when ctx.target ({ x, y, z }: the world point under the mouse) is given, a power acts there (the
 // meteor falls on it, the implosion opens on it, the beam points at it and follows it while the trigger is held -
 // aim(ctx) each step -, the storm starts at the neon nearest it, the stomp sends its wave that way, the dash goes that
-// way); without ctx, as before. Not inside a shop (game.rooms.phase other than 'street').
+// way); without ctx, as before.
+// INSIDE A SHOP they act in the room (space()): on its walk plane, against its back wall, among its things, with
+// their reach and force scaled down to it; their light, bars and rock are drawn at the room's depth.
 // ARSENAL: the gameplay session wraps the powers into its arsenal itself (attachPowers(..., { keys: false, hud: false })
 // and powers.select / powers.use: keep that API). With o.arsenal = true they register themselves in game.arsenal.
 // BUDGET: the destruction keeps its own (cell work, pieces, chunks, lights per frame); above ~1000 bodies or ~2200
@@ -96,7 +98,8 @@ export function attachPowers(engine, game, bridge, o = {}) {
   bar.frames = [{ x: 0, y: 0, w: 32, h: 7, ax: 0, ay: 3.5 }];
   const barTex = engine.createTexture(bar);
   // (on the walk plane: in focus with the player - a forward layer would be blurred into bokeh)
-  const fxLayer = scene.addLayer({ name: 'poderes', z: 0, lit: false }), pF = parallax(fxLayer.z);
+  const fxLayer = scene.addLayer({ name: 'poderes', z: 0, lit: false });
+  let pF = parallax(fxLayer.z);
   const bars = [];
   for (let i = 0; i < 160; i++) bars.push(fxLayer.add(barTex, { blend: 'add', visible: false, emissive: 3, dz: 0 }));
   let barN = 0;
@@ -146,7 +149,8 @@ export function attachPowers(engine, game, bridge, o = {}) {
     rockSD.relief = { scale: 0.25, max: 6 };
   }
   const rockTex = engine.createTexture(rockSD);
-  const rockLayer = scene.addLayer({ name: 'meteorito', z: 0, lit: true }), pR = parallax(rockLayer.z);
+  const rockLayer = scene.addLayer({ name: 'meteorito', z: 0, lit: true });
+  let pR = parallax(rockLayer.z);
 
   // ---------------------------------------------------------------------------------------------- helpers
   const effects = [];               // { update(dt) -> false when done }
@@ -186,11 +190,29 @@ export function attachPowers(engine, game, bridge, o = {}) {
       later(delay + 0.18, () => { l.enabled = false; });
     }
   }
-  /** the targets still standing whose box is within r of (X, Y) and kind in `kinds` */
-  function near(X, Y, r, kinds, zMax = 60) {
+  /**
+   * Where a power acts: the street (its plane z 0, the shop fronts behind it), or the room the player is in (its
+   * walk plane, its back wall, its things; reach k, blast radius kr and force e scaled to it). The effect layers
+   * are moved to that depth.
+   */
+  let S = null;
+  function space() {
+    const R = game.rooms, b = R && R.phase && R.phase !== 'street' ? R.current : null;
+    S = !b ? { in: false, id: null, z: 0, front: 30, back: 34, top: 420, k: 1, kr: 1, e: 1, zMin: -1e9, zMax: 60, x0: -1e9, x1: 1e9 }
+      : (() => {
+        const w = b.room.walk || {}, z = R.z || 38.4 + (w.zRel || 60), back = b.z1 - 6;
+        return { in: true, id: b.slot.id, z, front: back - 8, back, top: 110 * ((b.room.info && b.room.info.storeys) || 1), k: 0.45, kr: 0.7, e: 0.6,
+          zMin: b.z0 + 4, zMax: b.z1, x0: w.x0 === undefined ? b.slot.x0 : w.x0, x1: w.x1 === undefined ? b.slot.x1 : w.x1 };
+      })();
+    if (fxLayer.z !== S.z) { fxLayer.z = S.z; pF = parallax(S.z); }
+    if (rockLayer.z !== S.z) { rockLayer.z = S.z; pR = parallax(S.z); }
+    return S;
+  }
+  /** the targets still standing whose box is within r of (X, Y) and kind in `kinds` (in the room, when inside) */
+  function near(X, Y, r, kinds, zMax = S ? S.zMax : 60) {
     const out = [];
     for (const t of D.targets) {
-      if (t._launched || (kinds && !kinds[t.kind]) || t.zFront > zMax) continue;
+      if (t._launched || (kinds && !kinds[t.kind]) || t.zFront > zMax || (S && S.in ? t.room !== S.id : t.room)) continue;
       const dx = Math.max(t.X0 - X, 0, X - t.X1), dy = Math.max(t.Y0 - Y, 0, Y - t.Y1);
       if (dx * dx + dy * dy <= r * r) out.push(t);
     }
@@ -209,29 +231,31 @@ export function attachPowers(engine, game, bridge, o = {}) {
   const stomp = {
     key: 1, glyph: '震', name: 'PISOTÓN', cool: 1.0,
     use() {
-      const X = P.x, R = 320, T = target(), aimSide = T ? sideOf(T) : 0;
+      const X = P.x, R = 320 * S.k, T = target(), aimSide = T ? sideOf(T) : 0;
       kick({ shake: 1.2, punch: 3.5, flash: 0.35, slow: 0.3, slowFor: 0.35 });
-      fx.glowLight(X, 10, 0, [1, 0.78, 0.55], 3.2, 340, 0.45);
-      fx.sparks(X, 2, 0, 40, [4, 2.4, 1], 260, 0.4);
+      fx.glowLight(X, 10, S.z, [1, 0.78, 0.55], 3.2, 340 * S.k, 0.45);
+      fx.sparks(X, 2, S.z, 40, [4, 2.4, 1], 260 * S.kr, 0.4);
       // the shock ring runs out both ways: at the feet (hard), at the shop fronts (windows) and up the walls (panes)
       // (aimed: twice as far towards the aim, a short ring the other way)
+      const sp = S;
       for (let k = 0; k <= (aimSide ? 10 : 6); k++) later(k * 0.055, () => {
-        const d = k * 46, E = Math.max(60, 170 - k * 12);
+        const d = k * 46 * sp.k, E = Math.max(60, 170 - k * 12) * sp.e;
         for (const s of k ? [-1, 1] : [0]) {
           if (aimSide && k > 3 && s !== aimSide) continue;
           const x = X + s * d;
-          D.explode({ x, y: 4, z: 2, radius: 42, energy: E, quiet: true });
-          D.explode({ x, y: 40, z: 30, radius: 38, energy: E * 0.7, quiet: true });
-          D.explode({ x, y: 130, z: 34, radius: 46, energy: 14, quiet: true });
-          if (!busy()) fx.dust(x, 2, 0, 3, [0.17, 0.16, 0.16], 20, 24);
+          if (x < sp.x0 || x > sp.x1) continue;
+          D.explode({ x, y: 4, z: sp.z + 2, radius: 42 * sp.kr, energy: E, quiet: true });
+          D.explode({ x, y: 40, z: sp.front, radius: 38 * sp.kr, energy: E * 0.7, quiet: true });
+          D.explode({ x, y: sp.in ? 70 : 130, z: sp.back, radius: 46 * sp.kr, energy: 14, quiet: true });
+          if (!busy()) fx.dust(x, 2, sp.z, 3, [0.17, 0.16, 0.16], 20, 24);
         }
       });
-      phys.blast(X, -10, 10, R + 80, 1100);
+      phys.blast(X, -10, S.z + 10, R + 80 * S.k, 1100 * S.e);
       // cars, stalls, bins ... are thrown up, nearest first and higher
-      const lift = near(X, 0, R, LIFT).filter((t) => t.Y0 < 24 && t.fw * t.fh < 60000 && liftable(t)).sort((a, b) => Math.abs(center(a)[0] - X) - Math.abs(center(b)[0] - X));
+      const lift = near(X, 0, R, LIFT).filter((t) => t.Y0 < 24 && t.fw * t.fh < 60000 && (t.loose || liftable(t))).sort((a, b) => Math.abs(center(a)[0] - X) - Math.abs(center(b)[0] - X));
       for (const t of lift.slice(0, busy() ? 4 : 14)) {
         const dx = center(t)[0] - X, k = 1 - Math.min(1, Math.abs(dx) / R);
-        toss(t, [Math.sign(dx || 1) * (60 + 160 * k), 220 + 420 * k, -60 * k], Math.abs(dx) / 46 * 0.055);
+        toss(t, [Math.sign(dx || 1) * (60 + 160 * k) * S.e, (220 + 420 * k) * S.e, -60 * k * S.e], Math.abs(dx) / (46 * S.k) * 0.055);
       }
     },
   };
@@ -239,18 +263,19 @@ export function attachPowers(engine, game, bridge, o = {}) {
   const meteor = {
     key: 2, glyph: '隕', name: 'METEORITO', cool: 1.6,
     use() {
-      const A = target(), dir = sideOf(A), T = A ? [A.x, 0, Math.max(-60, Math.min(60, A.z))] : [P.x + dir * 240, 0, 18];
-      const S = [T[0] - dir * 200, 640, T[2] - 58], dur = 0.62;
-      const rock = rockLayer.add(rockTex, { x: S[0] * pR, y: S[1] * pR, dz: S[2], scale: pR * 1.3, caster: -1, emissive: 2.2 });
-      const glow = scene.addLight({ type: 'point', x: S[0], y: S[1], z: S[2] - 6, color: [1, 0.5, 0.15], intensity: 2.4, radius: 240, size: 10, castShadow: true, volumetric: 0.35 });
+      const sp = S, A = target(), dir = sideOf(A);
+      const T = A ? [A.x, 0, Math.max(sp.in ? sp.zMin + 8 : -60, Math.min(sp.in ? sp.front : 60, A.z))] : [P.x + dir * 240 * sp.k, 0, sp.in ? sp.z + 10 : 18];
+      const S0 = [T[0] - dir * 200 * sp.k, sp.in ? 420 : 640, T[2] - 58 * sp.k], dur = 0.62, z0 = rockLayer.z;
+      const rock = rockLayer.add(rockTex, { x: S0[0] * pR, y: S0[1] * pR, dz: S0[2] - z0, scale: pR * 1.3 * (sp.in ? 0.75 : 1), caster: -1, emissive: 2.2 });
+      const glow = scene.addLight({ type: 'point', x: S0[0], y: S0[1], z: S0[2] - 6, color: [1, 0.5, 0.15], intensity: 2.4, radius: 240 * sp.kr, size: 10, castShadow: true, volumetric: 0.35 });
       let t = 0, k = 0;
       kick({ shake: 0.2 });
       effects.push({
         update(dt) {
           t += dt;
           const a = Math.min(1, t / dur), e = a * a;
-          const x = S[0] + (T[0] - S[0]) * e, y = S[1] + (T[1] + 14 - S[1]) * e, z = S[2] + (T[2] - S[2]) * e;
-          rock.x = x * pR; rock.y = y * pR; rock.dz = z; rock.rot += dt * 7;
+          const x = S0[0] + (T[0] - S0[0]) * e, y = S0[1] + (T[1] + 14 - S0[1]) * e, z = S0[2] + (T[2] - S0[2]) * e;
+          rock.x = x * pR; rock.y = y * pR; rock.dz = z - z0; rock.rot += dt * 7;
           Object.assign(glow, { x, y: y + 6, z: z - 8 });
           // the burning trail: flame voxels that cool to smoke voxels (opaque, in lonchas)
           if (!busy() || k % 2 === 0) sys.flame(x + (rnd() - 0.5) * 10, y, z - 2, 1.3, [(rnd() - 0.5) * 40, 40 + rnd() * 40, (rnd() - 0.5) * 10], 0.6);
@@ -259,20 +284,21 @@ export function attachPowers(engine, game, bridge, o = {}) {
           if (a < 1) return true;
           // impact
           // the damage of a huge blast, the look of a big one (a huge fireball lit by its own lights is a white screen)
-          D.explode({ x: T[0], y: 6, z: T[2], radius: 150, energy: 300, quiet: true });
-          D.explode({ x: T[0], y: 6, z: T[2], radius: 80, energy: 150 });
-          D.explode({ x: T[0] - 80, y: 30, z: 32, radius: 70, energy: 200, quiet: true });
-          D.explode({ x: T[0] + 80, y: 30, z: 32, radius: 70, energy: 200, quiet: true });
-          crater(T[0], T[2], busy() ? 10 : 28, 320);
-          for (const q of near(T[0], 0, 220, LIFT).filter(liftable).slice(0, busy() ? 3 : 10)) {
-            const c = center(q), dx = c[0] - T[0], kk = 1 - Math.min(1, Math.abs(dx) / 220);
-            toss(q, [Math.sign(dx || 1) * (120 + 200 * kk), 240 + 360 * kk, (c[2] - T[2]) * 2]);
+          S = sp;
+          D.explode({ x: T[0], y: 6, z: T[2], radius: 150 * sp.kr, energy: 300 * sp.e, quiet: true });
+          D.explode({ x: T[0], y: 6, z: T[2], radius: 80 * sp.kr, energy: 150 * sp.e });
+          D.explode({ x: T[0] - 80 * sp.k, y: 30, z: sp.front, radius: 70 * sp.kr, energy: 200 * sp.e, quiet: true });
+          D.explode({ x: T[0] + 80 * sp.k, y: 30, z: sp.front, radius: 70 * sp.kr, energy: 200 * sp.e, quiet: true });
+          crater(T[0], T[2], Math.round((busy() ? 10 : 28) * sp.k), 320 * sp.kr);
+          for (const q of near(T[0], 0, 220 * sp.k, LIFT).filter((t) => t.loose || liftable(t)).slice(0, busy() ? 3 : 10)) {
+            const c = center(q), dx = c[0] - T[0], kk = 1 - Math.min(1, Math.abs(dx) / (220 * sp.k));
+            toss(q, [Math.sign(dx || 1) * (120 + 200 * kk) * sp.e, (240 + 360 * kk) * sp.e, (c[2] - T[2]) * 2]);
           }
-          for (let i = 0; i < 2; i++) fx.fire(T[0] + (rnd() - 0.5) * 120, 2, T[2] + (rnd() - 0.5) * 30, 6 + rnd() * 6, 0.8 + rnd() * 0.6);
-          fx.dust(T[0], 4, T[2], busy() ? 4 : 10, [0.16, 0.15, 0.15], 30, 120);
+          for (let i = 0; i < 2; i++) fx.fire(T[0] + (rnd() - 0.5) * 120 * sp.k, 2, T[2] + (rnd() - 0.5) * 30 * sp.k, 6 + rnd() * 6, (0.8 + rnd() * 0.6) * sp.kr);
+          fx.dust(T[0], 4, T[2], busy() ? 4 : 10, [0.16, 0.15, 0.15], 30, 120 * sp.k);
           kick({ shake: 1.5, punch: 4.5, flash: 0.45, slow: 0.4, slowFor: 0.4 });
           // the rock stays in its crater, glowing out
-          rock.y = 14 * pR; rock.dz = T[2];
+          rock.y = 14 * pR; rock.dz = T[2] - z0;
           let g = 0;
           effects.push({ update(d2) { g += d2; rock.emissive = 2.2 * Math.max(0, 1 - g / 8); glow.intensity = 1.2 * Math.max(0, 1 - g / 3); if (g < 8) return true; scene.removeLight(glow); return false; } });
           return false;
@@ -284,8 +310,8 @@ export function attachPowers(engine, game, bridge, o = {}) {
   const ray = {
     key: 3, glyph: '断', name: 'RAYO', cool: 1.7,
     use() {
-      const dir = P.facing || 1, dur = 1.35, L = 560;
-      const light = scene.addLight({ type: 'point', x: P.x, y: 60, z: -6, color: [0.5, 0.85, 1], intensity: 3, radius: 300, size: 8, castShadow: false, volumetric: 0.8 });
+      const sp = S, dir = P.facing || 1, dur = 1.35, L = 560 * (sp.in ? 0.6 : 1);
+      const light = scene.addLight({ type: 'point', x: P.x, y: 60, z: sp.z - 6, color: [0.5, 0.85, 1], intensity: 3, radius: 300 * sp.kr, size: 8, castShadow: false, volumetric: 0.8 });
       let t = 0, n = 0;
       kick({ punch: 1, flash: 0.2 });
       P.aim = 0;
@@ -307,8 +333,9 @@ export function attachPowers(engine, game, bridge, o = {}) {
           beam(x0, y0, x1, y1, 1.4 + 0.3 * Math.sin(t * 60));
           Object.assign(light, { x: (x0 + x1) / 2, y: (y0 + y1) / 2, intensity: 2.6 + Math.sin(t * 50) * 0.6 });
           // it slices everything on the line, facades included; what it cuts loose comes down
-          if (n++ % 2 === 0) D.cut({ x0: x0 + dir * 8, y0, x1, y1, z: 24, depth: 40, width: 2.6, energy: 1, lazy: true });
-          if (!busy() && n % 3 === 0) { const u = 0.2 + 0.8 * rnd(); fx.sparks(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, 20, 4, [1.5, 3.2, 4.5], 160, 0.6); }
+          if (n++ % 2 === 0) D.cut(sp.in ? { x0: x0 + dir * 8, y0, x1, y1, z: (sp.z + sp.back) / 2, depth: sp.back - sp.z + 24, width: 2.6, energy: 1, lazy: true }
+            : { x0: x0 + dir * 8, y0, x1, y1, z: 24, depth: 40, width: 2.6, energy: 1, lazy: true });
+          if (!busy() && n % 3 === 0) { const u = 0.2 + 0.8 * rnd(); fx.sparks(x0 + (x1 - x0) * u, y0 + (y1 - y0) * u, sp.z + 20, 4, [1.5, 3.2, 4.5], 160, 0.6); }
           game.director.shake(0.06);
           if (t < dur) return true;
           scene.removeLight(light);
@@ -323,8 +350,10 @@ export function attachPowers(engine, game, bridge, o = {}) {
     use() {
       const [hx, hy] = hand();
       // the signs: a chain from the hand, each link to the nearest one left (within reach)
-      const signs = D.targets.filter((t) => (t.kind === 'sign' || t.kind === 'screen') && !t.popped && !(t.group && t.group.popped)
-        && Math.abs(center(t)[0] - hx) < 700 && center(t)[1] < 420);
+      const sp = S;
+      const signs = D.targets.filter((t) => (sp.in ? t.room === sp.id && t.loose && (t.loose.screen || t.loose.swing) && !t._launched
+        : (t.kind === 'sign' || t.kind === 'screen') && !t.room) && !t.popped && !(t.group && t.group.popped)
+        && Math.abs(center(t)[0] - hx) < 700 * sp.k && center(t)[1] < sp.top);
       const chain = [];
       let at = [hx, hy];
       const T = target();
@@ -340,7 +369,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
       while (chain.length < 10 && signs.length) {
         let bi = -1, bd = 1e9;
         for (let i = 0; i < signs.length; i++) { const c = center(signs[i]), d = Math.hypot(c[0] - at[0], c[1] - at[1]); if (d < bd) { bd = d; bi = i; } }
-        if (bd > 380) break;
+        if (bd > 380 * sp.k) break;
         const t = signs.splice(bi, 1)[0];
         // skip the other slabs of the same sign
         for (let i = signs.length - 1; i >= 0; i--) if (t.group && signs[i].group === t.group) signs.splice(i, 1);
@@ -363,18 +392,18 @@ export function attachPowers(engine, game, bridge, o = {}) {
           for (let q = 0; q < t.nc; q++) if (t.cAlive[q] && (t.cMat[q] === MATERIALS.neon.id || t.cMat[q] === MATERIALS.pantalla.id)) { cell = q; break; }
           const w = cell >= 0 ? t.cellWorld(cell, { x: 0, y: 0, z: 0 }) : { x: c[0], y: c[1], z: c[2] };
           D.impact({ x: w.x, y: w.y, z: w.z, dir: [0, 0, 1], energy: 90, radius: 14, target: t });
-          blackout(c[0], c[1], 150, 0.05);
+          blackout(c[0], c[1], 150 * sp.k, 0.05);
           kick({ flash: 0.35, shake: 0.35 });
         });
       });
       // the street goes dark around the player after the last link
-      later(chain.length * 0.09 + 0.1, () => { blackout(hx, hy, 420, 0); kick({ flash: -0.3 }); });
+      later(chain.length * 0.09 + 0.1, () => { blackout(hx, hy, 420 * sp.k, 0); kick({ flash: -0.3 }); });
       if (!chain.length) {
         // nothing to jump to: it strikes the street ahead
-        const X = hx + (P.facing || 1) * 160;
+        const X = hx + (P.facing || 1) * 160 * sp.k;
         let life = 0.2;
-        effects.push({ update(dt) { life -= dt; bolt(X, 700, X, 2, tint); return life > 0; } });
-        D.explode({ x: X, y: 4, z: 6, radius: 50, energy: 120 });
+        effects.push({ update(dt) { life -= dt; bolt(X, sp.in ? sp.top : 700, X, 2, tint); return life > 0; } });
+        D.explode({ x: X, y: 4, z: sp.z + 6, radius: 50 * sp.kr, energy: 120 * sp.e });
       }
     },
   };
@@ -382,36 +411,38 @@ export function attachPowers(engine, game, bridge, o = {}) {
   const implode = {
     key: 5, glyph: '縮', name: 'IMPLOSIÓN', cool: 2.6,
     use() {
-      const A = target(), dir = sideOf(A), C = A ? [A.x, Math.max(30, A.y), Math.max(-50, Math.min(60, A.z))] : [P.x + dir * 210, 70, 16], dur = 1.15;
-      const light = scene.addLight({ type: 'point', x: C[0], y: C[1], z: C[2] - 10, color: [0.6, 0.35, 1], intensity: 0.5, radius: 260, size: 6, castShadow: true, volumetric: 1.2 });
-      const prey = near(C[0], C[1], 320, { prop: 1, sign: 1, screen: 1, fixture: 1, vehicle: 1, explosive: 1, cloth: 1 })
-        .filter((t) => t.fw * t.fh < 80000 && liftable(t)).sort((a, b) => Math.hypot(center(a)[0] - C[0], center(a)[1] - C[1]) - Math.hypot(center(b)[0] - C[0], center(b)[1] - C[1]));
+      const sp = S, A = target(), dir = sideOf(A);
+      const C = A ? [A.x, Math.max(30, A.y), Math.max(sp.in ? sp.zMin + 8 : -50, Math.min(sp.in ? sp.front : 60, A.z))] : [P.x + dir * 210 * sp.k, sp.in ? 50 : 70, sp.in ? sp.z + 10 : 16], dur = 1.15;
+      const light = scene.addLight({ type: 'point', x: C[0], y: C[1], z: C[2] - 10, color: [0.6, 0.35, 1], intensity: 0.5, radius: 260 * sp.kr, size: 6, castShadow: true, volumetric: 1.2 });
+      const prey = near(C[0], C[1], 320 * sp.k, { prop: 1, sign: 1, screen: 1, fixture: 1, vehicle: 1, explosive: 1, cloth: 1 })
+        .filter((t) => t.fw * t.fh < 80000 && (t.loose || liftable(t))).sort((a, b) => Math.hypot(center(a)[0] - C[0], center(a)[1] - C[1]) - Math.hypot(center(b)[0] - C[0], center(b)[1] - C[1]));
       let t = 0, next = 0.1, taken = 0;
       kick({ flash: -0.25, punch: -1.2 });
       effects.push({
         update(dt) {
           t += dt;
-          phys.pull(C[0], C[1], C[2], 340, 2600, dt);
+          phys.pull(C[0], C[1], C[2], 340 * sp.k, 2600 * sp.e, dt);
           light.intensity = 0.5 + 4 * t / dur;
           game.director.shake(0.04);
           // it tears things off and swallows them
-          if (t >= next && prey.length && taken < (busy() ? 3 : 10)) {
+          if (t >= next && prey.length && taken < (busy() ? 3 : sp.in ? 16 : 10)) {
             next += 0.1;
             const q = prey.shift(), c = center(q), dx = C[0] - c[0], dy = C[1] - c[1], dz = C[2] - c[2], d = Math.hypot(dx, dy, dz) + 1;
             toss(q, [dx / d * 260, dy / d * 260 + 160, dz / d * 200]); taken++;
           }
           // the swirl: dark smoke and violet sparks falling in
           if (!busy()) for (let i = 0; i < 4; i++) {
-            const a = rnd() * Math.PI * 2, r = 120 + 140 * rnd(), x = C[0] + Math.cos(a) * r, y = C[1] + Math.sin(a) * r * 0.6;
-            const sp = 2.2 * r;
-            scene.spawn({ x, y, z: C[2] - 4, vx: (C[0] - x) / r * sp - Math.sin(a) * 60, vy: (C[1] - y) / r * sp + Math.cos(a) * 60, life: 0.45, size: [10, 3], color: [0.1, 0.06, 0.14], alpha: [0.8, 0], gravity: 0, drag: 0, turbulence: 10, shape: 'soft', lit: true, blend: 'alpha' });
-            scene.spawn({ x, y, z: C[2] - 6, vx: (C[0] - x) / r * sp, vy: (C[1] - y) / r * sp, life: 0.45, size: [1.6, 0.6], color: [2.4, 1.2, 4.0], alpha: [1, 0], gravity: 0, drag: 0, turbulence: 0, shape: 'pixel', lit: false, blend: 'add' });
+            const a = rnd() * Math.PI * 2, r = (120 + 140 * rnd()) * sp.k, x = C[0] + Math.cos(a) * r, y = C[1] + Math.sin(a) * r * 0.6;
+            const spd = 2.2 * r;
+            scene.spawn({ x, y, z: C[2] - 4, vx: (C[0] - x) / r * spd - Math.sin(a) * 60, vy: (C[1] - y) / r * spd + Math.cos(a) * 60, life: 0.45, size: [10, 3], color: [0.1, 0.06, 0.14], alpha: [0.8, 0], gravity: 0, drag: 0, turbulence: 10, shape: 'soft', lit: true, blend: 'alpha' });
+            scene.spawn({ x, y, z: C[2] - 6, vx: (C[0] - x) / r * spd, vy: (C[1] - y) / r * spd, life: 0.45, size: [1.6, 0.6], color: [2.4, 1.2, 4.0], alpha: [1, 0], gravity: 0, drag: 0, turbulence: 0, shape: 'pixel', lit: false, blend: 'add' });
           }
           if (t < dur) return true;
           scene.removeLight(light);
-          D.explode({ x: C[0], y: C[1] - 30, z: C[2], radius: 150, energy: 260, quiet: true });
-          D.explode({ x: C[0], y: C[1] - 30, z: C[2], radius: 85, energy: 160 });
-          phys.blast(C[0], C[1], C[2], 420, 1600);
+          S = sp;
+          D.explode({ x: C[0], y: C[1] - 30, z: C[2], radius: 150 * sp.kr, energy: 260 * sp.e, quiet: true });
+          D.explode({ x: C[0], y: C[1] - 30, z: C[2], radius: 85 * sp.kr, energy: 160 * sp.e });
+          phys.blast(C[0], C[1], C[2], 420 * sp.k, 1600 * sp.e);
           fx.zap(C[0], C[1], C[2], [0.7, 0.4, 1], 2.5);
           kick({ shake: 1.4, punch: 4, flash: 0.6, slow: 0.3, slowFor: 0.4 });
           return false;
@@ -423,7 +454,7 @@ export function attachPowers(engine, game, bridge, o = {}) {
   const dash = {
     key: 6, glyph: '突', name: 'EMBESTIDA', cool: 1.0,
     use() {
-      const dir = sideOf(target()), dur = 0.42, speed = 1250, W = game.player.world;
+      const sp = S, dir = sideOf(target()), dur = sp.in ? 0.3 : 0.42, speed = 1250 * (sp.in ? 0.7 : 1), W = game.player.world;
       P.facing = dir;
       let t = 0, ran = 0, lastHit = -1e9;
       P.control = false;
@@ -435,18 +466,19 @@ export function attachPowers(engine, game, bridge, o = {}) {
           P.x = Math.max(W.x0 + 12, Math.min(W.x1 - 12, P.x + dir * step));
           P.vx = dir * 200; ran += step;
           // a wake of sparks and dust
-          if (!busy()) { fx.sparks(P.x - dir * 10, P.y + 30, -2, 4, [3, 2.2, 1.4], 140, 0.5); fx.dust(P.x - dir * 20, 4, 0, 1, [0.16, 0.15, 0.15], 14, 10); }
+          if (!busy()) { fx.sparks(P.x - dir * 10, P.y + 30, sp.z - 2, 4, [3, 2.2, 1.4], 140, 0.5); fx.dust(P.x - dir * 20, 4, sp.z, 1, [0.16, 0.15, 0.15], 14, 10); }
           // it smashes what is in the way: the market, the props, the shop fronts beside the path
           if (ran - lastHit > 26) {
             lastHit = ran;
-            D.explode({ x: P.x + dir * 22, y: 36, z: 4, radius: 46, energy: 170, quiet: true });
-            D.explode({ x: P.x + dir * 22, y: 30, z: 26, radius: 36, energy: 110, quiet: true });
-            for (const q of near(P.x + dir * 24, 34, 26, LIFT, 30).filter(liftable).slice(0, 3)) toss(q, [dir * (420 + 200 * rnd()), 200 + 160 * rnd(), 40 * (rnd() - 0.3)]);
+            S = sp;
+            D.explode({ x: P.x + dir * 22, y: 36, z: sp.z + 4, radius: 46 * sp.kr, energy: 170 * sp.e, quiet: true });
+            D.explode({ x: P.x + dir * 22, y: 30, z: sp.in ? sp.z + 30 : 26, radius: 36 * sp.kr, energy: 110 * sp.e, quiet: true });
+            for (const q of near(P.x + dir * 24, 34, 26, LIFT, sp.in ? sp.zMax : 30).filter((t) => t.loose || liftable(t)).slice(0, 3)) toss(q, [dir * (420 + 200 * rnd()) * sp.e, (200 + 160 * rnd()) * sp.e, 40 * (rnd() - 0.3)]);
             game.director.shake(0.25);
           }
           if (t < dur) return true;
           P.control = true; P.vx = dir * 120;
-          D.explode({ x: P.x + dir * 30, y: 30, z: 6, radius: 70, energy: 160 });
+          D.explode({ x: P.x + dir * 30, y: 30, z: sp.z + 6, radius: 70 * sp.kr, energy: 160 * sp.e });
           kick({ shake: 0.9, punch: 2.5, flash: 0.35, slow: 0.4, slowFor: 0.25 });
           return false;
         },
@@ -490,7 +522,8 @@ export function attachPowers(engine, game, bridge, o = {}) {
   function use(i = active, ctx = null) {
     const p = list[i - 1];
     if (!p || cool[i] > 0) return false;
-    if (game.rooms && game.rooms.phase && game.rooms.phase !== 'street') return false;
+    if (game.rooms && game.rooms.phase && game.rooms.phase !== 'street' && game.rooms.phase !== 'inside') return false;
+    space();
     aimCtx = ctx;
     cool[i] = p.cool;
     p.use();

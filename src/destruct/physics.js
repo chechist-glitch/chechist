@@ -37,6 +37,7 @@ export function createPhysics(sys, o = {}) {
   const onDone = new Array(MAX).fill(null);
   const texs = new Array(MAX).fill(null);     // CHUNKS (a big piece that fell whole): their own texture, frame 0
   const brittle = new Uint8Array(MAX);        // a chunk that breaks up when it lands hard
+  const brk = new Float32Array(MAX);          // landing speed it breaks at (0 = its kind's: 150 a chunk, 230 a piece)
   const glow = f32(), lift = f32();           // voxels (kind 2): flame glow (0 = smoke), rise (px/s2)
   const slept = f32();                        // time it went to sleep (heaps.js bakes the old sleepers)
   const gen = new Uint8Array(MAX), hits = new Uint8Array(MAX);   // pieces of pieces (fragments), hard knocks taken
@@ -98,7 +99,7 @@ export function createPhysics(sys, o = {}) {
     const m = MATERIAL_LIST[mat[i]];
     drag[i] = b.drag !== undefined ? b.drag : m.drag;
     onDone[i] = b.onDone || null;
-    texs[i] = b.tex || null; brittle[i] = b.brittle ? 1 : 0; gen[i] = b.gen || 0; hits[i] = 0; glow[i] = b.glow || 0; lift[i] = b.lift === undefined ? 26 : b.lift;
+    texs[i] = b.tex || null; brittle[i] = b.brittle ? 1 : 0; brk[i] = b.brk || 0; gen[i] = b.gen || 0; hits[i] = 0; glow[i] = b.glow || 0; lift[i] = b.lift === undefined ? 26 : b.lift;
     state[i] = 1; awake++;
     const L = bucketFor(z[i]);
     bucketOf[i] = L;
@@ -233,9 +234,9 @@ export function createPhysics(sys, o = {}) {
           if (kind[i] === 1 && fuse[i] <= 0) continue;
           if (impact > 140 && m.spark && sys.rnd() < 0.3) sys._clink(x[i], gy, z[i], m);
           // a brittle chunk that lands hard breaks up into pieces (index.js)
-          if (texs[i] && brittle[i] && impact > 150 && sys._shatter(i, impact)) continue;
+          if (texs[i] && brittle[i] && impact > (brk[i] || 150) && sys._shatter(i, impact)) continue;
           // a piece that lands hard breaks into smaller ones by its material (index.js fragment)
-          if (!texs[i] && kind[i] === 0 && impact > 230 && sys._fragment && sys._fragment(i, impact)) continue;
+          if (!texs[i] && kind[i] === 0 && impact > (brk[i] || 230) && sys._fragment && sys._fragment(i, impact)) continue;
         }
         // sliding friction while in contact; settle on a side
         const k = Math.exp(-m.friction * 10 * h);
@@ -322,6 +323,13 @@ export function createPhysics(sys, o = {}) {
     /** live chunks (bodies with a texture of their own), oldest first */
     chunks() { const out = []; for (let i = 0; i < MAX; i++) if (state[i] && texs[i]) out.push(i); return out.sort((p, q) => born[p] - born[q]); },
     vel(i, X, Y, Z) { vx[i] = X; vy[i] = Y; vz[i] = Z; },
+    /** keep body i inside x0..x1, z0..z1 (the walls of a room): it bounces off them, slowed; true if it touched */
+    keepIn(i, x0, x1, z0, z1) {
+      let hit = false;
+      if (x[i] < x0) { x[i] = x0; vx[i] = Math.abs(vx[i]) * 0.3; hit = true; } else if (x[i] > x1) { x[i] = x1; vx[i] = -Math.abs(vx[i]) * 0.3; hit = true; }
+      if (z[i] < z0) { z[i] = z0; vz[i] = Math.abs(vz[i]) * 0.3; hit = true; } else if (z[i] > z1) { z[i] = z1; vz[i] = -Math.abs(vz[i]) * 0.3; hit = true; }
+      return hit;
+    },
     /**
      * Loose pieces near a point (the gameplay weapons grab, steer and throw them): indices of the bodies within r of
      * (X, Y, Z), at most max of them, nearest first; grenades and smoke puffs are left out. mats: only these
