@@ -190,7 +190,9 @@ async function load(params, num, loader, at) {
     bounds: { x0: x0 + 200, x1: x1 - 200 },
   });
   await at(0.871, 'destruct');
-  const destruct = attachDestruction(engine, game);     // the street breaks (bullets, grenades, explosions)
+  const destruct = attachDestruction(engine, game, { market: info });   // the street breaks (bullets, grenades, explosions)
+  // the rooms and the structure of the upper storeys, painted now (placed on the first hole: src/destruct/floors.js)
+  if (destruct.floors && params.get('floorsWarm') !== '0') for (const p of destruct.floors.warm()) await at(0.871 + 0.016 * p, 'destruct');
   // the powers register themselves in the arsenal (1..6; their own picker, keys and HUD stay off)
   await at(0.911, 'powers');
   if (!game.arsenal) throw new Error('play: the game has no arsenal');
@@ -238,6 +240,7 @@ async function load(params, num, loader, at) {
   };
   await at(0.912, 'dress');
   const dress = attachDress(engine, game);      // the rooms dressed: things, life, light (src/life/dress.js)
+  if (destruct.rooms) destruct.rooms.setDress(dress);   // (a shop broken into from the street is dressed too)
   // the options menu (src/ui/options.js): the saved settings apply now, before the GPU warm-up; Esc once the game runs
   // (options=0: none; manual=1: the saved settings are not read, the captures stay the same)
   const options = params.get('options') === '0' ? null : createOptions(engine, game, { storage: params.get('manual') !== '1' });

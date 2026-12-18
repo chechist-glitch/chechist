@@ -23,6 +23,7 @@ import { parallax } from '../constants.js';
 import { MATERIAL_LIST } from './materials.js';
 
 const G = 412;
+const FLAME_RGB = [1, 0.62, 0.24];   // the mean colour of the flame cells (index.js drawFlameVoxels)
 const STEP = 1 / 120;
 const PILE = 6;
 
@@ -37,6 +38,7 @@ export function createPhysics(sys, o = {}) {
   const onDone = new Array(MAX).fill(null);
   const texs = new Array(MAX).fill(null);     // CHUNKS (a big piece that fell whole): their own texture, frame 0
   const brittle = new Uint8Array(MAX);        // a chunk that breaks up when it lands hard
+  const hue = new Float32Array(MAX * 3);      // the colour of a flame voxel (0 = the fire's own white-orange-red)
   const brk = new Float32Array(MAX);          // landing speed it breaks at (0 = its kind's: 150 a chunk, 230 a piece)
   const tag = new Uint8Array(MAX), tagN = new Int32Array(256);   // the room a body belongs to (0 = the street), counts
   const glow = f32(), lift = f32();           // voxels (kind 2): flame glow (0 = smoke), rise (px/s2)
@@ -100,7 +102,8 @@ export function createPhysics(sys, o = {}) {
     const m = MATERIAL_LIST[mat[i]];
     drag[i] = b.drag !== undefined ? b.drag : m.drag;
     onDone[i] = b.onDone || null;
-    texs[i] = b.tex || null; brittle[i] = b.brittle ? 1 : 0; brk[i] = b.brk || 0; tag[i] = b.tag || 0; tagN[tag[i]]++; gen[i] = b.gen || 0; hits[i] = 0; glow[i] = b.glow || 0; lift[i] = b.lift === undefined ? 26 : b.lift;
+    texs[i] = b.tex || null; brittle[i] = b.brittle ? 1 : 0; brk[i] = b.brk || 0; tag[i] = b.tag || 0;
+    hue[i * 3] = b.hue ? b.hue[0] : 0; hue[i * 3 + 1] = b.hue ? b.hue[1] : 0; hue[i * 3 + 2] = b.hue ? b.hue[2] : 0; tagN[tag[i]]++; gen[i] = b.gen || 0; hits[i] = 0; glow[i] = b.glow || 0; lift[i] = b.lift === undefined ? 26 : b.lift;
     state[i] = 1; awake++;
     const L = bucketFor(z[i]);
     bucketOf[i] = L;
@@ -286,6 +289,9 @@ export function createPhysics(sys, o = {}) {
         const f = 1 - u;
         sp.emissive = glow[i] * (0.25 + 0.75 * f * f);
         const tn = sp.tint; tn[0] = 1; tn[1] = 0.35 + 0.65 * f; tn[2] = 0.12 + 0.88 * f * f;
+        // (a coloured blast's flames: its colour, whiter while hot)
+        // (the flame cells are painted orange: the colour is divided by that orange so it comes out as itself)
+        if (hue[i * 3] || hue[i * 3 + 1] || hue[i * 3 + 2]) for (let c = 0; c < 3; c++) tn[c] = Math.min(6, (hue[i * 3 + c] * (0.6 + 0.4 * f) + 0.25 * f * f) / FLAME_RGB[c]);
       }
     }
     sp.scale = scale0[i] * L.p * sw;
