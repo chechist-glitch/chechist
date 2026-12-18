@@ -42,37 +42,39 @@ float ladderT(float c) {
 /**
  * The APERTURE: coverage of the offset o (in units of the blur radius) of a blur disc centred at the frame position
  * p (-1..1 across the frame, length 1 in the corners).
- *   u_ap = (blades: 0 = round, 3+ = polygon; blade rotation (rad); roundness of the blades 0..1; cat's eye 0..1)
- * Cat's eye (optical vignetting): towards the edges of the frame the disc is cut by the rim of the lens barrel, a
- * second circle shifted outwards, and turns into the lemon shape of real lenses.
+ *   u_ap = (sides: 0 = round, 4 = square, 5+ = blades; rotation (rad); roundness of the corners 0..1; cat's eye 0..1)
+ * A polygon has the AREA of the round disc of the same radius (so the amount of blur does not change with the
+ * shape): its corners reach apertureExt() > 1. Cat's eye (optical vignetting): towards the edges of the frame the
+ * shape is cut by the rim of the lens barrel, a circle shifted outwards, as on real lenses.
  */
 export const APERTURE_GLSL = `
 uniform vec4 u_ap;
 const float CAT_R = 1.12;
 vec2 catShift(vec2 p) { return p * (u_ap.w * 0.75); }
+// polygon of circumradius 1 against the unit disc: area ratio
+float polyArea() { return u_ap.x / 6.2831853 * sin(6.2831853 / u_ap.x); }
+float apertureExt() { return u_ap.x >= 3.0 ? mix(inversesqrt(polyArea()), 1.0, u_ap.z) : 1.0; }
+// distance in the metric of the aperture: <= 1 inside
 float apertureDist(vec2 o) {
   float d = length(o);
   if (u_ap.x >= 3.0) {
     float seg = 6.2831853 / u_ap.x;
     float a = atan(o.y, o.x) - u_ap.y;
     float pa = mod(a, seg) - 0.5 * seg;
-    d = mix(d * cos(pa) / cos(0.5 * seg), d, u_ap.z);
+    d = mix(d * cos(pa) / cos(0.5 * seg) * sqrt(polyArea()), d, u_ap.z);
   }
   return d;
 }
 // soft = half width of the anti-aliased edge, in units of the radius
 float aperture(vec2 o, vec2 p, float soft) {
   float m = 1.0 - smoothstep(1.0 - soft, 1.0 + soft, apertureDist(o));
-  if (u_ap.w > 0.0) m *= 1.0 - smoothstep(CAT_R - soft, CAT_R + soft, length(o + catShift(p)));
+  if (u_ap.w > 0.0) m *= 1.0 - smoothstep(CAT_R - soft, CAT_R + soft, length(o + catShift(p)) / apertureExt());
   return m;
 }
-// area of the aperture relative to the round disc (energy normalisation of the scattered discs)
+// area of the aperture relative to the round disc (energy normalisation of the scattered discs): the shape keeps
+// the area of the disc; the cat's eye cuts it
 float apertureArea(vec2 p) {
   float k = 1.0;
-  if (u_ap.x >= 3.0) {
-    float n = u_ap.x;
-    k = mix(n / 6.2831853 * sin(6.2831853 / n) * pow(cos(3.14159265 / n), -2.0), 1.0, u_ap.z);
-  }
   float d = length(catShift(p));
   if (d > CAT_R - 1.0) {
     // intersection of the unit circle and the barrel circle (radius CAT_R) at distance d
@@ -125,7 +127,7 @@ void main() {
   vec2 k45 = vec2(0.0);
   vec4 hi = vec4(0.0);
   float hiL = 0.0;
-  float thr = max(u_hi.x, 2.0 * dot(textureLod(u_mean, v_uv, u_hi.w).rgb, LUM));
+  float thr = max(u_hi.x, 1.6 * dot(textureLod(u_mean, v_uv, u_hi.w).rgb, LUM));
   for (int i = 0; i < 4; i++) {
     vec4 s = texelFetch(u_src, min(ip + ivec2(i & 1, i >> 1), mx), 0);
     float c = cocPx(s.a);
@@ -238,6 +240,7 @@ void main() {
   vec4 acc = vec4(0.0);
   float ws = 0.0;
   float lb = u_blur.y;
+  float ext = apertureExt();
   // centre tap
   {
     vec4 a = textureLod(u_slab, uv, lb);
@@ -247,7 +250,7 @@ void main() {
   }
   for (int i = 1; i <= 4; i++) {
     if (i > nr) break;
-    float rr = float(i) / float(nr);
+    float rr = float(i) / float(nr) * ext;
     int n = 6 * i;
     float a0 = float(i) * 0.6180339 * 6.2831853;
     for (int j = 0; j < 24; j++) {
@@ -308,7 +311,7 @@ void main() {
   float ch = u_bk.z * 0.05;                          // channel radius spread
   float sg = c < 0.0 ? -1.0 : 1.0;
   vec3 sc = vec3(1.0 - sg * ch, 1.0 + sg * ch, 1.0 - sg * ch);   // green bigger behind the focus, smaller in front
-  float ext = r * max(sc.g, sc.r) * (1.0 + u_ap.w * 0.2) + 1.5;
+  float ext = r * max(sc.g, sc.r) * apertureExt() + 1.5;
   vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
   vec2 px = cen + corner * ext;
   gl_Position = vec4(px * u_frame.xy - 1.0, 0.0, 1.0);
@@ -333,8 +336,10 @@ float disc(vec2 o, float r, vec2 p, float sg) {
   float soft = 0.75 / r;
   float m = aperture(o / r, p, soft);
   if (m <= 0.0) return 0.0;
-  float rho2 = dot(o, o) / (r * r);
-  return m * (1.0 + u_bk.y * sg * (2.0 * min(rho2, 1.0) - 1.0));   // energy-neutral radial profile
+  float q = min(apertureDist(o / r), 1.0), q3 = q * q * q;
+  // energy-neutral profile (the mean of 4 q^6 over the shape is 1): behind the focus a bright thin rim, in front a
+  // brighter core (spherical aberration)
+  return m * max(0.0, 1.0 + u_bk.y * sg * (4.0 * q3 * q3 - 1.0));
 }
 void main() {
   float r = v_s.x;

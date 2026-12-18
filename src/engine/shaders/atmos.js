@@ -301,6 +301,7 @@ uniform sampler2D u_g3;
 uniform float u_layerZ[32];
 uniform int u_layerN;
 uniform vec4 u_refl;
+uniform float u_glint;
 in vec2 v_uv;
 out vec4 o_color;
 ${FRAME_GLSL}
@@ -397,6 +398,16 @@ void main() {
     zo = zHit;
   }
   vec3 col = sc.rgb * (1.0 - 0.55 * R) + refl * R;
+  if (u_glint > 0.0 && R > 0.05) {
+    // GLINTS of the wet ground: in a few world cells (~1.3 px) a ripple facet mirrors what the ground reflects very
+    // brightly; they twinkle as the rain strikes them and as the camera moves. HDR: out of focus, bokeh (dof.js)
+    ivec2 cq = ivec2(floor(P.xz * 0.75));
+    float sw = floor(u_time * (0.5 + 1.5 * hash2i(cq, 11)) + hash2i(cq, 12) * 9.0)
+             + floor(u_cam.x * 0.06 * u_cam.w / wg + hash2i(cq, 13) * 5.0);
+    float on = step(0.975, hash2i(cq + ivec2(int(sw) * 7919, 0), 14));
+    float lum = dot(refl, vec3(0.2126, 0.7152, 0.0722));
+    col += refl * (on * u_glint * 18.0 * R * smoothstep(0.15, 0.6, lum) * smoothstep(0.5, 0.9, gloss));
+  }
   o_color = vec4(col, mix(zg, zo, smoothstep(0.22, 0.5, R)));    // only real mirrors take the depth of what they show
 }`;
 

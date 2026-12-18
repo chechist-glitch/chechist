@@ -540,7 +540,7 @@ export function createRenderer(engine) {
       const outer = Math.cos(Math.min(L.angle, 3.1));
       const inner = Math.cos(Math.min(L.angle, 3.1) * (1 - Math.min(Math.max(L.softness, 0.02), 1)));
       lp.f4('u_lcone', outer, Math.max(inner, outer + 1e-4), L.castShadow && shadows ? 1 : 0, L.rim * post.rim);
-      lp.f4('u_lmisc', L.specular * post.specular, F.lightOnly, post.specModel || 0, 0);   // specModel: atmos.js POST_DEFAULTS
+      lp.f4('u_lmisc', L.specular * post.specular, F.lightOnly, post.specModel || 0, post.glints || 0);   // specModel, glints: atmos.js POST_DEFAULTS
       gl.scissor(rects[i * 4], rects[i * 4 + 1], rects[i * 4 + 2], rects[i * 4 + 3]);
       glx.drawFullscreen();
     }

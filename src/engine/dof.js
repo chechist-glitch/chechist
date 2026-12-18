@@ -33,7 +33,7 @@
 //             (rendered apart, with their own slabs), all premultiplied, back to front.
 //
 // engine.post fields (LENS_DEFAULTS; all live): focusZ, fStop, focalLength, sensor, unit, focusPull, breathing,
-// blades, bladeAngle, bladeRound, catEye, sphere, fringe, bokehThreshold, dofMax, and dof (0 = everything sharp,
+// bokehShape, blades, bladeAngle, bladeRound, catEye, sphere, fringe, bokehThreshold, dofMax, and dof (0 = everything sharp,
 // otherwise a multiplier of the aperture). Old zone fields (focusNear / focusFar) still focus the lens when focusZ
 // is null; dofNear / dofFar / dofMax* / bokeh / bokehRim / fgBokeh are not used any more.
 
@@ -57,16 +57,17 @@ export const LENS_DEFAULTS = {
   focusPull: 0,
   /** focus breathing: 0 = none, 1 = the thin lens (the picture grows a little when focusing closer than z 200) */
   breathing: 1,
-  /** aperture: 0 = round, 5..9 = blades; their rotation (degrees) and roundness (0 = straight, 1 = round) */
-  blades: 0, bladeAngle: 15, bladeRound: 0.35,
+  /** shape of the aperture, so of the bokeh: 'square' (it goes with the pixel art), 'round' or 'blades' (`blades`
+   *  of them, 5..9, rounded by bladeRound 0..1); extra rotation in degrees */
+  bokehShape: 'square', blades: 6, bladeRound: 0.35, bladeAngle: 0,
   /** cat's eye towards the frame edges (optical vignetting) 0..1 */
-  catEye: 0.55,
+  catEye: 0.35,
   /** spherical aberration of the discs 0..1 (bright rim behind the focus, bright core in front) */
   sphere: 0.35,
   /** axial chromatic aberration of the discs 0..1 (purple fringe in front of the focus, green behind) */
   fringe: 0.6,
   /** linear radiance above which a blurred texel opens into a scattered disc */
-  bokehThreshold: 0.6,
+  bokehThreshold: 0.4,
   /** largest blur radius, as a fraction of the frame height */
   dofMax: 0.09,
 };
@@ -237,6 +238,7 @@ export function installLens(engine) {
   // ------------------------------------------------------------------------------------------------- ladders
   const main = { nf: 0, nn: 0, F: 0, n: 0, radF: [0, 0, 0, 0], radN: [0, 0, 0, 0], r0: R0 };
   const fg = { nf: 0, nn: 0, F: 0, n: 0, radF: [0, 0, 0, 0], radN: [0, 0, 0, 0], r0: R0 };
+  const fgC = [];
   const fill4 = (dst, src) => { for (let i = 0; i < 4; i++) dst[i] = i < src.length ? src[i] : 0; };
 
   /** Nearest depth of the main picture: its nearest layer, and the ground seen at the bottom of the frame. */
@@ -261,17 +263,21 @@ export function installLens(engine) {
     const rf = ladder(R1, cFar, Math.min(Q.far, 3)), rn = ladder(R1, cNear, Math.min(Q.near, 5 - Math.min(Q.far, 3)));
     main.nf = rf.length; main.nn = rn.length; main.F = rf.length; main.n = rf.length + 1 + rn.length; main.r0 = R0;
     fill4(main.radF, rf); fill4(main.radN, rn);
-    // foreground layers
-    let z0 = Infinity, z1 = -Infinity;
+    // foreground layers: few and flat, at known depths - one slab exactly at the blur of each (layers within 15 % of
+    // each other share one); more layers than slabs: a geometric ladder over their range
+    fgC.length = 0;
     for (let i = 0; i < dr.length; i++) {
       const d = dr[i];
-      if (d._kind === 0 && d.visible && d.z < FG_Z) { z0 = Math.min(z0, d.z); z1 = Math.max(z1, d.z); }
+      if (d._kind === 0 && d.visible && d.z < FG_Z) fgC.push(Math.max(Math.abs(lens.cocPx(d.z)), 1));
     }
     fg.n = 0;
-    if (z0 <= z1) {
-      const a = Math.abs(lens.cocPx(z1)), b = Math.abs(lens.cocPx(z0));
-      const rg = ladder(Math.max(Math.min(a, b), 1), Math.max(a, b, 1.01), Math.min(Q.fg, 4));
-      if (!rg.length) rg.push(Math.max(a, b, 1));
+    if (fgC.length) {
+      fgC.sort((x, y) => x - y);
+      let rg = [];
+      for (const c of fgC) if (!rg.length || c > rg[rg.length - 1] * 1.15) rg.push(c); else rg[rg.length - 1] = Math.max(rg[rg.length - 1], c);
+      const nmax = Math.min(Q.fg, 4);
+      if (rg.length > nmax) rg = ladder(Math.max(fgC[0], 1), Math.max(fgC[fgC.length - 1], 1.01), nmax);
+      if (!rg.length) rg.push(fgC[fgC.length - 1]);
       fg.n = rg.length; fg.F = 0; fg.nf = 0; fg.nn = rg.length - 1; fg.r0 = rg[0];
       fill4(fg.radF, []); fill4(fg.radN, rg.slice(1));
     }
@@ -288,9 +294,11 @@ export function installLens(engine) {
   const radiusOf = (L, k) => (k < L.F ? L.radF[L.F - 1 - k] : k === L.F ? L.r0 : L.radN[k - L.F - 1]);
 
   function setAperture(p) {
-    const n = post.blades | 0;
-    p.f4('u_ap', n >= 3 ? n : 0, (+post.bladeAngle || 0) * Math.PI / 180, Math.min(1, Math.max(0, +post.bladeRound || 0)),
-      Math.min(1, Math.max(0, +post.catEye || 0)));
+    const shape = post.bokehShape || 'square';
+    const n = shape === 'round' ? 0 : shape === 'square' ? 4 : Math.max(5, Math.min(12, post.blades | 0 || 6));
+    const rot = (shape === 'square' ? 45 : 0) + (+post.bladeAngle || 0);
+    const round = shape === 'square' ? 0.03 : Math.min(1, Math.max(0, +post.bladeRound || 0));
+    p.f4('u_ap', n, rot * Math.PI / 180, round, Math.min(1, Math.max(0, +post.catEye || 0)));
   }
   /** u_frame of a half-res target: the frame position p (cat's eye) is measured in the OUTPUT frame */
   function setFrame(p, t) {
@@ -408,7 +416,7 @@ export function installLens(engine) {
 
     // 1 split the main picture (one pass; attachments of unused slabs switched off), then its bokeh excess
     mark('split');
-    const hiArgs = [Q.bokeh ? +post.bokehThreshold || 0.6 : 1e9, R0, R1, Math.min(4, Math.max(1, Math.round(Math.log2(R1 * 2))))];
+    const hiArgs = [Q.bokeh ? +post.bokehThreshold || 0.4 : 1e9, R0, R1, Math.min(4, Math.max(1, Math.round(Math.log2(R1 * 2))))];
     let p = P.split.use();
     glx.bindTarget(A);
     for (let i = 0; i < 8; i++) bufs[i] = i < main.n || i === 6 || (i === 7 && main.n > 4) ? gl.COLOR_ATTACHMENT0 + i : gl.NONE;
@@ -481,7 +489,7 @@ export function installLens(engine) {
       glx.bindTarget(G);
       r.setFrameUniforms(p, G.w, G.h);
       setCoc(p); setLadder(p, fg);
-      p.f4('u_hi', Q.bokeh ? +post.bokehThreshold || 0.6 : 1e9, R0, R1, 0);
+      p.f4('u_hi', Q.bokeh ? +post.bokehThreshold || 0.4 : 1e9, R0, R1, 0);
       glx.bindTex(0, T.fgHDR.tex[0]);
       glx.bindTex(1, T.gbufferFg.tex[0]);
       glx.bindTex(2, T.gbufferFg.tex[3]);

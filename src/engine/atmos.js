@@ -43,6 +43,8 @@ export const POST_DEFAULTS = {
   /** lens: 0 = everything sharp, else a multiplier of the aperture. Focus, f-number, format, bokeh: LENS_DEFAULTS
    *  in dof.js (focusZ, fStop, focalLength, sensor, ...) */
   dof: 1,
+  /** glints: tiny strong highlights of glossy surfaces for every light (shaders/lighting.js), 0 = off */
+  glints: 1,
   /** finishing: vignette 0..1, grain amplitude, chromatic aberration at the corners, saturation, contrast */
   vignette: 0.4, grain: 0.03, chroma: 0.45, saturation: 1.06, contrast: 1.05,
   /** split toning (added in display space) and the colour of the lifted blacks */
@@ -566,6 +568,7 @@ export function installAtmosphere(engine) {
     p.i1('u_layerN', n);
     const maxLod = Math.max(0, Math.floor(Math.log2(Math.max(F.w, F.h))) - 3);
     p.f4('u_refl', post.reflections, post.reflectionBlur, post.ripple, Math.min(maxLod, 5));
+    p.f1('u_glint', post.glints || 0);
     glx.drawFullscreen();
   }
 
