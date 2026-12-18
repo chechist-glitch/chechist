@@ -153,6 +153,11 @@ Todas las ramas hijas están unidas en la principal y en el HTML (`dist/play.htm
 - Rótulos y banderolas que cruzan hacia la cámara, en profundidad, y no solo en horizontal.
 - Interiores en altura trabajados como niveles: pisos, áticos, azoteas, terrazas, balcones corridos, galerías, plazas en
   altura y escaleras interiores, con entradas claras marcadas en `buildMarket().entrances`.
+- En los edificios de delante, interiores de 2 o 3 salas de fondo, con plantas y salas de tamaños distintos, para que se
+  vea macizo. La última capa (núcleo o medianera, `estructura-nucleo-…`) es casi indestructible y la endurece
+  Destrucción.
+- (Sesión nueva «Fondo de la ciudad»: fustes de las torres y filas lejanas variados y con detalle; se reparte
+  `towers.js` con Edificios.)
 
 **Destrucción: HECHO y unido (ca0921a, ef3bb5a, a3d410e, 0723b4f y 6324d74), con plantas altas y su estructura, locales rotos desde fuera, cubitos limpios, poderes del tiempo, meteorito desde el fondo, imán con física, colores por poder, humo en vóxeles, coches que se despiezan, tiro curvo en 3D y primer plano rompible:**
 - LO MÁS URGENTE: enganchar las salas y la estructura de las plantas altas (`buildMarket().floors` y
@@ -196,6 +201,8 @@ Pendiente:
   primer plano con estela, desenfoque y zumbido. Destrucción tiene que cubrir esas profundidades en su `hitTest`.
   FALLO: el zoom no se acerca hacia el personaje. Además: una guía visible del arma al punto (haz fino de color por
   arma), una luz en el punto de impacto, y que el personaje se vea más.
+  FALLO NUEVO: al subir o alejarse, la cámara pierde al personaje de cuadro; hace falta una restricción dura de margen
+  seguro. Y que el zoom dinámico se aleje cuando hay mucha acción alrededor y se acerque cuando está tranquilo.
 - **Vida:** textura del suelo mucho mejor, luz de borde en todo lo que tiene volumen, y luz frontal sutil, por zonas y con
   tonos distintos. Los elementos del suelo pasan a la sesión nueva.
 - **Rendimiento y escalado (sesión nueva, `claude/azahar-rendimiento-*`): ES EL ÚLTIMO ENCARGO.** Escalado tipo DLSS
@@ -218,7 +225,7 @@ arriba y forma del bokeh, y fuerza de los golpes de cámara y de la cámara lent
   mate ≤ 0,3), pactado con Vida sin canal nuevo;
 - presets: low apagado; medium con reflejos de 8 pasos; high con 14 pasos más las sombras (~0,8 + 0,4–1 ms).
 
-**Movimiento: CERRADO (5acd1a2 y a079dd1, avisos de agarre y llegada en el bus y `player.place`):**
+**Movimiento: personaje en VOLUMEN unido (e05aca6): 22 lonchas de piezas redondeadas, unos 19 px de fondo, casco con cresta, visor, hombreras, rodilleras, guantes, botas, cinturón, colgante, cable, antena y cápsula de mensajero con la flor de azahar; abrigo marfil con acentos naranja. Antes (5acd1a2 y a079dd1):**
 - personaje laminado como la ciudad: cada parte es una pila de cartas planas con un nivel entero por elemento y aire
   entre cartas;
 - movimiento más ágil y rápido (el recorrido de parkour pasa de 12,3 a 9,9 s);
