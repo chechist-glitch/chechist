@@ -19,7 +19,7 @@ local, regenera `dist/play.html` (solo lo regenera ella) y sube a GitHub.
 | Óptica y foco | `claude/azahar-optica-7c3f8d` | profundidad de campo, bokeh y brillos especulares (`atmos.js`, `shaders/dof.js`) |
 | Movimiento y escalada | `claude/agitated-kilby-ec94f4` | `src/game/player.js`, `src/game/physics.js`, `src/art/player/*` (clips nuevos en `poses.js`) |
 | Pantalla de carga | `claude/azahar-carga` | `src/ui/*` y el arranque por pasos de `play_entry.js` |
-| Rendimiento y escalado | `claude/azahar-escalado-6849e7` (lo que ya entra) y `claude/azahar-rendimiento-6849e7` (prototipo de la pasada final) | `src/engine/upscale.js`, `src/engine/display.js` y `autoQuality` de `src/engine/index.js` |
+| Rendimiento y escalado | `claude/azahar-rendimiento-final` (la pasada final) | `src/engine/upscale.js`, `src/engine/display.js`, las páginas de texturas y `autoQuality` de `src/engine/index.js`, `tools/perf.cjs` |
 
 En GitHub siguen las ramas de la etapa en la nube (`claude/azahar-jugabilidad`, `-destruccion` y `-vida`), ya
 unidas y sin uso. Hay anotada una rama de clima (`claude/azahar-clima`, `src/weather/*`) que todavía no existe.
@@ -318,33 +318,76 @@ El escalado entero tampoco sirve: la lente gira y curva la imagen, así que no q
 núcleo a lo largo de los bordes y se limita a los 4 texels más cercanos (sin halos), y eso casa con los texels
 «sharp bilinear» del G-buffer. Comparativa en `out/escalado/` (nativa, 900p y 720p con FSR, 720p bicúbico).
 
-**Páginas de texturas: PROTOTIPO, para la pasada final** (rama `claude/azahar-rendimiento-6849e7`). Las cosas pequeñas
-traen cada una su textura: en x = 620, las salas ponían unos 240 de los 476 lotes del G-buffer. La primera vez que una
-textura pequeña se dibuja, se copia en la GPU a una página compartida, y los lotes se juntan (588 → 371 llamadas, con
-la imagen idéntica píxel a píxel). Toca 3 líneas de `spritelist.js` (Destrucción), así que entra en la pasada final,
-con la escena ya cerrada.
+**Páginas de texturas (`index.js`, pasada final).** Las cosas pequeñas traen cada una su textura, y cada lote que
+cambia de texturas cuesta varios microsegundos de GPU en ANGLE / D3D11. La primera vez que una textura de hasta 1024 px
+se dibuja como sprite, se copia en la GPU a una página compartida de 2048 × 2048 y libera la suya. `spritelist.js`
+suma `tex.ox / tex.oy` al marco y corta los lotes por textura GL, no por SpriteData. Los suelos y paredes (mipmaps,
+REPEAT) salen de la página al pedir mipmaps. Nadie debe hacer `gl.deleteTexture` sobre las texturas de un sprite: pueden
+ser una página compartida (`craters.js` solo borra las de suelos, que nunca se quedan en página).
+
+**Datos de instancia en textura (`spritelist.js` y `SPRITE_VS` de `shaders/gbuffer.js`, pasada final).** Cada lote ya no
+re-apunta 7 atributos de vértice: los datos de cada instancia van en una textura RGBA32F (7 texels por instancia, en la
+unidad 7). El sombreador lee los suyos con `texelFetch`, a partir de la primera instancia del lote (un atributo
+constante) más `gl_InstanceID`. Mismo píxel.
+
+**Presupuesto de luces (`renderer.js`, `quality.maxLights`).** En calidad media 64 luces y en baja 40. Quedan las más
+importantes (intensidad × canal más vivo × píxeles que iluminan) y las `lookFree` siempre. La calidad alta no tiene
+tope, así que el aspecto por defecto no cambia; solo actúa si autoQuality baja de preset en una máquina muy lenta.
 
 **autoQuality (`index.js`).** `engine.autoQuality = true` (el juego lo enciende al arrancar, salvo `auto=0`) mantiene
 `engine.autoTarget` (60) fps. Mira el tiempo entre fotogramas y el tiempo de GPU de cada fotograma (con una consulta de
 tiempo). Si los fotogramas llegan tarde o la GPU se come el 92 % del presupuesto durante 1,5 s, baja la resolución
-interna un paso (×1, 0,9, 0,8, 0,7, 0,6 y 0,5). Por debajo del último paso baja el preset. Sube un paso tras 5 s con la
-GPU por debajo del 60 %. Como mucho, un cambio cada 2 s. El formato no cambia nunca: solo se nota más blando.
+interna (×1, 0,9, 0,8, 0,7, 0,6 y 0,5). Si va muy por encima, reacciona a los 0,6 s y salta hasta tres pasos de golpe,
+según los píxeles que sobran: una máquina lenta encuentra su resolución en uno o dos cambios, en 3–5 s. Por debajo del
+último paso baja el preset. Sube un paso tras 5 s con la GPU por debajo del 60 %. Como mucho, un cambio cada 2 s. El
+formato no cambia nunca: solo se nota más blando.
 `stats.autoScale` y `stats.gpuMs` dicen dónde está.
 
-**Antes y después** (RTX 2080 Ti COMPARTIDA con otras siete sesiones: la GPU estaba al 20–100 % de uso por otros
-Chromium; bucle real con `requestAnimationFrame` sin límite de 60 Hz, guion `parkour`, `x = 470`, 5 s, medidas
-alternadas antes / después; ver la nota de abajo):
+**Pasada final: antes y después** (18-12-2026, con el ordenador ENTERO: las otras sesiones paradas, la GPU al
+4–5 % antes de cada tanda). Antes = la principal bf15082, que ya llevaba el escalado; después = esta rama. Bucle real en
+vivo con `tools/perf.cjs live`, 6 s por toma, alternando antes y después:
+
+| Toma, 1920 × 1080 por defecto (16:9, 900p + FSR) | Antes, sin límite | Después, sin límite | Después, a 60 Hz |
+|---|---|---|---|
+| Calle en reposo (x = 620) | 94,8 / 94,5 fps | 99,0 fps | 60 fps, p99 16,8 ms |
+| Junto al bar (x = 1400) | 92,4 / 92,5 fps | 96,2 fps | — |
+| Dentro del bar (`script=enter`) | 91,8 / 92,3 fps | 95,5 fps | 60 fps, p99 16,8 ms |
+| Parkour | 94,8 / 95,6 fps | 99,3 fps | 60 fps, p99 16,8 ms |
+| Armas físicas (`script=armas`) | 91,7 / 91,7 fps | 95,2 fps | 60 fps, p99 16,8 ms |
+| Una explosión cada 0,7 s | 84,2 / 88,0 fps | 91,4 fps | 60 fps, p99 16,8 ms (un fotograma de 33 ms) |
+| Parkour a 1080p nativa (sin escalar) | 72,4 fps | 76,4 fps | — |
+| Parkour a 1920 × 804 nativa (2,39:1, como antes) | 86,5 / 86,8 fps | 90,8 fps | — |
+
+| Llamadas de dibujo | Antes | Después |
+|---|---|---|
+| Reposo / parkour / armas / explosiones | 557 / 640 / 882 / 1261 | 419 / 504 / 596 / 850 |
+
+- **Gama media aproximada** (cada pase de render 3 veces: una máquina 3 veces más lenta en GPU y en el dibujo, con
+  autoQuality y a 60 Hz, parkour de 24 s). Antes: tardaba unos 15 s en bajar de 900p a 540p y daba 50,7 fps de media.
+  Después: llega a 540p en 3–5 s, da 58,2 fps de media y 60 clavados una vez asentado, con el p99 en 16,8 ms.
+- GPU por fotograma a 900p, x = 620: 10,9 ms (G-buffer 5,1; luz 1,5; ningún otro pase llega a 0,6). CPU de
+  `engine.draw`: 2,2 ms.
+- Aspecto: la captura por defecto sale idéntica a la de antes salvo 12 píxeles en el filo de un brillo (diferencia
+  sub-píxel de cobertura en un borde; con lupa a 6× no se distingue). Comparativas en `out/final/` del worktree.
+- Los percentiles sin límite de 60 Hz no valen (son la cola de fotogramas del navegador sin sincronía vertical): la
+  estabilidad se mide a 60 Hz (`--vsync`).
+
+**Lo que no hizo falta** (los objetivos se cumplen sin ello; queda medido para otra vez):
+- el margen de 0,52 de la lente: dibujar el G-buffer ya girado daría unos −40 % de GPU, pero toca los pases de luz,
+  niebla, reflejos y DOF;
+- bajar la resolución de algún pase: ninguno pasa de 0,6 ms;
+- el horneado: con las páginas, las salas y los objetos ya se agrupan solos;
+- la CPU: va en 2,2 ms;
+- los tirones: a 60 Hz no hay ninguno, salvo un fotograma de 33 ms entre explosiones.
+
+**Medidas del 18-12-2026 por la mañana, con la GPU COMPARTIDA** (20–100 % de uso por otras sesiones; para la historia):
 
 | Toma | Antes (9f3722a) | Después |
 |---|---|---|
-| 1920 × 804, 2,39:1, nativa (como jugaba el propietario) | 72 / 73 fps | 92 / 76 fps (prototipo de páginas, aún no entra) |
-| 1920 × 1080, 16:9: antes nativa; después 900p + FSR 1 (lo nuevo por defecto) | 75 / 65 fps | 106 / 104 fps (con páginas) |
-| 1920 × 1080, 16:9, 720p + FSR 1 | — | 155 fps |
-| Llamadas de dibujo en x = 620, 1080p (páginas) | 588 | 371 |
+| 1920 × 804, 2,39:1, nativa | 72 / 73 fps | 92 / 76 fps (con páginas) |
+| 1920 × 1080: antes nativa; después 900p + FSR 1 | 75 / 65 fps | 106 / 104 fps (con páginas) |
+| 1920 × 1080, 720p + FSR 1 | — | 155 fps |
 | Tirón al cambiar de resolución (autoQuality), 1080p | — | 50–80 ms, como mucho uno cada 2 s |
-
-(Dos rondas alternadas; el peor fotograma de cada toma, 35–120 ms antes y 55–85 ms después, viene de tirones del
-propio recorrido que ya estaban: no es de esto.)
 
 - Tiempo de GPU por fotograma en la misma página, alternando (x = 620, 1920 × 1080; mínimo de 5 rondas): nativa
   19,9 ms, 900p 13,9 ms, 720p 11,0 ms, 540p 8,5 ms.
@@ -358,14 +401,13 @@ propio recorrido que ya estaban: no es de esto.)
   código de antes da 72 fps a 1920 × 804. Todas las cifras de esta máquina bailan un 20–40 % según lo que hagan
   las otras sesiones; las comparaciones valen porque se alternaron.
 
-**Ficheros de otras sesiones tocados en esta rama (lo mínimo):** `src/engine/atmos.js` (Vida / Óptica: 3 líneas
-en el pase de la lente, que llama a `r.upscale`) y `src/dev/play_entry.js` (Jugabilidad / Carga: `layout()` pasa a
-`attachDisplay`, `display` llega a `createOptions` y `autoQuality` se enciende en `go()`). El menú de opciones es de
-Carga, que tiene la API en la nota `rendimiento-para-carga.md` de la carpeta compartida.
-
-**Para la pasada final:** la lista de optimizaciones, con lo que da cada una, está en la nota `rendimiento.md` de
-la carpeta compartida. Nadie debe hacer `gl.deleteTexture` sobre las texturas de un sprite: con las páginas pueden ser
-compartidas.
+**Ficheros de otras sesiones tocados (lo mínimo).**
+- Con el escalado, ya en la principal: `src/engine/atmos.js` (3 líneas en el pase de la lente) y `src/dev/play_entry.js`.
+- En la pasada final:
+  - `src/engine/spritelist.js` (Destrucción): la página en el marco, el corte de lotes y las instancias en textura;
+  - `src/engine/shaders/gbuffer.js` (Vida): la cabecera de `SPRITE_VS` lee la textura de instancias;
+  - `src/engine/atmos.js`: el muestreador `u_inst` del pase adelante.
+- Herramienta nueva: `tools/perf.cjs` (`live` sin límite o con `--vsync`, `passes`, `ab` y `batches`).
 
 ## Rendimiento (medido el 18-12-2026 en una RTX 2080 Ti)
 
