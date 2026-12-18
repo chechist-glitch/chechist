@@ -214,6 +214,7 @@ export function createWeapon(engine, o) {
   let actx = null;
   /** the whoosh of a bullet passing: band-passed noise and a tone falling (Doppler), panned to its side */
   function whoosh(pan, near) {
+    if (w.onWhoosh) { w.onWhoosh(pan, near); return; }   // (the game's sound plays it: src/audio/game.js)
     const vol = w.volume * near;
     if (!(vol > 0.001) || typeof window === 'undefined') return;
     try {

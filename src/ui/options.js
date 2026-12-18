@@ -21,8 +21,10 @@
 //            blur         post.dof (strength), bokehSize, bokeh amount (bokehThreshold), nearBokeh (in front),
 //                         tilt (the fall-off towards the top), bokehShape
 //   CLIMA    weather preset, rain, wind, fog (0 .. max); the hour 21:00 .. 06:00 (sky, ambient, haze colours)
-//   SONIDO   volume, music, mute: the synthesised sound of the street (src/audio, started at the first click or key)
-//            and the whistle of the bullets that fly by the camera (game.weapon.volume)
+//   SONIDO   volume, mute, and the volume of each group: ambience (the street's bed and its emitters), effects, music,
+//            interface - the synthesised sound of the game (src/audio; o.audio from src/audio/game.js, else one made here
+//            and started at the first click or key) and the whistle of the bullets (game.weapon.volume, when the
+//            weapon plays it itself)
 
 import { createAudio } from '../audio/audio.js';
 import * as DIRECTOR from '../game/director.js';
@@ -83,7 +85,7 @@ export function createOptions(engine, game, o = {}) {
     blur: post.dof ?? 1, bokehSize: post.bokehSize ?? 1.3, bokeh: 1 - ((post.bokehThreshold ?? 0.6) - 0.15) / 0.8,
     nearBokeh: post.nearBokeh ?? 4, tilt: post.tilt ?? 0.01, shape: post.bokehShape || 'square',
     weather: 'rain', rain: scene.rain.intensity ?? 0.32, wind: scene.rain.wind ?? 0.1, fog: fogV, hour: 24,
-    volume: 0.7, music: 0.6, mute: false,
+    volume: 0.7, music: 0.6, mute: false, sndAmbience: 1, sndSfx: 1, sndUi: 1,
   };
   for (const q of camOpts) DEFAULTS['cam:' + q.key] = dir.get(q.key);
   if (display) {
@@ -97,7 +99,9 @@ export function createOptions(engine, game, o = {}) {
   if (o.storage !== false) {
     try { Object.assign(values, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { /* no storage here */ }
   }
-  let storm = values.weather === 'storm', bolt = 0, boltT = 6, thunderT = -1, audio = null, root = null, isOpen = false, raf = 0, last = 0;
+  // the sound: the game's (o.audio: src/audio/game.js drives its listener, rain and space), else our own
+  const ownAudio = !o.audio;
+  let storm = values.weather === 'storm', bolt = 0, boltT = 6, thunderT = -1, audio = o.audio || null, root = null, isOpen = false, raf = 0, last = 0;
   let tab = o.display ? 'pantalla' : 'imagen', listening = false;
 
   // ---- applying a value
@@ -165,12 +169,15 @@ export function createOptions(engine, game, o = {}) {
       case 'volume': if (audio) audio.setVolume(v); flyby(); break;
       case 'music': if (audio) audio.setMusic(v); break;
       case 'mute': if (audio) audio.setMuted(v); flyby(); break;
+      case 'sndAmbience': if (audio) { audio.setBusVolume('ambience', v); audio.setBusVolume('emitters', v); } break;
+      case 'sndSfx': if (audio) audio.setBusVolume('sfx', v); flyby(); break;
+      case 'sndUi': if (audio) audio.setBusVolume('ui', v); break;
       default: break;
     }
     if (!quiet) { save(); refresh(); }
   }
   // the bullets' whistle has its own Web Audio (weapon.js): it follows the volume and the mute
-  function flyby() { if (game.weapon && 'volume' in game.weapon) game.weapon.volume = (values.volume ?? 0.7) * (values.mute ? 0 : 1); }
+  function flyby() { if (game.weapon && 'volume' in game.weapon) game.weapon.volume = (values.volume ?? 0.7) * (values.sndSfx ?? 1) * (values.mute ? 0 : 1); }
   function save() {
     if (o.storage === false) return;
     try { localStorage.setItem(KEY, JSON.stringify(values)); } catch (e) { /* no storage here */ }
@@ -199,7 +206,7 @@ export function createOptions(engine, game, o = {}) {
       if (bolt === 0) applyHour(values.hour);
     }
     if (thunderT > 0 && (thunderT -= dt) <= 0 && audio && audio.started) audio.trigger('thunder', { distance: 0.3 + Math.random() * 0.5 });
-    if (audio && audio.started) {
+    if (audio && audio.started && ownAudio) {
       const p = game.player;
       audio.setListener(p ? p.x : 0);
       audio.setRain(Math.min(1, (scene.rain.intensity || 0) / 0.6));
@@ -266,8 +273,13 @@ export function createOptions(engine, game, o = {}) {
     ['sonido', '音', 'Sonido', [
       ['音', 'Sonido', [
         ['volume', 'Volumen', 'range', 0, 1, 0.01],
-        ['music', 'Música', 'range', 0, 1, 0.01],
         ['mute', 'Silencio', 'seg', [[false, 'No'], [true, 'Sí']]],
+      ]],
+      ['群', 'Grupos', [
+        ['sndAmbience', 'Ambiente', 'range', 0, 1.5, 0.01, null, 'la calle: lluvia, ciudad, viento, tráfico, neones, locales'],
+        ['sndSfx', 'Efectos', 'range', 0, 1.5, 0.01, null, 'disparos, golpes, roturas, explosiones, pasos, poderes'],
+        ['music', 'Música', 'range', 0, 1, 0.01],
+        ['sndUi', 'Interfaz', 'range', 0, 1.5, 0.01, null, 'menú de armas, opciones, carga'],
       ]],
     ]],
   ];
@@ -354,6 +366,10 @@ export function createOptions(engine, game, o = {}) {
     document.body.appendChild(root);
     show(tab);
   }
+  // the menu's own little sounds (the interface group of the sound)
+  let uiT = 0;
+  const beep = (kind) => { if (audio && audio.trigger) audio.trigger('ui2', { kind }); };
+  const uiTick = () => { const n = performance.now(); if (n - uiT > 60) { uiT = n; beep('menuTick'); } };
   function row(key, label, kind, a, b, step, fmt, tip) {
     const r = document.createElement('div');
     r.className = 'r' + (kind === 'seg' ? ' s' : '');
@@ -366,6 +382,7 @@ export function createOptions(engine, game, o = {}) {
       out.className = 'v';
       inp.addEventListener('input', () => {
         apply(key, +inp.value);
+        uiTick();
         if (WEATHER_KEYS.includes(key)) unset('weather', WEATHER[values.weather], WEATHER_KEYS);
       });
       r.appendChild(inp); r.appendChild(out);
@@ -376,7 +393,7 @@ export function createOptions(engine, game, o = {}) {
       for (const [txt, fn] of a) {
         const bt = document.createElement('button');
         bt.textContent = txt;
-        bt.addEventListener('click', () => fn());
+        bt.addEventListener('click', () => { beep('menuTick'); fn(); });
         g.appendChild(bt);
       }
       r.className = 'r s';
@@ -387,7 +404,7 @@ export function createOptions(engine, game, o = {}) {
       const btns = a.map(([val, txt]) => {
         const bt = document.createElement('button');
         bt.textContent = txt;
-        bt.addEventListener('click', () => apply(key, val));
+        bt.addEventListener('click', () => { beep('menuTick'); apply(key, val); });
         g.appendChild(bt);
         return [val, bt];
       });
@@ -397,6 +414,7 @@ export function createOptions(engine, game, o = {}) {
     return r;
   }
   function show(id) {
+    if (tab !== id) beep('menuTick');
     tab = id;
     for (const [k, e] of Object.entries(tabEls)) { e.tb.classList.toggle('on', k === id); e.page.style.display = k === id ? '' : 'none'; }
     refresh();
@@ -425,6 +443,7 @@ export function createOptions(engine, game, o = {}) {
     if (!root) build();
     if (isOpen) return;
     isOpen = true;
+    beep('menuOpen');
     refresh();
     root.classList.add('on');
     window.dispatchEvent(new Event('blur'));        // the game lets go of what was held (fire, run...)
@@ -433,6 +452,7 @@ export function createOptions(engine, game, o = {}) {
   function close() {
     if (!isOpen) return;
     isOpen = false;
+    beep('menuClose');
     root.classList.remove('on');
   }
   function guard(e) {

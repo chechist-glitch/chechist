@@ -166,6 +166,7 @@ export function attachFloors(destruct, engine, market) {
       fx.dust(cx, f.y0, zf - 8, 18, [0.17, 0.16, 0.15], 60, (f.x1 - f.x0));
       if (sys.smoke) sys.smoke.emit({ x: cx, y: cy, z: zf - 6, r: (f.x1 - f.x0) * 0.4, soot: 3, heat: 2, up: 30, push: 40, dur: 1.2 });
       sys.emitShake && sys.emitShake(Math.min(1, 0.5 + (f.x1 - f.x0) / 600));
+      if (sys.onCollapse) sys.onCollapse(cx, cy, zf, f.x1 - f.x0);   // (the sound)
       // the storeys above that lost the last of what held them (a storey on two halves stands while one is left)
       for (const g of F) if (g.supports && g.supports.length && !(built.get(g.id) || {}).fallen && g.supports.some((id) => fallenP.has(id)) && g.supports.every(gone) && depth + 1 < CASCADE) collapse(g, 0.28, depth + 1);
     };

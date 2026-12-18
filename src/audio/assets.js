@@ -7,8 +7,9 @@ import { whiteNoise, pinkNoise, brownNoise, crossfadeLoop, filter, midiToFreq } 
 import { pluckNylon } from './strings.js';
 import {
   makeRainPatter, makeFabricPatter, makeDrips, makeFountain, makeSizzle, makeVoices, makeClinks, makeCrackles,
-  makeRattle, makeClack, makeImpulseResponse,
+  makeRattle, makeClack,
 } from './textures.js';
+import { buildBank } from './bank.js';
 
 /** Lowest and highest MIDI note of the guitar (E2 .. F5). */
 export const GUITAR_LOW = 40;
@@ -36,7 +37,7 @@ export const GUITAR_PITCH_CLASSES = [9, 11, 0, 2, 4, 5, 7, 8];
  * @property {Float32Array[]} crackles    mono one-shots
  * @property {Float32Array} rattle        seamless mono loop
  * @property {Float32Array} clack         seamless mono loop
- * @property {Float32Array[]} ir          stereo reverb impulse response
+ * @property {Object} bank               one-shot families, long loops, impulse responses of the spaces (bank.js)
  * @property {Map<number, Float32Array>} plucks  MIDI note -> plucked nylon string at halfRate
  * @property {number} buildMs          time spent computing, milliseconds
  */
@@ -92,7 +93,6 @@ async function compute(sr, seed, pause) {
   a.pink = stereoLoop((n) => pinkNoise(n, pinkRng), sr, 5.3);
   const brownRng = root.fork('brown');
   a.brown = stereoLoop((n) => brownNoise(n, brownRng, sr), sr, 6.1);
-  a.ir = makeImpulseResponse(sr, 3.4, root.fork('ir'));
   await step();
 
   a.rainDense = makeRainPatter(sr, 6.3, root.fork('rainDense'), 'dense');
@@ -128,6 +128,8 @@ async function compute(sr, seed, pause) {
     a.plucks.set(m, pluckNylon({ sampleRate: half, freq: midiToFreq(m), rng: pluckRng }));
     if (++batch % 6 === 0) await step();
   }
+  await step();
+  a.bank = await buildBank(sr, root.fork('bank'), step);
   spent += now() - t;
   a.buildMs = spent;
   return /** @type {RawAssets} */ (a);

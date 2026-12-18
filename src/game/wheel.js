@@ -71,6 +71,7 @@ export function createWheel(game, o = {}) {
   // ---- the hum: two low sines through a gain, built on first use (a key or a button was pressed: sound may play)
   let audio = null;
   function hum(on) {
+    if (game.sound) return;                // (the game's sound plays the menu's own drone: src/audio/game.js)
     try {
       if (!audio && on) {
         const AC = window.AudioContext || window.webkitAudioContext;
@@ -105,6 +106,8 @@ export function createWheel(game, o = {}) {
     clock: () => performance.now() / 1000,
     /** true while the menu is open */
     get open() { return opened > 0; },
+    /** the entry lit now (index in the arsenal, -1 none) */
+    get hover() { return hover; },
     /** 0..1: how far it is open (game.draw darkens and softens the scene by it) */
     get k() { return k; },
     /** the time scale it asks for (game.js takes the slower of this and a camera hit's) */

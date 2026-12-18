@@ -26,6 +26,7 @@
 
 import { createAudio, EMITTER_TYPES } from '../audio/audio.js';
 import { CHORDS } from '../audio/music.js';
+import { wavBase64 } from '../audio/wav.js';
 import { computeStats, formatStats, drawReport, estimateF0, detectOnsets, detectClicks } from '../audio/analysis.js';
 
 const params = new URLSearchParams(location.search);
@@ -181,6 +182,73 @@ function scenario(name, audio) {
       mark(6, 'thunder+train');
       mark(8, 'scooter');
       mark(14, 'thunder+door+meow');
+      break;
+    }
+    case 'action': {
+      seconds = num('seconds', 22);
+      title = 'ACTION: shots and hits by material, a grenade, rubble settling, breaks, a storey down, a blast at the camera';
+      audio.setRain(num('rain', 0.6));
+      audio.setMusic(0);
+      for (let i = 0; i < 7; i++) at(1 + i * 0.11, 'trigger', 'shot', { x: 0, y: 34, z: 0 });
+      const mats = ['cristal', 'metal', 'ladrillo', 'madera', 'chapa', 'hormigon', 'plastico'];
+      for (let i = 0; i < 7; i++) at(1.05 + i * 0.11, 'trigger', 'impact', { x: 160 + 30 * i, y: 40, z: 38, mat: mats[i], energy: 30 });
+      for (let i = 0; i < 20; i++) at(1.1 + i * 0.04, 'trigger', 'flyby', { pan: (i % 2 ? 1 : -1) * 0.5, near: 0.6 });
+      at(3, 'trigger', 'explode', { x: 260, y: 20, z: 30, energy: 100, radius: 60 });
+      for (let i = 0; i < 260; i++) at(3.4 + (i / 260) * 2.6 * Math.sqrt(i / 260), 'trigger', 'land', { x: 220 + (i * 37) % 120, y: 0, z: 30, mat: ['ladrillo', 'cristal', 'metal', 'hormigon'][i % 4], impact: 80 + (i * 53) % 300, size: i % 23 === 0 ? 300 : 12 });
+      at(6.5, 'trigger', 'break', { x: 120, y: 60, z: 38, mat: 'cristal', count: 9 });
+      at(7.0, 'trigger', 'break', { x: -80, y: 60, z: 38, mat: 'metal', count: 8 });
+      at(7.4, 'trigger', 'break', { x: 40, y: 30, z: 38, mat: 'madera', count: 3 });
+      at(7.8, 'trigger', 'break', { x: 200, y: 120, z: 40, mat: 'neon', count: 2 });
+      at(8.2, 'trigger', 'pop', { x: 260, y: 140, z: 40 });
+      at(9, 'trigger', 'collapse', { x: -300, y: 200, z: 60, width: 260 });
+      for (let k = 0; k < 12; k++) at(13 + k * 0.33, 'trigger', 'step', { x: 0, y: 0, z: 0, surface: ['concrete', 'metal', 'wood', 'tile'][k >> 2 & 3], run: k > 6, wet: 0.7 });
+      at(17, 'trigger', 'explode', { x: 70, y: 20, z: 0, energy: 170, radius: 90 });
+      mark(1, 'shots'); mark(3, 'grenade'); mark(6.5, 'breaks'); mark(9, 'collapse'); mark(13, 'steps'); mark(17, 'blast at the lens');
+      break;
+    }
+    case 'powers': {
+      const ids = ['poder-1', 'poder-2', 'poder-3', 'poder-4', 'poder-5', 'poder-6', 'poder-telequinesis', 'poder-tornado', 'poder-congelar',
+        'poder-pulso', 'poder-tormenta-local', 'poder-granizo', 'poder-huracan'];
+      seconds = num('seconds', ids.length * 4 + 3);
+      title = 'POWERS: the thirteen, one every 4 s (target 220 px to the right)';
+      audio.setRain(0.3);
+      audio.setMusic(0);
+      ids.forEach((id, i) => { at(1 + i * 4, 'trigger', 'power', { id, x: 220, y: 40, z: 10, px: 0, py: 34, pz: 0, dir: 1, dur: 1.35 }); mark(1 + i * 4, id.replace('poder-', '')); });
+      break;
+    }
+    case 'street3d': {
+      seconds = num('seconds', 30);
+      title = 'STREET 3D: cars and hover cars passing (Doppler), flyers, venues through walls, rain on metal and glass, a room at 18 s';
+      audio.setRain(0.7);
+      audio.setMusic(0);
+      audio.setWind(0.3);
+      audio.setListener(0, 30, 0, 0.62);
+      at(0, 'addEmitter', { id: 'club', type: 'venue', kind: 'club', x: 260, y: 20, z: 60, room: 'shop9' });
+      at(0, 'setVenue', 'shop9', { door: 250, open: 0 });
+      at(0, 'addEmitter', { id: 'bar', type: 'venue', kind: 'bar', x: -300, y: 20, z: 60, room: 'shop8' });
+      at(0, 'setVenue', 'shop8', { door: -300, open: 0 });
+      at(0, 'addEmitter', { type: 'neon', x: 60, y: 120, z: 30 });
+      at(0, 'addEmitter', { type: 'ac', x: -120, y: 160, z: 36 });
+      at(0, 'addEmitter', { type: 'rainSurface', surface: 'metal', x: 90, y: 90, z: 20 });
+      at(0, 'addEmitter', { type: 'rainSurface', surface: 'glass', x: -60, y: 40, z: 38 });
+      at(0, 'addEmitter', { type: 'gutter', x: 180, y: 0, z: 34 });
+      at(0, 'addEmitter', { type: 'fire', x: -200, y: 0, z: 20, intensity: 0.8 });
+      at(0, 'addEmitter', { id: 'car', type: 'car', model: 'sedan', x: -1100, y: -6, z: -72, vx: 155, speed: 155 });
+      at(0, 'addEmitter', { id: 'hov', type: 'hover', x: 1300, y: 40, z: -86, vx: -230, speed: 230 });
+      at(0, 'addEmitter', { id: 'fly', type: 'flyer', x: -1600, y: 300, z: -21, vx: 160 });
+      for (let k = 0; k * 0.05 < seconds; k++) {
+        const t = k * 0.05;
+        at(t, 'setEmitter', 'car', { x: -1100 + 155 * t * 1.6 });
+        at(t, 'setEmitter', 'hov', { x: 1300 - 230 * t * 1.4 });
+        at(t, 'setEmitter', 'fly', { x: -1600 + 160 * t * 2 });
+        const lx = t < 14 ? -300 + 40 * t : 260;
+        at(t, 'setListener', lx, 30, 0, 0.62);
+      }
+      at(18, 'setSpace', 'room', 'shop9');
+      at(18, 'setListener', 260, 30, 70, 0.62);
+      at(24, 'setSpace', 'street', null);
+      at(24, 'setListener', 260, 30, 0, 0.62);
+      mark(0, 'street'); mark(14, 'club door'); mark(18, 'inside the club'); mark(24, 'out');
       break;
     }
     default: { // full
@@ -477,6 +545,8 @@ async function offline() {
     if (b > pk) pk = b;
   }
   say(`SAFETY whole render: peak ${(20 * Math.log10(pk + 1e-12)).toFixed(2)} dBFS, non-finite or absurd samples: ${nan}`);
+  // the render as a 16-bit WAV (base64) for tools/sound.cjs (wav=1)
+  if (params.get('wav') === '1') window.__wav = wavBase64(res.left, res.right, sr);
   const log = res.log;
   const src = sourceStats(log.sources, sc.seconds);
   say(`SOURCES simultaneous source nodes: max ${src.max} (at ${src.tMax.toFixed(1)} s), mean ${src.mean.toFixed(1)}; ${src.total} sources scheduled in total`);

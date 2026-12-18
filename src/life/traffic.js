@@ -209,6 +209,6 @@ export function installTraffic(engine, info, opts = {}) {
     }
     return null;
   }
-  return { set, vehicles, layers, hitAt, stats: () => ({ vehicles: vehicles.length, fliers: fliers.length, lights: lights.length,
+  return { set, vehicles, fliers, layers, hitAt, stats: () => ({ vehicles: vehicles.length, fliers: fliers.length, lights: lights.length,
     parts: vehicles.reduce((a, v) => a + v.sprites.length, 0), atlas: `${fleet.sd.w}x${fleet.sd.h}`, stopped: vehicles.filter((v) => v.stopped).length, cpuMs: +cpuMs.toFixed(3) }) };
 }

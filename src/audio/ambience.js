@@ -71,6 +71,14 @@ export class Ambience {
     this.airPan = panner(ctx, 0);
     chain(engine.pink, this.airBP, biquadNode(ctx, 'lowpass', 2400, -3), this.airGain, this.airPan, this.cityOut);
     this.sCityOut = new Smooth(this.cityOut.gain, CITY_GAIN * engine.trim('city'), 0.1);
+
+    // ---- wind between the towers (state.wind), duller indoors
+    this.windGain = gain(ctx, 0);
+    this.windLP = biquadNode(ctx, 'lowpass', 9000, -3);
+    chain(this.windGain, this.windLP, bus.dry);
+    this.sWind = new Smooth(this.windGain.gain, 0, 0.6);
+    this.sWindLP = new Smooth(this.windLP.frequency, 9000, 0.4, 20);
+    this.wind = null;
   }
 
   /** @param {number} t  start time */
@@ -118,6 +126,71 @@ export class Ambience {
       p.linearRampToValueAtTime(0, tt + up + down);
       return tt + up + down + carRng.range(7, 20);
     });
+
+    // the wind: one stereo loop that follows the slow motion
+    const ws = e.ctx.createBufferSource();
+    ws.buffer = e.buf('wind');
+    ws.loop = true;
+    ws.connect(this.windGain);
+    e.rate(ws.playbackRate, 1);
+    ws.start(t, rng() * ws.buffer.duration);
+    this.wind = ws;
+    e.noteSources(1, t, Infinity);
+
+    // a siren far away, now and then: a wail or a two-tone, crossing somewhere behind the towers
+    const sirenRng = rng.fork('sirens');
+    e.addProcess(t + sirenRng.range(12, 30), (tt, now) => {
+      if (tt < now) tt = now + 0.02;
+      this.siren(tt, sirenRng);
+      return tt + sirenRng.range(35, 90);
+    });
+    // thunder far away when it rains hard (the storm's own thunder comes with its lightning)
+    const thRng = rng.fork('thunder');
+    e.addProcess(t + thRng.range(15, 40), (tt, now) => {
+      if (tt < now) tt = now + 0.02;
+      if (e.state.rain > 0.45 && !e.state.storm) e.sfx.thunder({ distance: thRng.range(0.65, 1), gain: 0.7 }, tt);
+      return tt + thRng.range(25, 75);
+    });
+    // the elevated train beyond the towers
+    const trRng = rng.fork('train');
+    e.addProcess(t + trRng.range(40, 80), (tt, now) => {
+      if (tt < now) tt = now + 0.02;
+      e.sfx.train({ dir: trRng.chance(0.5) ? 1 : -1, gain: 0.55 }, tt);
+      return tt + trRng.range(80, 170);
+    });
+  }
+
+  /** A siren far off: a wail or a hi-lo, behind the buildings (dull, wet), drifting across the stage. */
+  siren(t, rng) {
+    const e = this.e, ctx = e.ctx;
+    const dur = rng.range(8, 14), wail = rng.chance(0.55);
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    const bp = biquadNode(ctx, 'bandpass', 1100, 0.9);
+    const lp = biquadNode(ctx, 'lowpass', rng.range(1300, 2200), -3);
+    const g = gain(ctx, 0);
+    const p = panner(ctx, 0);
+    const w = gain(ctx, 0.6);
+    chain(o, bp, lp, g, p, e.buses.ambience.dry);
+    chain(g, w, e.buses.ambience.wet);
+    const f = o.frequency, drift = rng.range(0.96, 1.03);
+    f.setValueAtTime(700, t);
+    for (let s = 0; s < dur; ) {
+      const k = 1 + (drift - 1) * (s / dur);
+      if (wail) { f.linearRampToValueAtTime(1350 * k, t + s + 1.6); f.linearRampToValueAtTime(680 * k, t + s + 3.4); s += 3.4; }
+      else { f.setValueAtTime(960 * k, t + s); f.setValueAtTime(770 * k, t + s + 0.62); s += 1.24; }
+    }
+    const peak = rng.range(0.03, 0.06);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(peak, t + dur * 0.4);
+    g.gain.linearRampToValueAtTime(peak * 0.7, t + dur * 0.7);
+    g.gain.linearRampToValueAtTime(0, t + dur);
+    const side = rng.chance(0.5) ? 1 : -1;
+    p.pan.setValueAtTime(-0.7 * side, t);
+    p.pan.linearRampToValueAtTime(0.7 * side, t + dur);
+    o.start(t);
+    o.stop(t + dur + 0.05);
+    e.track([o], [bp, lp, g, p, w], t, t + dur + 0.05);
   }
 
   /**
@@ -146,6 +219,7 @@ export class Ambience {
     src.buffer = this.e.buf(name);
     src.loop = true;
     src.connect(dest);
+    src._rate = this.e.rate(src.playbackRate, 1);
     src.start(t, this.rng() * src.buffer.duration);
     return src;
   }
@@ -153,6 +227,7 @@ export class Ambience {
   /** Stops looping sources at t (scheduled) and disconnects each one when it has ended. */
   unloop(sources, t, t0) {
     for (const s of sources) {
+      if (s._rate) this.e.rated.delete(s._rate);
       s.stop(t);
       s.onended = () => {
         try { s.disconnect(); } catch (err) { /* gone */ }
@@ -171,7 +246,6 @@ export class Ambience {
     const s = clamp(e.state.shelter, 0, 1);
     const raining = r > 0.004;
     this.sRainOut.set(RAIN_GAIN * e.trim('rain'), now);
-    this.sCityOut.set(CITY_GAIN * e.trim('city'), now);
 
     // open-air sources exist only while it rains (and a little longer, so the fade-out completes)
     if (raining) {
@@ -204,7 +278,14 @@ export class Ambience {
     this.sWash.set(smoothstep(0.02, 0.9, r) * 0.55, now);
     this.sFabric.set(s * smoothstep(0.0, 0.45, r) * 0.85, now);
     // under an awning the open rain loses its top end and half its level
-    this.sOpenLP.set(xerp(11000, 1700, s), now);
-    this.sOpenGain.set(1 - 0.55 * s, now);
+    // indoors the rain is a dull roar through the walls and the window
+    const inside = e.state.space && e.state.space !== 'street';
+    this.sOpenLP.set(inside ? 650 : xerp(11000, 1700, s), now);
+    this.sOpenGain.set(inside ? 0.4 : 1 - 0.55 * s, now);
+    this.sCityOut.set(CITY_GAIN * e.trim('city') * (inside ? 0.55 : 1), now);
+    // the wind: a floor of it always (the canyon breathes), more with state.wind and the rain; indoors only a whisper
+    const w = clamp(e.state.wind === undefined ? 0.1 : e.state.wind, 0, 1);
+    this.sWind.set((0.1 + 0.9 * smoothstep(0, 0.6, w) + 0.15 * r) * 0.32 * e.trim('wind') * (inside ? 0.25 : 1), now);
+    this.sWindLP.set(inside ? 700 : 9000, now);
   }
 }

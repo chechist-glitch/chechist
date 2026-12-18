@@ -230,6 +230,7 @@ export function createPhysics(sys, o = {}) {
         y[i] = gy + ext;
         if (vy[i] < 0) {
           const impact = -vy[i];
+          if (sys.onLand && impact > 40 && kind[i] === 0) sys.onLand(x[i], gy, z[i], mat[i], impact, hw[i] * hh[i]);   // (the sound)
           vy[i] = impact > 30 ? impact * m.restitution : 0;
           const fr = m.friction;
           vx[i] *= 1 - fr * 0.6; vz[i] *= 1 - fr * 0.6;
