@@ -62,6 +62,7 @@ export function createGame(engine, o = {}) {
   // the depth of the player's plane: the street / a room's walk plane, plus how far into a facade a climb takes it
   const planeZ = () => rooms.z + (player.depth || 0);
   const weapon = createWeapon(engine, { bus, getWorld: () => player.world, getZ: planeZ, tune: tune.weapon });
+  if (avatar.fill) avatar.fill.lookFree = true;          // the eye light keeps its reach under the look's shorter lights
   director.reserve();
   const feel = createFeel(engine, { bus, input });
   const occluders = createOccluders(engine);

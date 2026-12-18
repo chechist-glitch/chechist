@@ -317,7 +317,7 @@ export function createRooms(engine, o) {
       const zIn = FACADE_Z + b.room.walk.zRel;
       const cx = (b.slot.roomX0 + b.slot.roomX1) / 2;
       const tall = b.slot.roomH > 120;
-      const f = { x: cx, y: (tall ? 100 : 74) + Math.max(0, py) * 0.6, zoom: T.roomZoom * (tall ? 0.9 : 1), follow: 0.45, pitch: 3.5 };
+      const f = { x: cx, y: (tall ? 100 : 58) + Math.max(0, py) * 0.6, zoom: T.roomZoom * (tall ? 0.9 : 1), follow: 0.45, pitch: 3.5 };
       const moving = phase === 'entering' || phase === 'leaving';
       // the focus: the middle of the room, the zone from the glass to the back wall (director: focusNear 26 x zone)
       const mid = FACADE_Z + b.room.info.depth / 2, zone = Math.max(T.insideZone, (mid - FACADE_Z + 4) / 26);
