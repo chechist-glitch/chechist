@@ -305,6 +305,8 @@ export function attachDress(engine, game, opts = {}) {
   const post = engine.post;
   let look = 0, base = null, lit = null;
   if (game.rooms.tune) Object.assign(game.rooms.tune, { dimStreet: tune.streetDim, insideLight: tune.roomLight });
+  // the look of the light (short reach, atmos.js) is for the set: the player's own fill keeps its reach
+  if (game.avatar && game.avatar.fill) game.avatar.fill.lookFree = true;
   function applyLook(a) {
     const k = (v, f) => v * (1 - a * (1 - f));
     scene.rain.intensity = k(base.rain, tune.rain);

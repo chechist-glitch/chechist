@@ -47,8 +47,10 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
   - edificios conectados por núcleos de escalera o ascensor;
   - rótulos en japonés y glifos inventados (`src/art/font.js`).
 - **Juego:**
-  - cámara de operador lejana (zoom 0,78, se ven cinco plantas): retraso, zoom dinámico y cámara al hombro
-    (`DIRECTOR_TUNING.handheld`, o `cam=handheld:x` en la URL);
+  - cámara de operador lejana y orbitada (zoom 0,62, órbita de reposo de −6°; 98b5be4): retraso, zoom dinámico,
+    cámara al hombro (`DIRECTOR_TUNING.handheld`, o `cam=handheld:x` en la URL) y REVEAL (se aleja hasta un 40 %
+    con explosiones grandes). Ojo: la escena ya pinta unos 668 draws (antes 375), y este plano añade un 15 % de draws
+    y un 34 % de lonchas. Falta una pasada de rendimiento al final;
   - menú radial a cámara lenta (`src/game/wheel.js`): se abre manteniendo Tab, el botón central o LB; los
     poderes que se registran en el arsenal salen solos (con `entry.desc` como descripción);
   - apuntado libre con el ratón (`src/game/aim.js`), una mira animada por arma (`sights.js`) y ayuda con H;
@@ -71,17 +73,29 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
   - gente, tráfico, coches voladores, animales, lluvia y asfalto;
   - salas vestidas al entrar (`src/life/dress.js`): cada cosa es una pieza `sala-<material>-<cosa>`;
   - la gente y el gato reaccionan a los tiros;
-  - gente a la escala nueva: adultos de 53, 57 y 61 px y niños de 42, en pixel art nativo (el jugador sigue en 74
-    hasta que Movimiento lo redibuje a ~58);
+  - gente a la escala nueva: adultos de 53, 57 y 61 px y niños de 42, en pixel art nativo;
+  - luz con menos alcance y más contraste (d4b34f8, 48e4ea8): alcance, ganancia y ambiente en `renderer.js`
+    (`lookReach`, `lookFalloff`); las luces marcadas con `lookFree` no se recortan;
+- **Personaje:** 58 px dibujado nativo, caja de 15,7 × 53,3 px y saltos escalados (Movimiento, 8314831). La pista de
+  parkour es ahora un andamio y una máquina expendedora junto a la escalera de la plaza, que mide 320 px y se trepa.
+  Guion `parkour` de 12,3 s.
   - textos en japonés.
 
 ## Qué falta por terminar (en marcha)
 
-- **Óptica:** profundidad de campo más definida, bokeh cuadrado y brillos especulares que se conviertan en bokeh.
-  Su primer commit (85e2dc2) no está unido: el shader `lensSplit` usa 8 salidas MRT y no compila donde
-  `MAX_DRAW_BUFFERS` es menor (WebGL2 solo garantiza 4). Al unirla, el bloque `r.forwardHooks` de Destrucción va
-  delante de su comentario «the rain is drawn after the lens» en `atmos.js`.
-- **Vida:** menos luz general, caída de luces más corta, más contraste, exposición, tonemap y bloom.
+- **Óptica:** ya están unidos la lente fina por lonchas, el bokeh CUADRADO por defecto (`post.bokehShape`:
+  `'square'`, `'round'` o `'blades'`) y los brillos especulares (`post.glints = 1`). Los brillos salen en la carretera
+  mojada, los charcos, el metal, el cristal y la chapa; reaccionan a cada luz (los fogonazos también), titilan y se
+  vuelven bokeh. Ningún pase usa más de 4 salidas, así que va también en SwiftShader. Coste: +2,2 ms de GPU a
+  1920×804 en high. Falta: densidad de brillos por material y el vídeo.
+  Ojo al unir Jugabilidad y Destrucción: sus ramas llevan el 85e2dc2 viejo de Óptica. Si chocan en `dof.js`,
+  `shaders/dof.js`, `atmos.js` o `director.js`, hay que quedarse con la versión de la principal (la de Óptica nueva).
+  Lección para la principal: probar cada unión en una rama temporal y mover la principal solo cuando el juego
+  arranca, porque las ramas hijas unen la principal en cualquier momento. Ya pasó una vez: un primer intento de
+  Óptica (85e2dc2) se coló y se deshizo con el revert 54f5d73. Su versión nueva es otro commit y entra sin tocar
+  ese revert.
+- **Capturas:** `tools/shot.cjs --gpu` dibuja en la GPU de verdad (ANGLE / D3D11). Es unas tres veces más rápido
+  que SwiftShader y tiene los mismos límites que un navegador. Sin `--gpu` sigue usando SwiftShader.
 - **Jugabilidad:** fogonazo mucho más bestia con luz fuerte que proyecte sombras y dé especulares, y el fallo del
   círculo oscuro en el centro al disparar.
 - **Destrucción**, por este orden:
@@ -91,9 +105,10 @@ node tools/build.cjs --entry src/dev/play_entry.js --template src/dev/blank.html
   4. volutas en lo alto de la columna de humo (ahora arriba parece un velo).
 - **Jugabilidad:** quitar el bloqueo de las armas dentro de los locales (cuando Destrucción lo tenga) y enganchar
   el brazo al personaje nuevo de Movimiento.
-- **Movimiento:**
-  - personaje redibujado a unos 58 px, que quepa por una puerta de 68;
-  - animación por partes con física (muelles, abrigo, pelo, IK y ragdoll).
+- **Movimiento:** muñeco dinámico redibujado cada fotograma desde un esqueleto con muelles: abrigo, bufanda, pelo y
+  antena con física, inclinación y peso, pies y brazo por IK, y, si queda presupuesto, ragdoll con las explosiones.
+- **Jugabilidad y Destrucción:** marcar sus luces de fogonazo y explosión con `lookFree`, para que no les afecte el
+  alcance corto de la luz nueva de Vida y destaquen.
 - **Pantalla de carga:** barra de neón, carga por pasos y minijuego con el ratón.
 
 ## Qué había hecho la etapa en la nube

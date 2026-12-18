@@ -42,37 +42,39 @@ float ladderT(float c) {
 /**
  * The APERTURE: coverage of the offset o (in units of the blur radius) of a blur disc centred at the frame position
  * p (-1..1 across the frame, length 1 in the corners).
- *   u_ap = (blades: 0 = round, 3+ = polygon; blade rotation (rad); roundness of the blades 0..1; cat's eye 0..1)
- * Cat's eye (optical vignetting): towards the edges of the frame the disc is cut by the rim of the lens barrel, a
- * second circle shifted outwards, and turns into the lemon shape of real lenses.
+ *   u_ap = (sides: 0 = round, 4 = square, 5+ = blades; rotation (rad); roundness of the corners 0..1; cat's eye 0..1)
+ * A polygon has the AREA of the round disc of the same radius (so the amount of blur does not change with the
+ * shape): its corners reach apertureExt() > 1. Cat's eye (optical vignetting): towards the edges of the frame the
+ * shape is cut by the rim of the lens barrel, a circle shifted outwards, as on real lenses.
  */
 export const APERTURE_GLSL = `
 uniform vec4 u_ap;
 const float CAT_R = 1.12;
 vec2 catShift(vec2 p) { return p * (u_ap.w * 0.75); }
+// polygon of circumradius 1 against the unit disc: area ratio
+float polyArea() { return u_ap.x / 6.2831853 * sin(6.2831853 / u_ap.x); }
+float apertureExt() { return u_ap.x >= 3.0 ? mix(inversesqrt(polyArea()), 1.0, u_ap.z) : 1.0; }
+// distance in the metric of the aperture: <= 1 inside
 float apertureDist(vec2 o) {
   float d = length(o);
   if (u_ap.x >= 3.0) {
     float seg = 6.2831853 / u_ap.x;
     float a = atan(o.y, o.x) - u_ap.y;
     float pa = mod(a, seg) - 0.5 * seg;
-    d = mix(d * cos(pa) / cos(0.5 * seg), d, u_ap.z);
+    d = mix(d * cos(pa) / cos(0.5 * seg) * sqrt(polyArea()), d, u_ap.z);
   }
   return d;
 }
 // soft = half width of the anti-aliased edge, in units of the radius
 float aperture(vec2 o, vec2 p, float soft) {
   float m = 1.0 - smoothstep(1.0 - soft, 1.0 + soft, apertureDist(o));
-  if (u_ap.w > 0.0) m *= 1.0 - smoothstep(CAT_R - soft, CAT_R + soft, length(o + catShift(p)));
+  if (u_ap.w > 0.0) m *= 1.0 - smoothstep(CAT_R - soft, CAT_R + soft, length(o + catShift(p)) / apertureExt());
   return m;
 }
-// area of the aperture relative to the round disc (energy normalisation of the scattered discs)
+// area of the aperture relative to the round disc (energy normalisation of the scattered discs): the shape keeps
+// the area of the disc; the cat's eye cuts it
 float apertureArea(vec2 p) {
   float k = 1.0;
-  if (u_ap.x >= 3.0) {
-    float n = u_ap.x;
-    k = mix(n / 6.2831853 * sin(6.2831853 / n) * pow(cos(3.14159265 / n), -2.0), 1.0, u_ap.z);
-  }
   float d = length(catShift(p));
   if (d > CAT_R - 1.0) {
     // intersection of the unit circle and the barrel circle (radius CAT_R) at distance d
@@ -93,22 +95,23 @@ float apertureArea(vec2 p) {
  * excess to the bokeh sprites (they open into exact discs, see BOKEH_VS) instead of to the slab.
  *   u_src = lit scene, optical depth in alpha      u_mean = the scene before reflections (mipmapped): local level
  *   u_hi = (threshold, blur radius where the bokeh starts, .. where it is full, mip level of the local level)
- * o0..o4 = the slabs (premultiplied colour, coverage); o5, o6 = the KNOWN fraction of slabs 0..3, 4 (what is not
- * hidden by nearer slabs); o7 = bokeh excess (rgb) and its luminance x circle of confusion (a; mipmapped, the
- * mips sum it: circle of confusion = a / luminance).
+ * At most 4 outputs per pass (all WebGL2 has for sure), so three variants of the same pass:
+ *   default          o0..o3 = slabs 0..3 (premultiplied colour, coverage)
+ *   #define SPLIT_B  o0, o1 = slabs 4, 5; o2, o3 = the KNOWN fraction of slabs 0..3, 4..5 (what is not hidden by
+ *                    nearer slabs)
+ *   #define SPLIT_H  o0 = only the bokeh excess (rgb) and its luminance x circle of confusion (a; mipmapped, the
+ *                    mips sum it: circle of confusion = a / luminance) - the same excess the slabs leave out
  */
 export const SPLIT_FS = `
 uniform sampler2D u_src;
 uniform sampler2D u_mean;
 uniform vec4 u_hi;
 layout(location = 0) out vec4 o0;
+#ifndef SPLIT_H
 layout(location = 1) out vec4 o1;
 layout(location = 2) out vec4 o2;
 layout(location = 3) out vec4 o3;
-layout(location = 4) out vec4 o4;
-layout(location = 5) out vec4 o5;
-layout(location = 6) out vec4 o6;
-layout(location = 7) out vec4 o7;
+#endif
 in vec2 v_uv;
 ${FRAME_GLSL}
 ${COC_GLSL}
@@ -117,12 +120,12 @@ const vec3 LUM = vec3(0.2126, 0.7152, 0.0722);
 void main() {
   ivec2 ip = ivec2(gl_FragCoord.xy) * 2;
   ivec2 mx = textureSize(u_src, 0) - 1;
-  vec4 s0 = vec4(0.0), s1 = vec4(0.0), s2 = vec4(0.0), s3 = vec4(0.0), s4 = vec4(0.0);
+  vec4 s0 = vec4(0.0), s1 = vec4(0.0), s2 = vec4(0.0), s3 = vec4(0.0), s4 = vec4(0.0), s5 = vec4(0.0);
   vec4 k03 = vec4(0.0);
-  float k4 = 0.0;
+  vec2 k45 = vec2(0.0);
   vec4 hi = vec4(0.0);
   float hiL = 0.0;
-  float thr = max(u_hi.x, 2.0 * dot(textureLod(u_mean, v_uv, u_hi.w).rgb, LUM));
+  float thr = max(u_hi.x, 1.6 * dot(textureLod(u_mean, v_uv, u_hi.w).rgb, LUM));
   for (int i = 0; i < 4; i++) {
     vec4 s = texelFetch(u_src, min(ip + ivec2(i & 1, i >> 1), mx), 0);
     float c = cocPx(s.a);
@@ -134,21 +137,29 @@ void main() {
     rgb -= h;
     float hl = dot(h, LUM);
     hi.rgb += h; hi.a += hl * c; hiL += hl;
+#ifndef SPLIT_H
     vec4 c1 = vec4(rgb, 1.0);
     s0 += c1 * max(0.0, 1.0 - abs(t)); s1 += c1 * max(0.0, 1.0 - abs(t - 1.0)); s2 += c1 * max(0.0, 1.0 - abs(t - 2.0));
-    s3 += c1 * max(0.0, 1.0 - abs(t - 3.0)); s4 += c1 * max(0.0, 1.0 - abs(t - 4.0));
+    s3 += c1 * max(0.0, 1.0 - abs(t - 3.0)); s4 += c1 * max(0.0, 1.0 - abs(t - 4.0)); s5 += c1 * max(0.0, 1.0 - abs(t - 5.0));
     k03 += clamp(vec4(0.0, 1.0, 2.0, 3.0) - t + 1.0, 0.0, 1.0);
-    k4 += clamp(5.0 - t, 0.0, 1.0);
+    k45 += clamp(vec2(4.0, 5.0) - t + 1.0, 0.0, 1.0);
+#endif
   }
-  o0 = s0 * 0.25; o1 = s1 * 0.25; o2 = s2 * 0.25; o3 = s3 * 0.25; o4 = s4 * 0.25;
-  o5 = k03 * 0.25;
-  o6 = vec4(k4 * 0.25, 0.0, 0.0, 0.0);
-  o7 = vec4(hi.rgb, hi.a) * 0.25;
+#if defined(SPLIT_H)
+  o0 = vec4(hi.rgb, hi.a) * 0.25;
+#elif defined(SPLIT_B)
+  o0 = s4 * 0.25; o1 = s5 * 0.25;
+  o2 = k03 * 0.25;
+  o3 = vec4(k45 * 0.25, 0.0, 0.0);
+#else
+  o0 = s0 * 0.25; o1 = s1 * 0.25; o2 = s2 * 0.25; o3 = s3 * 0.25;
+#endif
 }`;
 
 /**
- * SPLIT of the foreground layers (already half resolution, premultiplied, lit apart): o0..o3 = the slabs,
- * o4 = the known fraction of the four slabs, o5 = bokeh excess and its luminance x circle of confusion.
+ * SPLIT of the foreground layers (already half resolution, premultiplied, lit apart): o0..o3 = the slabs;
+ * variant #define SPLIT_K: o0 = the known fraction of the four slabs, o1 = bokeh excess and its luminance x circle
+ * of confusion.
  *   u_color = lit foreground (premultiplied), u_g0 = its albedo (alpha = coverage), u_g3 = its depth
  */
 export const SPLIT_FG_FS = `
@@ -158,10 +169,10 @@ uniform sampler2D u_g3;
 uniform vec4 u_hi;
 layout(location = 0) out vec4 o0;
 layout(location = 1) out vec4 o1;
+#ifndef SPLIT_K
 layout(location = 2) out vec4 o2;
 layout(location = 3) out vec4 o3;
-layout(location = 4) out vec4 o4;
-layout(location = 5) out vec4 o5;
+#endif
 ${FRAME_GLSL}
 ${COC_GLSL}
 ${LADDER_GLSL}
@@ -176,11 +187,14 @@ void main() {
   float e = max(lum - u_hi.x, 0.0) / max(lum, 1e-4);
   vec3 h = rgb * e;
   rgb -= h;
+#ifdef SPLIT_K
+  o0 = 1.0 - cov * (1.0 - clamp(vec4(0.0, 1.0, 2.0, 3.0) - t + 1.0, 0.0, 1.0));
+  o1 = vec4(h, dot(h, LUM) * c);
+#else
   vec4 c1 = vec4(rgb, cov);
   o0 = c1 * max(0.0, 1.0 - abs(t)); o1 = c1 * max(0.0, 1.0 - abs(t - 1.0));
   o2 = c1 * max(0.0, 1.0 - abs(t - 2.0)); o3 = c1 * max(0.0, 1.0 - abs(t - 3.0));
-  o4 = 1.0 - cov * (1.0 - clamp(vec4(0.0, 1.0, 2.0, 3.0) - t + 1.0, 0.0, 1.0));
-  o5 = vec4(h, dot(h, LUM) * c);
+#endif
 }`;
 
 /**
@@ -230,6 +244,7 @@ void main() {
   vec4 acc = vec4(0.0);
   float ws = 0.0;
   float lb = u_blur.y;
+  float ext = apertureExt();
   // centre tap
   {
     vec4 a = textureLod(u_slab, uv, lb);
@@ -239,7 +254,7 @@ void main() {
   }
   for (int i = 1; i <= 4; i++) {
     if (i > nr) break;
-    float rr = float(i) / float(nr);
+    float rr = float(i) / float(nr) * ext;
     int n = 6 * i;
     float a0 = float(i) * 0.6180339 * 6.2831853;
     for (int j = 0; j < 24; j++) {
@@ -300,7 +315,7 @@ void main() {
   float ch = u_bk.z * 0.05;                          // channel radius spread
   float sg = c < 0.0 ? -1.0 : 1.0;
   vec3 sc = vec3(1.0 - sg * ch, 1.0 + sg * ch, 1.0 - sg * ch);   // green bigger behind the focus, smaller in front
-  float ext = r * max(sc.g, sc.r) * (1.0 + u_ap.w * 0.2) + 1.5;
+  float ext = r * max(sc.g, sc.r) * apertureExt() + 1.5;
   vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
   vec2 px = cen + corner * ext;
   gl_Position = vec4(px * u_frame.xy - 1.0, 0.0, 1.0);
@@ -325,8 +340,10 @@ float disc(vec2 o, float r, vec2 p, float sg) {
   float soft = 0.75 / r;
   float m = aperture(o / r, p, soft);
   if (m <= 0.0) return 0.0;
-  float rho2 = dot(o, o) / (r * r);
-  return m * (1.0 + u_bk.y * sg * (2.0 * min(rho2, 1.0) - 1.0));   // energy-neutral radial profile
+  float q = min(apertureDist(o / r), 1.0), q3 = q * q * q;
+  // energy-neutral profile (the mean of 4 q^6 over the shape is 1): behind the focus a bright thin rim, in front a
+  // brighter core (spherical aberration)
+  return m * max(0.0, 1.0 + u_bk.y * sg * (4.0 * q3 * q3 - 1.0));
 }
 void main() {
   float r = v_s.x;

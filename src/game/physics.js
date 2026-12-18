@@ -10,8 +10,9 @@
 //                                               line of a facade); 'ladder' | 'pipe' | 'fireEscape' | 'wall' = columns
 //                                               climbed up and down. z = the depth of the thing (0 = the walk plane).
 //   platforms { x0, x1, y, z, kind }       what can be stood on up there: become one-way ledges.
-// A 'fireEscape' that rises from the ground to a platform is a STAIR: a ramp with gate = true, walked only once the
-// player boards it (up at its foot) or comes down from above (moveBox option stairs).
+// A 'fireEscape' that rises from the ground to a platform, no steeper than 2.2 : 1, is a STAIR: a ramp with gate = true,
+// walked only once the player boards it (up at its foot) or comes down from above (moveBox option stairs). A steeper
+// one (flights stacked up a tall wall) stays a column to climb.
 //
 // The player is a box { x (centre), y (feet), w, h }. moveBox resolves X then Y against the solids, then the
 // ledges and ramps for downward motion. All O(number of shapes); a street has a few dozen.
@@ -33,7 +34,7 @@ export function createWorld(o = {}) {
   for (const p of plats) W.ledges.push({ x0: p.x0, x1: p.x1, y: p.y, z: p.z, kind: p.kind || 'platform' });
   // stairs: a fire escape standing on the ground whose top meets the end of a platform (it climbs towards it)
   for (const c of W.climbs) {
-    if (c.kind !== 'fireEscape' || c.y0 > W.floorY + 4) continue;
+    if (c.kind !== 'fireEscape' || c.y0 > W.floorY + 4 || (c.y1 - c.y0) > 2.2 * (c.x1 - c.x0)) continue;
     const p = plats.find((q) => Math.abs(q.y - c.y1) < 8 && (Math.abs(q.x0 - c.x1) < 10 || Math.abs(q.x1 - c.x0) < 10));
     if (!p) continue;
     const right = Math.abs(p.x0 - c.x1) < 10, land = Math.min(16, (c.x1 - c.x0) * 0.25);
