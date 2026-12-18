@@ -434,6 +434,37 @@ bloques, `blastLight`, `post.duck` y las herramientas de grabación:
   `engine.update`; en `fx.js`, `explosion()` llama a `blast(ctx, X, Y, Z, params)` con los parámetros de la propuesta
   elegida (escala con `R` y `E`) y `index.js` de destrucción llama a `vox.update(dt)`.
 
+### Tercera y cuarta tanda (18-12-2026): experimentos y TÉCNICAS DISTINTAS
+
+**Tercera tanda, experimentos con la destrucción real** (`src/destruct/booms/scenarios.js`, `?boom=acera|bombona|coche|
+escaparate|cornisa|calzada|lluvia|onda|techo`). `bridgeDestruction` pasa lo visual de la destrucción del juego a los
+vóxeles físicos sin editar `src/destruct` (cambia en vivo `sys.fx.explosion`, `sys.flame`, `sys.smokeVoxel` y
+`sys.smoke.emit`): lo que se rompe, se rompe de verdad (cristal, coche, bombona, plantas) y lo que se ve es de vóxeles.
+`createShove`: la onda empuja con muelles a la gente, los carteles, la basura y los bolardos (sustituto de los ganchos
+de Vida y Clima). La explosión ocupa varias capas en Z, la luz de la bola cambia de color con la temperatura y el humo
+choca por debajo con pasarelas y cornisas. Grabados: `exp_acera` (con la cámara en marcha), `exp_onda`, `exp_coche`,
+`exp_bombona`, `exp_escaparate` y `exp_cornisa`. **El propietario no quiere más bolitas**: calzada, lluvia y techo se
+quedaron sin grabar a propósito.
+
+**Cuarta tanda, laboratorio de técnicas** (`src/destruct/booms/tech.js`, `?boom=<técnica>`). La misma explosión real
+(granada de energía 120 en x = jugador − 100, z = −4), el mismo sitio, la misma cámara, viento de 70 px/s y la misma
+onda. Solo cambia la técnica. Todas dibujan en CUATRO LIENZOS PLANOS de píxel a z −48, −22, 2 y 24 (de la calzada a la
+fachada; el de delante tapa a la gente y el de detrás queda tapado por ella) o en cubos duros. Son prototipos rápidos,
+sin pulir. Clips de 2 s en `ref/explosiones/tec_*.mp4`:
+- `rejilla`: los cuerpos físicos (ocultos) se agrupan en una rejilla 3D de 8 px; cada celda con materia es un cubo de
+  canto duro con su cara y sus lados en lonchas;
+- `automata`: autómata celular de 2 px, una rejilla por capa (el fuego sube y se apaga en humo, el humo va con el
+  viento, la arenilla cae y se amontona, la onda empuja las celdas);
+- `fluido`: un fluido 2D por capa (densidad, calor y velocidad, flotación y el aire del campo de fuerzas) pintado a 4–6
+  tonos con tramado Bayer y píxel de 4 px; ha salido pequeño;
+- `dibujada`: animación 2D a 12 fps hecha por código, en capas: bola con bandas de color, contorno y picos, nubes de
+  contorno con lóbulos, chispas y rayas de velocidad;
+- `cascotes`: la destrucción real a 260 de energía, mucho polvo fino y poco fuego;
+- `finas`: miles de puntos de 1–2 px (chispas, granos de humo y arena) con física y viento;
+- `hilos`: cada trozo deja una cinta de píxeles que el viento retuerce;
+- `luz`: casi solo luz (fogonazo enorme y apagón del 88 %) y onda: anillo tramado, polvo levantado y cosas que tiemblan;
+- `mezcla`: núcleo de cubos (rejilla) con humo de fluido posterizado.
+
 ## Rendimiento y escalado (Rendimiento, 18-12-2026)
 
 **Formato fijo y escalado.** El juego arranca en 16:9 con bandas negras, dibuja a una resolución interna FIJA (900p por
