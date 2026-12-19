@@ -41,10 +41,10 @@ export function createBoot(game, o = {}) {
       seatAt = { x: at.x, y: at.y === undefined ? p.y : at.y };
       chosen = d.get('preset') === 'carga' ? 'carga' : 'juego';        // what the options chose (they ran before)
       d.setPreset('carga');                                           // (not through the options: not saved)
-      if (p.place) p.place(at.x, at.y === undefined ? p.y : at.y, p.world); else { p.x = at.x; if (at.y !== undefined) p.y = at.y; }
-      if (at.facing) p.facing = at.facing;
-      p.control = false; p.vx = 0;
+      // (Movimiento's player.sit places them on the seat, feet on the floor, and holds them there; else held here)
       if (p.sit) p.sit(at);
+      else { if (p.place) p.place(at.x, at.y === undefined ? p.y : at.y, p.world); else { p.x = at.x; if (at.y !== undefined) p.y = at.y; } if (at.facing) p.facing = at.facing; }
+      p.control = false; p.vx = 0;
       if (game.bus) game.bus.emit('seat', { x: p.x, y: p.y, z: at.z || 0, facing: p.facing });
       const shot = o.camera === 'carga' ? LOADER_SHOT : o.camera && typeof o.camera === 'object' ? o.camera : null;
       if (shot && d.lock) d.lock(shot);
