@@ -102,6 +102,8 @@ export function createGame(engine, o = {}) {
     /** the street's exposure before the shop's eye, the flashes and the menu (a camera preset may change it) */
     get exposureBase() { return baseExposure; },
     set exposureBase(v) { baseExposure = +v || 1; },
+    /** the start (boot.js: seated at the loading screen's camera until the first press), set by the page, or null */
+    boot: null,
     /** null, or () => 0..1: what moves round the player beyond the events (the page: bodies tumbling, traffic) */
     activity: null,
     /** the ways in at height (heights.js, set by the page from the city's entrances), or null */
@@ -138,6 +140,7 @@ export function createGame(engine, o = {}) {
       const busy = high || (game.heights && game.heights.active ? false : rooms.update(dt, player, input, avatar));
       if (!busy) player.update(input, dt);
       for (const a of game.abilities) a.update(dt, game);
+      if (game.boot) game.boot.update(dt);
       avatar.z = baseZ();
       avatar.update(player, t);
       game.aim.update(dt);

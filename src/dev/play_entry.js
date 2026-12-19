@@ -57,6 +57,7 @@ import { makeCrates, makePallet } from '../art/city/props.js';
 import { attachDestruction } from '../destruct/game.js';
 import { attachPowers } from '../destruct/powers.js';
 import { createHeights } from '../game/heights.js';
+import { createBoot } from '../game/boot.js';
 import { attachPhysicalWeapons } from '../game/physical.js';
 import { attachDress } from '../life/dress.js';
 import { installGameLife } from '../life/game.js';
@@ -286,23 +287,35 @@ async function load(params, num, loader, at) {
   // the camera preset 'carga' (F2, or Cámara in the options): the director films as the loading screen
   // (src/ui/loader_scene.js); here the rest of its look - exposure, bloom, vignette, the focus zone and the screen's own
   // resolution - put back as it was when it goes off
+  // (a: how much of the preset's look, 0..1 - the director blends it in and out with dir.setPreset)
   let presetWas = null;
-  game.director.onPreset = (name) => {
+  game.director.onPreset = (name, a) => {
     const post = engine.post;
-    if (name === 'carga' && !presetWas) {
+    if (a === undefined) a = name === 'carga' ? 1 : 0;
+    if (a > 0 && !presetWas) {
       presetWas = { exposure: game.exposureBase, bloom: post.bloom, vignette: post.vignette, focusNear: post.focusNear, focusFar: post.focusFar,
         dofFar: post.dofFar, focusZ: post.focusZ, fStop: post.fStop, height: display ? display.values.height : null };
-      game.exposureBase = 0.85;
-      Object.assign(post, { bloom: 0.3, vignette: 0.7, focusNear: -30, focusFar: 90, dofFar: 5, focusZ: null, fStop: 1.4 });
+      Object.assign(post, { focusNear: -30, focusFar: 90, dofFar: 5 });
+      if (name === 'carga') Object.assign(post, { focusZ: null, fStop: 1.4 });
       if (display) display.set({ height: 0 });
-    } else if (name !== 'carga' && presetWas) {
-      const w = presetWas; presetWas = null;
+    }
+    if (!presetWas) return;
+    const w = presetWas, L = (x, y) => x + (y - x) * a;
+    if (a <= 0) {
+      presetWas = null;
       game.exposureBase = w.exposure;
       Object.assign(post, { bloom: w.bloom, vignette: w.vignette, focusNear: w.focusNear, focusFar: w.focusFar, dofFar: w.dofFar, focusZ: w.focusZ, fStop: w.fStop });
       if (display && w.height !== null) display.set({ height: w.height });
+      return;
     }
+    game.exposureBase = L(w.exposure, 0.85);
+    post.bloom = L(w.bloom, 0.3); post.vignette = L(w.vignette, 0.7);
   };
   const options = params.get('options') === '0' ? null : createOptions(engine, game, { storage: params.get('manual') !== '1', display, audio: sound.audio });
+  // the start (src/game/boot.js): the loading screen hands over with game.boot.seat(...) - the player sitting, the
+  // camera its own - and the first press stands them up; boot=x[,y[,z]] (dev) sits them there without it
+  game.boot = createBoot(game);
+  if (params.get('boot')) { const [bx, by, bz] = params.get('boot').split(',').map(Number); game.boot.seat({ x: bx, y: by || 0, z: bz || 0, facing: 1 }); }
   // F2: the camera preset 'carga' on / off (through the options, which save it)
   window.addEventListener('keydown', (e) => {
     if (e.code !== 'F2' || e.repeat) return;

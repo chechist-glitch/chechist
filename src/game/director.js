@@ -51,8 +51,9 @@
 //   PRESET   dir.set('preset', 'carga') films the street EXACTLY as the loading screen (src/ui/loader_scene.js): zoom 1,
 //            pitch 3, no roll, fisheye 0.08, a frontal shot (no orbit, no low angle), a light hand, no dynamic zoom
 //            or reveal pulling out, the focus left to the lens zone; following the player and keeping the safe
-//            frame. 'juego' puts every setting back. dir.onPreset(name) (the page) does the rest of the look: exposure,
-//            bloom, vignette, focus zone, the screen's own resolution.
+//            frame. 'juego' puts every setting back. dir.onPreset(name, a) (the page) does the rest of the look:
+//            exposure, bloom, vignette, focus zone, the screen's own resolution (a: how much of the preset, 0..1).
+//            dir.setPreset(name, seconds) goes there smoothly: every setting blends, the page's look with it.
 //   SAFE     the last word, after every effect (hits, hand, sight, zoom, orbit, reveal, lens): the whole player - and
 //            the sight when it is near them - stays inside the frame less tune.safe of each edge. The frame slides
 //            (across: x; up and down: the lens shift) and, if they cannot fit, widens. Measured with the real
@@ -186,6 +187,8 @@ export function createDirector(engine, o = {}) {
   const halfW = (zoom, z) => (160 / zoom) * (engine.camera.aspect || 2.39) * (CAM_D + (z || 0)) / CAM_D;
   let revealUntil = -1, revealK = 0;
   let presetSaved = null;                          // the settings a preset replaced (dir.set('preset', ...))
+  let blend = null;                                // a preset being blended in or out (dir.setPreset)
+  const refOf = (v) => (v === undefined ? ZOOM_REF : v);
   let interest = 0, poiNear = 0;
   // the handheld wander: three slow incommensurate sines per channel, phases from the seed
   const ph = (i) => (((Math.sin((o.seed || 7) * 12.9898 + i * 78.233) * 43758.5453) % 1) + 1) % 1 * 6.2832;
@@ -234,8 +237,26 @@ export function createDirector(engine, o = {}) {
     hit(shake = 0, zoom = 0) { if (shake > 0) { shaker.add(shake * T.hitScale); interest += T.opHit * Math.min(1, shake); } if (zoom) S.punch.kick(zoom * 32 * T.hitScale); if (shake >= 0.85) dir.reveal(Math.min(1, shake)); },
     /** a camera setting by key (DIRECTOR_OPTIONS): 'fov' is the vertical field of view in degrees, the rest are tune */
     get(key) { return key === 'fov' ? 2 * Math.atan(160 / (T.zoom * CAM_D)) / DEG : key === 'preset' ? (T.preset || 'juego') : T[key]; },
-    /** null, or (name) => the page's part of a preset (exposure, bloom, focus, resolution): see PRESET */
+    /** null, or (name, a) => the page's part of a preset (exposure, bloom, focus, resolution): see PRESET */
     onPreset: null,
+    /** go to a preset ('carga' | 'juego') in seconds (0 = at once, as dir.set('preset', name)) */
+    setPreset(name, seconds = 0) {
+      const on = name === 'carga';
+      if (!(seconds > 0)) { blend = null; dir.set('preset', on ? 'carga' : 'juego'); return; }
+      if (!blend && on === (T.preset === 'carga')) return;
+      const from = {}, to = {};
+      if (on) {
+        if (!presetSaved) { presetSaved = {}; for (const k in PRESET_CARGA) presetSaved[k] = T[k]; }
+        for (const k in PRESET_CARGA) { from[k] = T[k]; to[k] = PRESET_CARGA[k]; }
+      } else {
+        for (const k in PRESET_CARGA) { from[k] = T[k]; to[k] = presetSaved ? presetSaved[k] : DIRECTOR_TUNING[k]; }
+        presetSaved = null;
+      }
+      from.zoomRef = refOf(from.zoomRef); to.zoomRef = refOf(to.zoomRef);
+      T.preset = on ? 'carga' : 'juego';
+      blend = { from, to, t: 0, dur: seconds, on };
+      if (on) dir.reserve();
+    },
     /** set a camera setting by key (DIRECTOR_OPTIONS); lens settings re-reserve the lens margins */
     set(key, v) {
       // while a preset is on, its own settings are kept for when it goes off (the menu re-applies saved values)
@@ -269,6 +290,13 @@ export function createDirector(engine, o = {}) {
      */
     update(dt, t, sub) {
       if (!last) dir.snap(sub);
+      if (blend) {                                 // a preset blending in or out
+        blend.t += dt;
+        const s = smoothstep(0, 1, blend.t / blend.dur);
+        for (const k in blend.to) { const a = blend.from[k], b = blend.to[k]; T[k] = typeof a === 'number' && typeof b === 'number' ? lerp(a, b, s) : s >= 1 ? b : a; }
+        if (dir.onPreset) dir.onPreset(T.preset, blend.on ? s : 1 - s);
+        if (s >= 1) { if (!blend.on && T.zoomRef === ZOOM_REF) T.zoomRef = undefined; blend = null; dir.reserve(); }
+      }
       last = sub; time = t;
       const runSpeed = 212;
       const vn = clamp(sub.vx / runSpeed, -1, 1);
