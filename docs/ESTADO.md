@@ -486,6 +486,10 @@ El propietario esperaba «más variedad y más espectacular la explosión del pr
   `enorme`.
 - **Laboratorio**: `?boom=<tipo>`. El fogonazo quema la imagen dos fotogramas (exposición ×7 y ×3); la onda sale por
   delante levantando polvo; los cascotes con estela de humo atraviesan la bola; hay apagón y luz que cambia de color.
+- `cadena`: tres bolas a lo largo de la calle, separadas 0,35 s, que se empujan el gas.
+- Grabados los nueve: `hero_{gasolina,gas,seco,anillo,soplete,rodante,plasma,cadena,enorme}.mp4` y su cuadrícula a
+  velocidad real, `bolas_cuadricula.mp4`. Pendiente: con el fogonazo, la lluvia de delante se ilumina mucho (se ve un
+  velo de rayas blancas en el plano cercano) y hay que bajarla; la bola de la granada pequeña no se ha grabado sola.
 - **`tools/boom_hero.cjs`**: plano cercano y bajo (`cam=zoom:1.3,y:2,…`, sin el alejamiento automático) a velocidad real
   2 s, luego los primeros 0,75 s a ×4 y luego el plano de juego. Clips en `ref/explosiones/hero_<tipo>.mp4`.
 

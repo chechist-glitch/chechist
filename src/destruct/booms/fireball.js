@@ -47,6 +47,9 @@ export const KINDS = {
   // cyberpunk plasma: violet and cyan gas, a hard bright core, little soot that glows magenta as it dies
   plasma: { fuel: 200, heat: 140, soot: 6, r: 20, push: 420, up: 40, dur: 0.1, stretch: [1, 1, 1], burn: 5.0, heatK: 5, sootK: 0.6,
     buoy: 16, vort: 7.0, turb: 220, keep: [0.85, 0.4, 0.4], tongues: 6, palette: 1 },
+  // a chain: three blasts along the street (the lab fires them 0.35 s apart), each ball pushing the others' gas
+  cadena: { fuel: 170, heat: 55, soot: 26, r: 15, push: 360, up: 50, dur: 0.1, stretch: [1.2, 0.9, 1.1], burn: 3.4, heatK: 4.0, sootK: 2.0,
+    buoy: 28, vort: 4.5, turb: 150, keep: [0.92, 0.36, 0.45], tongues: 3, palette: 0 },
   // a small grenade
   granada: { fuel: 90, heat: 40, soot: 14, r: 11, push: 300, up: 40, dur: 0.08, stretch: [1, 1, 1], burn: 4.0, heatK: 4.0, sootK: 1.8,
     buoy: 26, vort: 4.0, turb: 140, keep: [0.9, 0.42, 0.4], tongues: 2, palette: 0 },

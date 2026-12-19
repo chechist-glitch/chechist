@@ -139,6 +139,7 @@ function install(A) {
       const ex = { x: w.x, y: 6, z: num('bz', -4), radius: 70, energy: which === 'seco' ? 240 : which === 'enorme' ? 260 : which === 'granada' ? 70 : 120 };
       if (which === 'soplete') { ex.z = 52; ex.y = 24; }
       if (which === 'anillo') { const t = A.destruct.destruct.targets.filter((q) => q.sprite && q.sprite.layer && q.sprite.layer.name === 'aparcados').reduce((b, q) => (!b || Math.abs((q.X0 + q.X1) / 2 - w.x) < Math.abs((b.X0 + b.X1) / 2 - w.x) ? q : b), null); if (t) ex.z = (t.zBase + t.zFront) / 2; ex.energy = 200; }
+      if (which === 'cadena') { [-110, 0, 110].forEach((dx, i) => kit.after(i * 0.35, () => A.destruct.destruct.explode({ ...ex, x: w.x + dx, z: ex.z + (i - 1) * 6 }))); return; }
       A.destruct.destruct.explode(ex);
       return;
     }
