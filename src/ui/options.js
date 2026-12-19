@@ -95,6 +95,7 @@ export function createOptions(engine, game, o = {}) {
   // the game turns automatic quality on when it starts (play_entry, after this): on by default, the saved choice is put
   // back in listen()
   if ('autoQuality' in engine) DEFAULTS.autoQuality = true;
+  DEFAULTS.traced = true;                        // ray tracing: always on (ssr.js, renderer.js), shown as such
   const values = { ...DEFAULTS };
   if (o.storage !== false) {
     try { Object.assign(values, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { /* no storage here */ }
@@ -138,6 +139,7 @@ export function createOptions(engine, game, o = {}) {
     switch (key) {
       case 'quality': if (engine.setQuality && (!engine.quality || engine.quality.name !== v)) engine.setQuality(v); break;
       case 'autoQuality': if (listening) engine.autoQuality = !!v; break;
+      case 'traced': values.traced = true; post.reflectionsTraced = post.reflectionsTraced || 1.3; post.tracedShadows = 1; break;
       case 'dispFormat': if (display) display.set({ format: v }); break;
       case 'dispHeight': if (display) display.set({ height: v }); break;
       case 'dispUpscaler': if (display) display.set({ upscaler: v }); break;
@@ -233,6 +235,8 @@ export function createOptions(engine, game, o = {}) {
         ['quality', 'Calidad', 'seg', [['low', 'Baja'], ['medium', 'Media'], ['high', 'Alta']]],
         ...('autoQuality' in DEFAULTS ? [['autoQuality', 'Calidad automática', 'seg', [[true, 'Sí'], [false, 'No']], null, null, null,
           'baja la resolución interna cuando hace falta para no perder fotogramas']] : []),
+        ['traced', 'Trazado de rayos', 'seg', [[true, 'Encendido']], null, null, null,
+          'reflejos y sombras trazados: siempre encendidos, en todas las calidades'],
       ]],
     ].filter((sec) => sec[2].length)],
     ['imagen', '画面', 'Imagen', [
