@@ -23,7 +23,11 @@ export const CLIPS = {
   skid: { n: 2 }, crouchWalk: { n: 6 }, slide: { n: 2, aim: false }, longJump: { n: 2 }, flip: { n: 8, aim: false },
   roll: { n: 8, aim: false }, wallSlide: { n: 2, aim: false }, wallJump: { n: 2 }, hang: { n: 4, fps: 2.5, aim: false },
   shimmy: { n: 4, aim: false }, mantle: { n: 6, aim: false }, climb: { n: 6, aim: false },
+  // seated on a stool: one 8 s cycle of gestures (frame = seconds); standing up from it
+  sit: { n: 8, aim: false }, standUp: { n: 4, aim: false },
 };
+/** the seated pose: the seat's height above the feet (design px) when the caller gives none */
+export const SEAT = 38;
 
 // the climbing numbers in design px (the poses use these) ...
 const HANG_D = { x: 10, y: 86 };
@@ -71,11 +75,12 @@ function gaitTilt(ph, stance) {
 
 /**
  * The pose of frame i of a clip.
- * @param {string} clip @param {number} i
+ * @param {string} clip @param {number} i  @param {{seat?: number}} [o]  seat: the height of the seat above the feet (design
+ *        px) for 'sit' and 'standUp'
  * @returns {{hip:number[], lean:number, feet:{front:number[], back:number[]}, tilt:{front:number, back:number},
  *            arms:{front:{sh:number, el:number}, back:{sh:number, el:number}}, coat:{flare:number, lift:number, sway:number}, head:number}}
  */
-export function poseOf(clip, i) {
+export function poseOf(clip, i, o = {}) {
   const n = CLIPS[clip].n, ph = i / n;
   const P = { hip: [0, 36], lean: 0.04, feet: { front: [4.5, 0], back: [-4.5, 0] }, tilt: { front: 0, back: 0 },
     arms: { front: { sh: 0.12, el: 0.25 }, back: { sh: -0.08, el: 0.2 } }, coat: { flare: 0.1, lift: 0, sway: 0 }, head: 0 };
@@ -219,6 +224,48 @@ export function poseOf(clip, i) {
     P.hands = i < 5 ? { front: [cx + 1.5, h], back: [cx - 1.5, h] } : { front: [cx + 3, h] };
     if (i === 5) P.arms.back = { sh: -0.5, el: 0.6 };
     P.coat = { flare: 0.25, lift: K.lift, sway: 0 }; P.head = K.head; P.sling = true;
+  } else if (clip === 'sit' || clip === 'standUp') {
+    // seated on a stool: the hips on the seat, the feet on its footrest (a high stool) or on the floor, the carbine on
+    // the back. While WAITING (sit, i = seconds of an 8 s cycle): breathing all along, the foot tapping, the bowl
+    // lifted and the noodles slurped, a look down at the travel device on the chest. STANDING UP (standUp, 4 keys):
+    // seated - the weight forward over the feet, hands on the knees (anticipation) - the push up - up, a small stretch.
+    const S = o.seat === undefined ? SEAT : o.seat, fy = Math.max(0, S - 26);
+    const rest = { hip: [-2.5, S + 3.5], lean: 0.14, front: [8.5, fy], back: [3, fy ? fy + 1 : 0], hf: [9, S + 3.5], hb: [7, S + 2.5], head: 0.08 };
+    P.coat = { flare: 0.05, lift: -3, sway: 0 }; P.sling = true; P.tilt = { front: 0, back: 0.2 };
+    if (clip === 'sit') {
+      const t = ((i % 8) + 8) % 8, win = (a, b) => { const r = 0.35; return smooth(Math.max(0, Math.min(1, (t - a) / r))) * smooth(Math.max(0, Math.min(1, (b - t) / r))); };
+      const br = Math.sin(TAU * t / 3.2);
+      P.hip = [rest.hip[0], rest.hip[1] + 0.5 * br]; P.lean = rest.lean + 0.02 * br; P.head = rest.head;
+      P.feet = { front: [...rest.front], back: [...rest.back] };
+      let hf = [...rest.hf], hb = [...rest.hb];
+      // the foot taps
+      const tap = win(0, 2.2) * Math.max(0, Math.sin(TAU * t * 2.2));
+      P.tilt.front = -0.4 * tap; P.feet.front[1] += 1.4 * tap;
+      // the bowl up to the chin, the chopsticks to the mouth twice
+      const sl = win(2.2, 5);
+      if (sl > 0) {
+        const up = Math.max(0, Math.sin(TAU * (t - 2.4) / 1.3));
+        hb = [hb[0] + (8.5 - hb[0]) * sl, hb[1] + (S + 13 - hb[1]) * sl];
+        hf = [hf[0] + (6.5 + 3 * (1 - up) - hf[0]) * sl, hf[1] + (S + 14 + 11 * up - hf[1]) * sl];
+        P.head = rest.head + (0.22 - 0.14 * up) * sl;
+        if (sl > 0.5) P.bowl = true;
+      }
+      // a look down at the travel device on the chest, a hand on it
+      const wa = win(5.2, 7.2);
+      if (wa > 0) { hf = [hf[0] + (4.6 - hf[0]) * wa, hf[1] + (S + 17 - hf[1]) * wa]; P.head = P.head + 0.4 * wa; P.lean += 0.06 * wa; }
+      P.hands = { front: hf, back: hb };
+    } else {
+      const K = [
+        rest,
+        { hip: [-0.5, S + 3], lean: 0.66, front: [6, 0], back: [-1, 0], hf: [8, S + 1.5], hb: [6, S + 1], head: 0.12 },
+        { hip: [0.5, (S + 36) / 2 + 6], lean: 0.4, front: [5, 0], back: [-3, 0], head: 0 },
+        { hip: [0, 37.6], lean: -0.06, front: [4.5, 0], back: [-4.5, 0], head: -0.08 },
+      ][i];
+      P.hip = K.hip; P.lean = K.lean; P.feet = { front: K.front, back: K.back }; P.head = K.head;
+      if (K.hf) P.hands = { front: K.hf, back: K.hb };
+      else { P.arms = i === 2 ? { front: { sh: -0.4, el: 0.5 }, back: { sh: -0.6, el: 0.4 } } : { front: { sh: 0.15, el: 0.25 }, back: { sh: -0.1, el: 0.2 } }; P.sling = i < 3; }
+      if (i >= 2) P.coat = { flare: 0.2, lift: 1, sway: 0 };
+    }
   } else if (clip === 'climb') {
     // a ladder or a pipe, side on: hand over hand, the opposite foot pushing
     const s = Math.sin(TAU * ph), c = Math.cos(TAU * ph);

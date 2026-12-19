@@ -53,7 +53,7 @@ import { marketSteps } from '../world/market.js';
 import { createGame } from '../game/game.js';
 import { makeRoom } from '../art/city/interiors.js';
 import { placePiece } from '../art/city/core.js';
-import { makeCrates, makePallet } from '../art/city/props.js';
+import { makeCrates, makePallet, makeStoolSet } from '../art/city/props.js';
 import { attachDestruction } from '../destruct/game.js';
 import { attachPowers } from '../destruct/powers.js';
 import { createHeights } from '../game/heights.js';
@@ -110,6 +110,8 @@ export const SCRIPTS = {
       shoot: B(10.3, 10.9),
     };
   },
+  // (x=560) SEATED on a stool (player.sit): the waiting gestures for 7 s, then a key gets it up and it runs off
+  sentado: (t) => ({ right: t > 7.2 && t < 9.4, run: t > 7.8 && t < 9.4, jump: t > 8.7 && t < 8.9 }),
   // (x=door) walk to the bar's door, go in (the door opens, the wall fades, the focus racks to the back of the
   // room), walk along the bar and back to the door, come out
   enter: (t) => ({
@@ -286,6 +288,10 @@ async function load(params, num, loader, at) {
   const options = params.get('options') === '0' ? null : createOptions(engine, game, { storage: params.get('manual') !== '1', display, audio: sound.audio });
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
+  if (script === 'sentado') {                            // a stool to sit on (the loading scene brings its own)
+    placePiece(play, makeStoolSet(7, { n: 1, table: false }), startX, 0, { caster: 0, lights: false });
+    game.player.sit({ x: startX, y: 13 });
+  }
   if (script && PICKS[script]) {
     const picks = PICKS[script].slice();
     game.abilities.push({ name: 'picks', update() { while (picks.length && picks[0][0] <= game.time) game.arsenal.select(picks.shift()[1]); } });
