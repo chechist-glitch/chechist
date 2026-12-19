@@ -492,3 +492,11 @@ en calidad `medium` a 1920×804:
   - los efectos de armas, poderes, destrucción por material, explosiones y fuego.
 - Volumen por grupos en el menú de opciones. `tools/sound.cjs` remezcla vídeos sin volver a rodarlos.
 - Falta: sonido en la pantalla de carga, y comprobar la cámara lenta de la rueda en vivo, porque en el vídeo no sale.
+
+## Tanda 3 (en marcha, 19-12-2026)
+
+- **Cámara «Carga» (Jugabilidad):** un preset igual que el de la pantalla de carga (zoom 1,0, pitch 3°, fisheye 0,08,
+  casi sin DOF, exposición 0,85, bloom 0,3, viñeta 0,7 y resolución nativa). Se elige en la pestaña Cámara o con F2.
+- **Arranque en el bar (lo lleva Carga, con Jugabilidad y Movimiento):** la pantalla de carga es el arranque del juego.
+  El personaje está sentado en el bar de fideos de esa escena; cuando acaba la carga aparece «Pulsa cualquier botón», y
+  al pulsar se levanta y empieza el juego sin corte. Movimiento hace la pose de sentado y la de levantarse.
