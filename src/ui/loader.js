@@ -1,6 +1,7 @@
 // AZAHAR ui - the LOADING SCREEN, on the page side: it covers the page at once, takes the mouse and the keys while it
 // is up, hands the progress of the load to what draws it, and plays the way out. What it draws is in
-// loader_scene.js: our own street corner put together round a neon sign that reads CARGANDO.
+// loader_scene.js: the corner of the street where the game begins (src/ui/intro.js), put together while it loads; it
+// ends on the game's first shot and fades away over the game, already started under it - no cut.
 //
 // It draws in a WORKER when the browser can: the page's own bundle runs again in it (the inline script's text, so it
 // works from file:// too) and runLoaderScene draws there, with the engine and the city kit, on two OffscreenCanvases
@@ -12,14 +13,16 @@
 //   L.progress(p, step);                // p 0..1 of the whole load; step a key of STEPS (or [japanese, translation])
 //   await L.breathe();                  // between two steps of the load: lets the page take the mouse (and the
 //                                       // screen draw, without a worker); returns at once when the last was < 40 ms ago
-//   await L.finish({ dark, lights });   // the transition: dark() is called in the blackout (start the game there),
-//                                       // lights (the game's canvas) comes on with a flicker as the shutters open;
-//                                       // the promise resolves once the screen is removed
+//   await L.finish({ start });          // the way out: the screen settles on the game's first shot, start() is
+//                                       // called (the game starts under it, on that shot), then the screen fades away;
+//                                       // the promise resolves once it is removed
 //   L.remove();                         // drop it at once (an error during the load)
 //
 // In the worker the entry must not start the game: `if (IN_LOADER_WORKER) runLoaderScene(self); else main();`
 
 import { runLoaderScene } from './loader_scene.js';
+import { FORMATS } from '../engine/display.js';
+import { clampAspect } from '../engine/index.js';
 
 export { runLoaderScene };
 
@@ -52,7 +55,23 @@ export const STEPS = {
   done: ['完了', '¡listo!', 'カンリョウ'],
 };
 
-const REVEAL_S = 1.1;          // the shutters open in this time (the street's lights come on with them)
+const FADE_S = 1.2;            // the screen fades away over the game in this time
+const OPTIONS_KEY = 'azahar.options.v1';
+
+/**
+ * Where the game's canvas will be (src/engine/display.js: the saved format, 16:9 by default, letterboxed in the
+ * window): the scene of the screen draws in the same box, so its last frame is the game's first.
+ */
+function gameRect() {
+  const ww = window.innerWidth || 1280, wh = window.innerHeight || 536;
+  let format = '16:9';
+  try { format = JSON.parse(localStorage.getItem(OPTIONS_KEY) || '{}').dispFormat || format; } catch (e) { /* no storage */ }
+  const f = FORMATS.find((x) => x[0] === format);
+  const aspect = f && f[2] > 0 ? f[2] : clampAspect(ww / wh);
+  let w = ww, h = Math.round(ww / aspect);
+  if (h > wh) { h = wh; w = Math.round(wh * aspect); }
+  return { x: Math.floor((ww - w) / 2), y: Math.floor((wh - h) / 2), w, h };
+}
 
 /**
  * @param {{parent?: HTMLElement, worker?: boolean, steps?: Object, debug?: boolean}} [o]  worker: false draws on the page;
@@ -64,13 +83,14 @@ export function createLoader(o = {}) {
   const el = doc.createElement('div');
   el.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:1000;background:#000;cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none;';
   parent.appendChild(el);
-  let canvases = [], worker = null, fake = null, url = null, end = null, dark = false, gone = false, ptrX = -1, ptrY = -1;
+  let canvases = [], worker = null, fake = null, url = null, end = null, begun = false, gone = false, ptrX = -1, ptrY = -1;
   let lastYield = performance.now(), best = 0, readyFn, doneFn, drawn = false;
   const ready = new Promise((r) => { readyFn = r; });
   const done = new Promise((r) => { doneFn = r; });
   setTimeout(() => readyFn(), 600);
 
-  // two canvases: the scene (the engine's WebGL2) and the letters over it (2D)
+  // two canvases: the scene (the engine's WebGL2, in the game's box) and the letters over the window (2D)
+  const placeCity = (c, R) => { c.style.left = R.x + 'px'; c.style.top = R.y + 'px'; c.style.width = R.w + 'px'; c.style.height = R.h + 'px'; };
   const newCanvases = () => {
     for (const c of canvases) c.remove();
     canvases = [0, 1].map(() => {
@@ -79,9 +99,10 @@ export function createLoader(o = {}) {
       el.appendChild(c);
       return c;
     });
+    placeCity(canvases[0], gameRect());
     return canvases;
   };
-  const size = () => ({ w: window.innerWidth || 1280, h: window.innerHeight || 536, dpr: window.devicePixelRatio || 1 });
+  const size = () => ({ w: window.innerWidth || 1280, h: window.innerHeight || 536, dpr: window.devicePixelRatio || 1, rect: gameRect() });
   const post = (m, transfer) => {
     if (worker) worker.postMessage(m, transfer || []);
     else if (fake && fake.onmessage) fake.onmessage({ data: m });
@@ -90,13 +111,9 @@ export function createLoader(o = {}) {
     if (m.type === 'ready') { drawn = true; readyFn(); if (o.debug) window.__loaderFirst = performance.now(); }
     else if (m.type === 'dbg') window.__loader = { ...m, onWorker: !!worker };
     else if (m.type === 'error') { console.error('[loader] ' + m.msg); if (m.early && worker) onPage(); else remove(); }
-    else if (m.type === 'dark') {
-      goDark();
-      if (end && end.lights) lightsOn(end.lights);
-      post({ type: 'reveal' });
-    } else if (m.type === 'revealed') remove();
+    else if (m.type === 'handover') handover();
   };
-  const init = (city, hud) => ({ type: 'init', city, hud, ...size(), steps: o.steps || STEPS, debug: !!o.debug, reveal: REVEAL_S });
+  const init = (city, hud) => ({ type: 'init', city, hud, ...size(), steps: o.steps || STEPS, debug: !!o.debug });
   // the screen on the page (no worker, or the worker failed before its first frame)
   const onPage = () => {
     if (worker) { worker.terminate(); worker = null; }
@@ -136,18 +153,31 @@ export function createLoader(o = {}) {
   const TYPES = ['pointermove', 'pointerdown', 'pointerup', 'pointerout', 'mousemove', 'mousedown', 'mouseup', 'click', 'dblclick',
     'contextmenu', 'wheel', 'keydown', 'keyup', 'touchstart', 'touchmove'];
   for (const t of TYPES) window.addEventListener(t, take, { capture: true, passive: false });
-  const onResize = () => post({ type: 'resize', ...size() });
+  const onResize = () => { const m = size(); if (canvases[0]) placeCity(canvases[0], m.rect); post({ type: 'resize', ...m }); };
   window.addEventListener('resize', onResize);
 
-  // the blackout: what was waiting for the end of the load starts (once, whatever happens to the screen)
-  function goDark() {
-    if (dark || !end) return;
-    dark = true;
-    if (end.dark) { try { end.dark(); } catch (e) { console.error(e); } }
+  // the game starts (once, whatever happens to the screen)
+  function begin() {
+    if (begun || !end) return;
+    begun = true;
+    if (end.start) { try { end.start(); } catch (e) { console.error(e); } }
+  }
+  // the screen is on the game's first shot: the game starts under it, draws a couple of frames, the screen fades away
+  function handover() {
+    begin();
+    let n = 0;
+    const wait = () => {
+      if (++n < 3) { window.requestAnimationFrame(wait); return; }
+      el.style.transition = `opacity ${FADE_S}s ease-in-out`;
+      el.style.opacity = '0';
+      el.style.pointerEvents = 'none';
+      setTimeout(remove, FADE_S * 1000 + 80);
+    };
+    window.requestAnimationFrame(wait);
   }
 
   function remove() {
-    goDark();
+    begin();
     if (gone) return;
     gone = true;
     for (const t of TYPES) window.removeEventListener(t, take, { capture: true });
@@ -182,32 +212,11 @@ export function createLoader(o = {}) {
     },
     finish(o2 = {}) {
       end = o2;
-      if (gone) { goDark(); return done; }
+      if (gone) { begin(); return done; }
       post({ type: 'finish' });
-      setTimeout(remove, 6000);       // whatever happens, the street shows
+      setTimeout(remove, 6000);       // whatever happens, the game shows
       return done;
     },
     remove,
   };
-}
-
-/** The street's lights come on behind the shutters: the element's brightness from dark to full, flickering like tubes. */
-function lightsOn(el, s = REVEAL_S) {
-  const keys = [[0, 0], [0.16, 0], [0.2, 0.6], [0.25, 0.08], [0.33, 0.75], [0.39, 0.25], [0.52, 0.95], [0.6, 0.7], [0.75, 1], [1, 1]];
-  const t0 = performance.now();
-  const step = () => {
-    const u = (performance.now() - t0) / 1000 / s;
-    if (u >= 1) { el.style.filter = ''; return; }
-    let v = 1;
-    for (let i = 1; i < keys.length; i++) {
-      if (u > keys[i][0]) continue;
-      const [a, va] = keys[i - 1], [b, vb] = keys[i];
-      v = va + (vb - va) * (u - a) / (b - a);
-      break;
-    }
-    el.style.filter = `brightness(${v.toFixed(3)})`;
-    window.requestAnimationFrame(step);
-  };
-  el.style.filter = 'brightness(0)';
-  window.requestAnimationFrame(step);
 }

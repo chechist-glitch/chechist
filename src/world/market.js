@@ -74,7 +74,7 @@ const FLOOR_KINDS_OF = {
   closer: { first: [], base: ['vivienda', 'abarrotada'], tower: ['vivienda', 'abarrotada', 'escalera'] },
 };
 
-const FRONT = [
+export const FRONT = [
   {
     id: 'b0', seed: 401, style: 'tenement', w: 446, floors: 4, pier: 'concDark',
     slots: [{ kind: 'super', size: 'ancho', type: 'grocer', door: 'right', text: 'スーパー 24H' }, { kind: 'kiosco', size: 'kiosco', type: 'food', door: 'left', text: 'スマホ' }],
