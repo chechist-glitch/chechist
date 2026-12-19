@@ -283,7 +283,33 @@ async function load(params, num, loader, at) {
   // (options=0: none; manual=1: the saved settings are not read, the captures stay the same)
   // the sound of the game (src/audio/game.js): the street's emitters, the events, the listener; the options set its volumes
   const sound = attachGameAudio(engine, game, { destruct, gear, info, mode: params.get('sound'), options: () => options });
+  // the camera preset 'carga' (F2, or Cámara in the options): the director films as the loading screen
+  // (src/ui/loader_scene.js); here the rest of its look - exposure, bloom, vignette, the focus zone and the screen's own
+  // resolution - put back as it was when it goes off
+  let presetWas = null;
+  game.director.onPreset = (name) => {
+    const post = engine.post;
+    if (name === 'carga' && !presetWas) {
+      presetWas = { exposure: game.exposureBase, bloom: post.bloom, vignette: post.vignette, focusNear: post.focusNear, focusFar: post.focusFar,
+        dofFar: post.dofFar, focusZ: post.focusZ, fStop: post.fStop, height: display ? display.values.height : null };
+      game.exposureBase = 0.85;
+      Object.assign(post, { bloom: 0.3, vignette: 0.7, focusNear: -30, focusFar: 90, dofFar: 5, focusZ: null, fStop: 1.4 });
+      if (display) display.set({ height: 0 });
+    } else if (name !== 'carga' && presetWas) {
+      const w = presetWas; presetWas = null;
+      game.exposureBase = w.exposure;
+      Object.assign(post, { bloom: w.bloom, vignette: w.vignette, focusNear: w.focusNear, focusFar: w.focusFar, dofFar: w.dofFar, focusZ: w.focusZ, fStop: w.fStop });
+      if (display && w.height !== null) display.set({ height: w.height });
+    }
+  };
   const options = params.get('options') === '0' ? null : createOptions(engine, game, { storage: params.get('manual') !== '1', display, audio: sound.audio });
+  // F2: the camera preset 'carga' on / off (through the options, which save it)
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'F2' || e.repeat) return;
+    e.preventDefault();
+    const v = game.director.get('preset') === 'carga' ? 'juego' : 'carga';
+    if (options) options.set('cam:preset', v); else game.director.set('preset', v);
+  });
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
   if (script && PICKS[script]) {

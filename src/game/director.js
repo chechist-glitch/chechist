@@ -48,6 +48,11 @@
 //            big change of focus distance hunts (overshoots and searches back); jumps and climbs make him lift the
 //            camera late and overshoot. handheld scales all of it (0 = locked off).
 //   OPTIONS  DIRECTOR_OPTIONS lists every camera setting for the options menu; dir.get(key) / dir.set(key, v).
+//   PRESET   dir.set('preset', 'carga') films the street EXACTLY as the loading screen (src/ui/loader_scene.js): zoom 1,
+//            pitch 3, no roll, fisheye 0.08, a frontal shot (no orbit, no low angle), a light hand, no dynamic zoom
+//            or reveal pulling out, the focus left to the lens zone; following the player and keeping the safe
+//            frame. 'juego' puts every setting back. dir.onPreset(name) (the page) does the rest of the look: exposure,
+//            bloom, vignette, focus zone, the screen's own resolution.
 //   SAFE     the last word, after every effect (hits, hand, sight, zoom, orbit, reveal, lens): the whole player - and
 //            the sight when it is near them - stays inside the frame less tune.safe of each edge. The frame slides
 //            (across: x; up and down: the lens shift) and, if they cannot fit, widens. Measured with the real
@@ -126,8 +131,15 @@ export const DIRECTOR_TUNING = {
   craneAfter: 1.6, cranePitch: 4, craneZoom: 0, craneY: 8, craneFreq: 0.22, craneBack: 0.7,
 };
 
-/** the zoom at which the frame is composed: other zooms pivot on the player (pose) */
+/** the zoom at which the frame is composed: other zooms pivot on the player (pose; a preset brings its own) */
 const ZOOM_REF = DIRECTOR_TUNING.zoom;
+
+/** the camera of the loading screen (src/ui/loader_scene.js), as tune values: dir.set('preset', 'carga') */
+export const PRESET_CARGA = {
+  zoom: 1, zoomRef: 1, pitch: 3, fisheye: 0.08, fisheyeRun: 0, y: 84, shiftY: 0, orbit: 0, orbitBase: 0, dutch: 0, roll: 0,
+  mode: 'operador', handheld: 0.25, opIn: 0, opPoi: 0, opCalm: 0, opAction: 0, opRun: 0, zoomRun: 0, zoomAir: 0, zoomAim: 0,
+  revealZoom: 0, revealUp: 0, revealPitch: 0, cranePitch: 0, craneY: 0, craneZoom: 0, pitchVy: 0, sightLead: 0.12,
+};
 
 /** what a pose carries (dir.pose / dir.write) */
 const CAM_FIELDS = ['x', 'y', 'zoom', 'shiftY', 'pitch', 'yaw', 'roll', 'fisheye'];
@@ -173,6 +185,7 @@ export function createDirector(engine, o = {}) {
   const op = { x: 0, v: 0, phase: 0, foot: 1, hzT: 0, hzFix: -9, reframeT: -9, huntT: -9, huntA: 0, lastF: null, hist: [] };
   const halfW = (zoom, z) => (160 / zoom) * (engine.camera.aspect || 2.39) * (CAM_D + (z || 0)) / CAM_D;
   let revealUntil = -1, revealK = 0;
+  let presetSaved = null;                          // the settings a preset replaced (dir.set('preset', ...))
   let interest = 0, poiNear = 0;
   // the handheld wander: three slow incommensurate sines per channel, phases from the seed
   const ph = (i) => (((Math.sin((o.seed || 7) * 12.9898 + i * 78.233) * 43758.5453) % 1) + 1) % 1 * 6.2832;
@@ -220,11 +233,27 @@ export function createDirector(engine, o = {}) {
      */
     hit(shake = 0, zoom = 0) { if (shake > 0) { shaker.add(shake * T.hitScale); interest += T.opHit * Math.min(1, shake); } if (zoom) S.punch.kick(zoom * 32 * T.hitScale); if (shake >= 0.85) dir.reveal(Math.min(1, shake)); },
     /** a camera setting by key (DIRECTOR_OPTIONS): 'fov' is the vertical field of view in degrees, the rest are tune */
-    get(key) { return key === 'fov' ? 2 * Math.atan(160 / (T.zoom * CAM_D)) / DEG : T[key]; },
+    get(key) { return key === 'fov' ? 2 * Math.atan(160 / (T.zoom * CAM_D)) / DEG : key === 'preset' ? (T.preset || 'juego') : T[key]; },
+    /** null, or (name) => the page's part of a preset (exposure, bloom, focus, resolution): see PRESET */
+    onPreset: null,
     /** set a camera setting by key (DIRECTOR_OPTIONS); lens settings re-reserve the lens margins */
     set(key, v) {
+      // while a preset is on, its own settings are kept for when it goes off (the menu re-applies saved values)
+      if (presetSaved && key !== 'preset') {
+        const k = key === 'fov' ? 'zoom' : key, val = key === 'fov' ? 160 / (CAM_D * Math.tan(clamp(+v, 10, 150) * DEG / 2)) : key === 'mode' ? v : +v;
+        if (k in PRESET_CARGA) { presetSaved[k] = val; return; }
+      }
       if (key === 'fov') T.zoom = 160 / (CAM_D * Math.tan(clamp(+v, 10, 150) * DEG / 2));
       else if (key === 'mode') T.mode = v === 'fija' || v === 'mano' ? v : 'operador';
+      else if (key === 'preset') {
+        const on = v === 'carga';
+        if (on && !presetSaved) { presetSaved = {}; for (const k in PRESET_CARGA) presetSaved[k] = T[k]; Object.assign(T, PRESET_CARGA); }
+        else if (!on && presetSaved) { Object.assign(T, presetSaved); presetSaved = null; }
+        T.preset = on ? 'carga' : 'juego';
+        dir.reserve();
+        if (dir.onPreset) dir.onPreset(T.preset);
+        return;
+      }
       else T[key] = +v;
       if (key === 'fov' || key === 'zoom' || key === 'fisheye' || key === 'pitch' || key === 'orbitBase' || key === 'orbit') dir.reserve();
       if (key === 'mode' && last) Object.assign(op, { x: S.x.value, v: 0 });
@@ -330,7 +359,7 @@ export function createDirector(engine, o = {}) {
       // every zoom (the operator's, a punch, a reveal, the menu's distance) closes on the PLAYER, not on the middle of
       // the frame: across, the centre moves so that the player keeps their place on screen (as at the house zoom);
       // up and down the lens shift does it (below), so the camera keeps its height and its look up
-      const kz = zoom > 0 ? ZOOM_REF / zoom : 1;
+      const kz = zoom > 0 ? (T.zoomRef || ZOOM_REF) / zoom : 1;
       { const slide = Math.sin(a) * pivotD, px = sub.x; x = px - (px - (x + slide)) * kz - slide; }
       // the operator never loses the player: within keepIn of the half width from the centre (street only)
       if (m < 0.5) {
@@ -371,6 +400,7 @@ export function createDirector(engine, o = {}) {
       const ht = time - op.huntT, hunt = hand && ht < 0.9 ? op.huntA * Math.exp(-ht / 0.22) * Math.sin(ht * 2 * Math.PI * 3.2) * Math.min(1, T.handheld) : 0;
       out.focusZ = 1 / Math.max(1e-5, S.focus.value + hunt) - CAM_D;
       out.fStop = T.fStop * Math.max(1, S.zone.value) / (1 + T.runDof * S.run.value);
+      if (T.preset === 'carga') { out.focusZ = undefined; out.fStop = undefined; }   // (the lens zone of the preset)
       return out;
     },
     /**
@@ -473,6 +503,7 @@ export function createDirector(engine, o = {}) {
 
 /** Every camera setting for the options menu (src/ui/options.js): dir.get(key) / dir.set(key, v). */
 export const DIRECTOR_OPTIONS = [
+  { key: 'preset', name: 'Cámara predefinida', type: 'select', values: [['juego', 'Juego'], ['carga', 'Carga (F2)']] },
   { key: 'mode', name: 'Cámara', type: 'select', values: [['fija', 'Fija'], ['operador', 'Operador'], ['mano', 'A mano corriendo']] },
   { key: 'zoom', name: 'Distancia (zoom)', type: 'range', min: 0.45, max: 1.3, step: 0.01 },
   { key: 'fov', name: 'Campo de visión (grados)', type: 'range', min: 35, max: 90, step: 1 },

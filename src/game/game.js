@@ -89,7 +89,7 @@ export function createGame(engine, o = {}) {
   let slowLeft = 0, slowScale = 1, flash = 0;
   let dofBase = null;                              // engine.post.dof before the weapon menu softened it
   // slow motion has two owners: a camera hit (a moment) and the weapon menu (while it is open); the slower wins
-  const baseExposure = engine.post.exposure === undefined ? 1 : engine.post.exposure;
+  let baseExposure = engine.post.exposure === undefined ? 1 : engine.post.exposure;
 
   const game = {
     engine, bus, input, player, avatar, weapon, director, rooms, world, feel, occluders,
@@ -99,6 +99,9 @@ export function createGame(engine, o = {}) {
     aim: null,
     /** the secondary action (right mouse button) when the active entry has no alt(ctx): set by the page */
     secondary: null,
+    /** the street's exposure before the shop's eye, the flashes and the menu (a camera preset may change it) */
+    get exposureBase() { return baseExposure; },
+    set exposureBase(v) { baseExposure = +v || 1; },
     /** null, or () => 0..1: what moves round the player beyond the events (the page: bodies tumbling, traffic) */
     activity: null,
     /** the ways in at height (heights.js, set by the page from the city's entrances), or null */
