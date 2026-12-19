@@ -563,9 +563,11 @@ export function createRenderer(engine) {
     r.setFrameUniforms(lp);
     r.setShadowUniforms(lp, 4);
     const shadows = q.shadows !== false;
-    const cSteps = shadows && q.contactShadows !== false ? Math.min(32, Math.max(0, q.contactSteps | 0)) : 0;
+    // traced shadows (ssr.js / lighting.js) are ALWAYS on: a preset without contact shadows still traces 4 steps
+    const traced = post.tracedShadows === undefined || post.tracedShadows > 0;
+    const cSteps = shadows && (q.contactShadows !== false || traced) ? Math.min(32, Math.max(0, q.contactShadows !== false ? q.contactSteps | 0 : 4)) : 0;
     lp.f4('u_contact', cSteps, q.contactLength || 24, q.contactThickness || 12, q.contactStrength === undefined ? 0.8 : q.contactStrength);
-    lp.f1('u_trace', q.name === 'high' && (post.tracedShadows === undefined || post.tracedShadows > 0) ? 1 : 0);   // ssr.js / lighting.js
+    lp.f1('u_trace', traced ? 1 : 0);   // every light, in every preset
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE);

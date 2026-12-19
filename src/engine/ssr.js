@@ -16,9 +16,10 @@
 import { FULLSCREEN_VS } from './glx.js';
 import { SSR_TRACE_FS, SSR_TEMPORAL_FS, SSR_COMPOSITE_FS } from './shaders/ssr.js';
 
-/** Steps of the rays and weight of the history per quality preset (engine.quality.ssr overrides). */
+/** Steps of the rays and weight of the history per quality preset (engine.quality.ssr overrides). ALWAYS on: low only
+ *  traces shorter rays (autoQuality may step down to low, the reflections stay). */
 export const SSR_QUALITY = {
-  low: { steps: 0, history: 0 },
+  low: { steps: 5, history: 0.75 },
   medium: { steps: 8, history: 0.7 },
   high: { steps: 14, history: 0.8 },
 };
@@ -26,7 +27,7 @@ export const SSR_QUALITY = {
 /** @param {Object} engine  needs engine.renderer and the atmosphere's hdrA (mipmapped) / hdrB */
 export function installReflections(engine) {
   const r = engine.renderer, gl = engine.gl, glx = engine.glx, F = r.frame, T = r.targets, post = engine.post;
-  if (post.reflectionsTraced === undefined) post.reflectionsTraced = 1;
+  if (post.reflectionsTraced === undefined) post.reflectionsTraced = 1.3;   // the darker street makes them count
   const H = { format: 'rgba16f', filter: 'linear' };
   r.addTarget('ssrTrace', [{ format: 'rgba16f', filter: 'nearest' }], 0.5);
   r.addTarget('ssrAccA', [H], 0.5);
