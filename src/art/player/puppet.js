@@ -43,7 +43,7 @@ import { CAM_D } from '../../constants.js';
 
 const CW = 80, CH = 82, OX = 40, OY = 74;          // one part's cel: the feet at texel (OX, OY)
 /** clips whose poses are functions of a continuous phase (poseOf takes a fractional frame) */
-const CONTINUOUS = { idle: 1, walk: 1, run: 1, crouchWalk: 1, climb: 1, hang: 1, shimmy: 1, flip: 1, roll: 1 };
+const CONTINUOUS = { idle: 1, walk: 1, run: 1, crouchWalk: 1, climb: 1, hang: 1, shimmy: 1, flip: 1, roll: 1, sit: 1 };
 
 /** spring channels: [natural frequency Hz, damping ratio]; the drawn pose chases the key pose through these */
 export const PUPPET_TUNING = {
@@ -94,13 +94,13 @@ function blend(A, B, u) {
 }
 
 /** the key pose of a clip at a continuous frame f */
-function poseAt(clip, f) {
+function poseAt(clip, f, o) {
   const n = CLIPS[clip].n;
-  if (CONTINUOUS[clip]) return poseOf(clip, ((f % n) + n) % n);
+  if (CONTINUOUS[clip]) return poseOf(clip, ((f % n) + n) % n, o);
   const i0 = clamp(Math.floor(f), 0, n - 1), u = clamp(f - i0, 0, 1), i1 = Math.min(n - 1, i0 + 1);
-  const A = poseOf(clip, i0);
+  const A = poseOf(clip, i0, o);
   if (i1 === i0 || u < 0.02) return A;
-  const B = poseOf(clip, i1);
+  const B = poseOf(clip, i1, o);
   if (!A.hands !== !B.hands) return u < 0.5 ? A : B;
   return blend(A, B, u);
 }
@@ -247,6 +247,7 @@ export function createPuppet(engine, o = {}) {
   function onBus(bus) {
     bus.on('shoot', () => { sp.kick.v += T.recoil; sp.lean.v -= 1.6; sp.shove.v -= 30; });
     bus.on('jump', () => { sp.hipY.v -= 40; sp.sq.v += T.stretchJump; });                  // the take-off: a dip, then the stretch
+    bus.on('stand', () => { sp.sq.v -= 1.5; });                                            // getting up: a squash as the weight comes forward
     bus.on('land', (e) => { sp.sq.v -= (+e.speed || 0) * T.squashLand; });                  // the landing: squash
     bus.on('explode', (e) => {
       const pl = av._p; if (!pl) return;
@@ -317,7 +318,7 @@ export function createPuppet(engine, o = {}) {
   function step(p, t, dt) {
     const f = p.facing || 1;
     const [clip, fr] = keyOf(p, t);
-    const P = poseAt(clip, fr);
+    const P = poseAt(clip, fr, p.seatH === null || p.seatH === undefined ? undefined : { seat: p.seatH });
     // the body's acceleration (body space: + = forward), clamped (a landing is a step change)
     const ax = clamp((p.vx - last.vx) / dt * f, -2500, 2500), ay = clamp((p.vy - last.vy) / dt, -3000, 3000);
     last.vx = p.vx; last.vy = p.vy;

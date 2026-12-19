@@ -126,6 +126,14 @@ export function piecesOf(K, A, P) {
   leg(K.legs.front, 3.8);
   gun(A.gun, 7.6);
   arm(A.arms.front, 7.6, true);
+  // ---- a bowl of noodles in the far hand and chopsticks in the near one (seated at the noodle bar)
+  if (P.bowl) {
+    const bw = A.arms.back.wr, fw = A.arms.front.wr;
+    poly([[bw[0] - 3.6, bw[1] + 1.6], [bw[0] + 3.6, bw[1] + 1.6], [bw[0] + 2.6, bw[1] - 1.2], [bw[0] - 2.6, bw[1] - 1.2]], 0, 3.2, 10);
+    poly([[bw[0] - 3, bw[1] + 1.8], [bw[0] + 3, bw[1] + 1.8], [bw[0] + 3, bw[1] + 2.4], [bw[0] - 3, bw[1] + 2.4]], 0, 2.6, 3);   // the noodles
+    cap(fw, [fw[0] + 4.5, fw[1] - 4.5], 0.35, 0.3, 7.2, 6, 0.6);
+    cap([fw[0] + 0.6, fw[1] + 0.4], [fw[0] + 5, fw[1] - 3.8], 0.35, 0.3, 7.8, 6, 0.6);
+  }
   // ---- electricity: arcs (jagged polylines) and their sparks
   for (const a of P.arcs || []) {
     for (let k = 0; k + 1 < a.pts.length; k++) cap(a.pts[k], a.pts[k + 1], 0.42, 0.42, a.zc, 19, 0.6);

@@ -17,6 +17,10 @@
 //            top onto what is there, jump = off. STAIRS (a fire escape landing on a platform): walked; boarded by
 //            holding up at the foot, or jumped onto.
 //   ballistic  p.free (a rope swing, a throw): the controller leaves vx alone until the player lands.
+//   seated     p.sit({ x, y }) puts the player on a stool (y: the seat's top; the feet on the floor below), waiting
+//              with its gestures; p.stand() - or any key while p.control, unless sit(..., { auto: false }) - stands it
+//              up with its anticipation and push (bus 'stand'), back to the normal moves (bus 'stood').
+//              p.seated is true while sitting or getting up.
 //
 // The art reads p.state (and p.anim = { clip, frame } for the moves drawn step by step), the camera p.support.
 // Units: world px of the walk plane (the player stands 58 px: poses.js SCALE), seconds. All tuning lives in
@@ -48,6 +52,7 @@ export const PLAYER_TUNING = {
   grabV: 150,                                    // grabs only rising slower than this (near the top, falling)
   grabDepth: 16,                                 // holds deeper than this (a facade) only with up
   regrab: 0.3,                                   // s before grabbing again after letting go
+  standTime: 0.52,                               // getting up off a stool
   mantleFrame: 0.046, shimmy: 80, climbUp: 105, climbDown: 150, hopTime: 0.18, hopReach: 100,
   w: 20, h: 68, crouchH: 44,                     // collision box
   aimHold: 0.4,                                  // seconds the arms stay up after a shot
@@ -76,6 +81,7 @@ export function createPlayer(o) {
   let hold = null;      // what the hands are on: { kind: 'corner'|'bar'|'column', x, y, dir, z, top, src, ... }
   let mant = null;      // a mantle in progress: { e, k, t }
   let hop = null;       // a reach from one edge to the next above: { e, y0, t }
+  let seat = null;      // seated: { x, y (the seat's top), t (s seated), up (s getting up, or -1), auto }
   const emit = (k, e) => { if (p.bus) p.bus.emit(k, e); };
   const p = {
     tune: T,
@@ -120,13 +126,41 @@ export function createPlayer(o) {
     get hold() { return hold; },
     get box() { return { x: p.x, y: p.y, w: T.w, h: p.h }; },
     get h() { return p.mode === 'slide' ? T.slideH : p.mode === 'roll' ? T.rollH : p.crouching ? T.crouchH : T.h; },
+    /** the height of the seat above the feet (design px) while seated or getting up, else null (poses.js 'sit') */
+    get seatH() { return seat ? (seat.y - p.y) / K : null; },
+    /** sitting on a stool or getting up from it */
+    get seated() { return !!seat; },
+    /**
+     * Sit on a stool: stool = { x, y (the top of its seat, world px), z? (depth, default 0), facing? (1 / 'right',
+     * -1 / 'left'), floor? (the floor under it, default the world's) }; o.auto = false: only stand() gets the player
+     * up (default: any key does, while p.control).
+     */
+    sit(stool, o = {}) {
+      p.place(stool.x, stool.floor === undefined ? (p.world.floorY || 0) : stool.floor);
+      p.depth = stool.z || 0;
+      const f = stool.facing;
+      if (f) p.facing = f === 'left' || f < 0 ? -1 : 1;
+      seat = { x: stool.x, y: stool.y, t: 0, up: -1, auto: o.auto !== false };
+      p.mode = 'seated'; setState('seated');
+      emit('sit', { x: p.x, y: stool.y });
+    },
+    /**
+     * Get up off the stool (the anticipation, the push, a little stretch), then the normal moves; bus 'stood' when up.
+     * @returns {number} the seconds until standing (0 when not seated)
+     */
+    stand() {
+      if (!seat) return 0;
+      if (seat.up < 0) { seat.up = 0; setState('standUp'); emit('stand', { x: p.x, y: p.y }); }
+      return Math.max(0, T.standTime - seat.up);
+    },
+    standUp() { return p.stand(); },
     /**
      * Put the player somewhere by hand (out of a room onto its entrance, a respawn): standing there at rest, nothing
      * held, no jump pending. world: the world to walk in from now on (default: the current one).
      */
     place(x, y, world) {
       if (world) p.world = world;
-      hold = null; mant = null; hop = null;
+      hold = null; mant = null; hop = null; seat = null;
       p.x = x; p.y = y; p.vx = 0; p.vy = 0; p.grounded = true; p.mode = 'ground'; p.crouching = false; p.free = false;
       p.depth = 0; p.anim = null; p.airJumps = T.airJumps; p._buffer = 0; p._coyote = T.coyote; p._jumpHeld = false;
       p._flipT = 0; p._wjT = 0; p._long = false; p._lock = 0; p._regrab = 0.2; p._landT = 0;
@@ -147,6 +181,7 @@ export function createPlayer(o) {
       if ((hold || mant || hop) && (p.world !== p._world || p.free || Math.abs(p.x - p._lastX) > 2 || Math.abs(p.y - p._lastY) > 2)) letGo();
       p._world = p.world;
       p.anim = null;
+      if (seat) { stepSeat(input, dt); return; }
       if (hop) stepHop(dt);
       else if (p.mode === 'mantle') stepMantle(dt);
       else if (p.mode === 'hang') stepHang(I, dt);
@@ -164,6 +199,19 @@ export function createPlayer(o) {
     },
   };
   function setState(s) { if (p.state !== s) { p.state = s; p.stateTime = 0; } }
+  /** seated: the gestures' clock runs; any key (or standUp) gets up; getting up ends standing, at rest */
+  function stepSeat(input, dt) {
+    p.vx = 0; p.vy = 0; p.grounded = true; p.aim = Math.max(p.aim, T.aimHold);
+    if (seat.up < 0) {
+      seat.t += dt;
+      if (seat.auto && p.control && (input.axis !== 0 || Object.values(input.a).some((q) => q.pressed))) p.stand();
+      else { p.anim = { clip: 'sit', frame: Math.floor(seat.t) % 8, f: seat.t }; return; }
+    }
+    seat.up += dt;
+    const u = Math.min(1, seat.up / T.standTime);
+    p.anim = { clip: 'standUp', frame: Math.min(3, Math.floor(u * 3)), f: u * 3 };
+    if (u >= 1) { seat = null; p.mode = 'ground'; p.anim = null; setState('idle'); p._regrab = 0.2; emit('stood', { x: p.x, y: p.y }); }
+  }
   /** depth (z) of the one-way platform under the feet, 0 for the floor and solids */
   const zUnder = () => { const l = p.world.ledges.find((q) => Math.abs(q.y - p.y) < 1 && p.x >= q.x0 && p.x <= q.x1); return l && l.z ? l.z : 0; };
   const high = () => p.y > (p.world.floorY || 0) + 0.5;
