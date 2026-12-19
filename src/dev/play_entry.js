@@ -315,7 +315,7 @@ async function load(params, num, loader, at) {
   // the start (src/game/boot.js): the loading screen hands over with game.boot.seat(...) - the player sitting, the
   // camera its own - and the first press stands them up; boot=x[,y[,z]] (dev) sits them there without it
   game.boot = createBoot(game);
-  if (params.get('boot')) { const [bx, by, bz] = params.get('boot').split(',').map(Number); game.boot.seat({ x: bx, y: by || 0, z: bz || 0, facing: 1 }); }
+  if (params.get('boot')) { const [bx, by, bz] = params.get('boot').split(',').map(Number); game.startSeated({ seat: { x: bx, y: by || 0, z: bz || 0, facing: 1 }, camera: 'carga' }); }
   // F2: the camera preset 'carga' on / off (through the options, which save it)
   window.addEventListener('keydown', (e) => {
     if (e.code !== 'F2' || e.repeat) return;

@@ -54,6 +54,9 @@
 //            frame. 'juego' puts every setting back. dir.onPreset(name, a) (the page) does the rest of the look:
 //            exposure, bloom, vignette, focus zone, the screen's own resolution (a: how much of the preset, 0..1).
 //            dir.setPreset(name, seconds) goes there smoothly: every setting blends, the page's look with it.
+//   LOCK     dir.lock(cam) holds the camera on an exact shot (x, y, zoom, shiftY, pitch, roll, yaw, fisheye: the last
+//            shot of the loading screen while the player sits waiting), written as it is - no hand, no shake, no
+//            safe frame; dir.unlock(seconds) lets it go on a blend into the live camera (which kept following).
 //   SAFE     the last word, after every effect (hits, hand, sight, zoom, orbit, reveal, lens): the whole player - and
 //            the sight when it is near them - stays inside the frame less tune.safe of each edge. The frame slides
 //            (across: x; up and down: the lens shift) and, if they cannot fit, widens. Measured with the real
@@ -188,6 +191,7 @@ export function createDirector(engine, o = {}) {
   let revealUntil = -1, revealK = 0;
   let presetSaved = null;                          // the settings a preset replaced (dir.set('preset', ...))
   let blend = null;                                // a preset being blended in or out (dir.setPreset)
+  let lockCam = null, lockK = 0, lockT = 0, lockDur = 0;   // an exact shot held (dir.lock) and its letting go
   const refOf = (v) => (v === undefined ? ZOOM_REF : v);
   let interest = 0, poiNear = 0;
   // the handheld wander: three slow incommensurate sines per channel, phases from the seed
@@ -239,6 +243,12 @@ export function createDirector(engine, o = {}) {
     get(key) { return key === 'fov' ? 2 * Math.atan(160 / (T.zoom * CAM_D)) / DEG : key === 'preset' ? (T.preset || 'juego') : T[key]; },
     /** null, or (name, a) => the page's part of a preset (exposure, bloom, focus, resolution): see PRESET */
     onPreset: null,
+    /** hold the camera on an exact shot { x, y, zoom, shiftY, pitch, roll, yaw, fisheye } (see LOCK) */
+    lock(cam) { lockCam = { ...cam }; lockK = 1; lockDur = 0; },
+    /** let a held shot go, blending into the live camera in seconds */
+    unlock(seconds = 1.6) { if (lockCam) { lockDur = Math.max(1e-3, seconds); lockT = 0; } },
+    /** true while a shot is held (or being let go) */
+    get locked() { return lockK > 0; },
     /** go to a preset ('carga' | 'juego') in seconds (0 = at once, as dir.set('preset', name)) */
     setPreset(name, seconds = 0) {
       const on = name === 'carga';
@@ -290,6 +300,11 @@ export function createDirector(engine, o = {}) {
      */
     update(dt, t, sub) {
       if (!last) dir.snap(sub);
+      if (lockCam && lockDur > 0) {               // a held shot being let go
+        lockT += dt;
+        lockK = 1 - smoothstep(0, 1, lockT / lockDur);
+        if (lockK <= 0) { lockK = 0; lockCam = null; }
+      }
       if (blend) {                                 // a preset blending in or out
         blend.t += dt;
         const s = smoothstep(0, 1, blend.t / blend.dur);
@@ -429,6 +444,7 @@ export function createDirector(engine, o = {}) {
       out.focusZ = 1 / Math.max(1e-5, S.focus.value + hunt) - CAM_D;
       out.fStop = T.fStop * Math.max(1, S.zone.value) / (1 + T.runDof * S.run.value);
       if (T.preset === 'carga') { out.focusZ = undefined; out.fStop = undefined; }   // (the lens zone of the preset)
+      if (lockCam && lockK > 0) for (const f of CAM_FIELDS) if (lockCam[f] !== undefined) cam[f] = lerp(cam[f], lockCam[f], lockK);
       return out;
     },
     /**
@@ -439,7 +455,7 @@ export function createDirector(engine, o = {}) {
       const cam = engine.camera, k = p1 === p0 ? 1 : alpha;
       for (const f of CAM_FIELDS) cam[f] = lerp(p0[f], p1[f], k);
       for (const f of POST_FIELDS) if (p1[f] !== undefined) post[f] = lerp(p0[f] === undefined ? p1[f] : p0[f], p1[f], k);
-      dir.keepSafe();
+      if (lockK < 0.01) dir.keepSafe();
     },
     /** SAFE: keep the player (and the near sight) inside the frame less tune.safe of each edge (see the header). */
     keepSafe() {
