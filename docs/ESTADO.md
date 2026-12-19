@@ -495,8 +495,8 @@ en calidad `medium` a 1920×804:
 
 ## Tanda 3 (en marcha, 19-12-2026)
 
-- **Cámara «Carga» (Jugabilidad):** un preset igual que el de la pantalla de carga (zoom 1,0, pitch 3°, fisheye 0,08,
+- **Cámara «Carga» (Jugabilidad): HECHO (`PRESET_CARGA_LOOK`, con F2):** un preset igual que el de la pantalla de carga (zoom 1,0, pitch 3°, fisheye 0,08,
   casi sin DOF, exposición 0,85, bloom 0,3, viñeta 0,7 y resolución nativa). Se elige en la pestaña Cámara o con F2.
-- **Arranque en el bar (lo lleva Carga, con Jugabilidad y Movimiento):** la pantalla de carga es el arranque del juego.
+- **Arranque en el bar: HECHO y unido (Jugabilidad 7d449a4, Movimiento d7d900e y Carga a7c8048; `src/ui/intro.js`, `src/game/boot.js`, `player.sit` y `player.standUp`; `intro=0` lo quita, `boot=x,y,z` para pruebas):** la pantalla de carga es el arranque del juego.
   El personaje está sentado en el bar de fideos de esa escena; cuando acaba la carga aparece «Pulsa cualquier botón», y
   al pulsar se levanta y empieza el juego sin corte. Movimiento hace la pose de sentado y la de levantarse.
