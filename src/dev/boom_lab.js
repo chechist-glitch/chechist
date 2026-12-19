@@ -96,7 +96,7 @@ function install(A) {
     if (sys.smoke) sys.smoke.emit = () => {};
     if (ball === 'soplete') aimX = AT.escaparate(ctx, game.player.x + 90);
     if (ball === 'anillo') aimX = AT.coche(ctx, game.player.x - 100);
-    if (aimX !== null) game.player.x = aimX - 90;
+    if (aimX !== null) game.player.x = aimX + 30;
   }
   if (tech) {
     // FOURTH ROUND, the technique lab: the same real blast of the destruction, its look drawn by the technique
@@ -126,7 +126,7 @@ function install(A) {
   const noDuck = params.get('duck') === '0';
   let next = T0, k = 0, last = null;
   const order = phys ? Object.keys(PHYS) : Object.keys(BOOMS);
-  const where = () => ({ x: aimX !== null ? aimX : game.player.x + num('bx', SCEN[key] && SCEN[key].walk ? 70 : KINDS[key] ? 140 : -100), y: 0, z: num('bz', 0) });
+  const where = () => ({ x: aimX !== null ? aimX : game.player.x + num('bx', SCEN[key] && SCEN[key].walk ? 70 : KINDS[key] ? -30 : -100), y: 0, z: num('bz', 0) });
 
   function fire(which) {
     const w = where();
