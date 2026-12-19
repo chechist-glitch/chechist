@@ -51,7 +51,7 @@ export function createAim(game, o = {}) {
   const sights = o.sight !== false && doc ? createSights(game) : null;
   if (sights) canvas.style.cursor = 'none';
   // ---- the help panel (H)
-  let help = null;
+  let help = null, hidden = false;
   if (o.help !== false && doc) {
     help = doc.createElement('div');
     help.style.cssText = 'position:fixed;right:8px;top:8px;font:11px/1.55 monospace;color:#cfe;background:rgba(0,4,8,0.62);'
@@ -130,8 +130,11 @@ export function createAim(game, o = {}) {
     /** the guide's light (a pointer light at the aimed point) */
     dot,
     /** Every drawn frame: the sight follows the cursor (or the stick's point). */
+    /** hide the sight and the help panel (the start: the player sits waiting under the loading screen's shot) */
+    hide(on) { hidden = !!on; if (help) help.style.visibility = on ? 'hidden' : ''; },
     draw() {
       if (!sights) return;
+      if (hidden) { sights.draw(0, 0, 'keys'); return; }
       let sx = 0, sy = 0;
       const r = canvas.getBoundingClientRect();
       if (mode === 'mouse') { sx = r.left + cx; sy = r.top + cy; } else if (mode === 'pad') {

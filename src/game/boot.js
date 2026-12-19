@@ -4,7 +4,7 @@
 // the one chosen in the options (the normal one, or it stays 'carga').
 //
 //   game.boot = createBoot(game)            (src/dev/play_entry.js)
-//   game.startSeated({ seat: { x, y, z, facing }, camera: 'carga' | { x, y, zoom, ... } })   the loading screen calls
+//   game.startSeated({ seat: { x, y, z, facing }, camera: 'carga' | { x, y, zoom, ... }, shot? })   the loading screen calls
 //                                           it as it hands over (src/ui/loader.js); 'carga' = its last shot, held
 //                                           exactly (director.lock) until the press, then let go on a blend
 //   bus: 'intro:press' on the press (and 'wake', for Movimiento), 'intro:done' once the player has the control
@@ -46,7 +46,10 @@ export function createBoot(game, o = {}) {
       else { if (p.place) p.place(at.x, at.y === undefined ? p.y : at.y, p.world); else { p.x = at.x; if (at.y !== undefined) p.y = at.y; } if (at.facing) p.facing = at.facing; }
       p.control = false; p.vx = 0;
       if (game.bus) game.bus.emit('seat', { x: p.x, y: p.y, z: at.z || 0, facing: p.facing });
-      const shot = o.camera === 'carga' ? LOADER_SHOT : o.camera && typeof o.camera === 'object' ? o.camera : null;
+      const shot = o.shot || (o.camera === 'carga' ? LOADER_SHOT : o.camera && typeof o.camera === 'object' ? o.camera : null);
+      // nothing of the game's own on screen while waiting: the sight, the help panel, the weapon bar
+      if (game.aim && game.aim.hide) game.aim.hide(true);
+      if (game.arsenal && game.arsenal.hide) game.arsenal.hide(true);
       if (shot && d.lock) d.lock(shot);
       waiting = true;
     },
@@ -57,6 +60,8 @@ export function createBoot(game, o = {}) {
       const p = game.player;
       if (game.bus) { game.bus.emit('intro:press', { x: p.x, y: p.y }); game.bus.emit('wake', { x: p.x, y: p.y }); }
       if (game.director.unlock) game.director.unlock(T.blend);
+      if (game.aim && game.aim.hide) game.aim.hide(false);
+      if (game.arsenal && game.arsenal.hide) game.arsenal.hide(false);
       const d = p.stand ? p.stand() : null;
       hold = typeof d === 'number' && d > 0 ? d : T.stand;
       if (chosen !== 'carga') game.director.setPreset('juego', T.blend);
