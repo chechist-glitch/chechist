@@ -36,6 +36,8 @@
 //                      in a worker; loader=demo: only the loading screen, the load faked (demo:0.47 frozen at 47 %);
 //                      loaderDebug=1: window.__loader tells its state and frame rate (scripted captures)
 //   options=0          no options menu (src/ui/options.js; Esc opens it)
+//   intro=0            no seated start (src/ui/intro.js: the game begins on the loading screen's corner, the noodle
+//                      bar, sitting, until any key, button or click); intro=1 with manual=1 or a script forces it
 //   formato=16:9|2.39:1|16:10|libre   res=540|720|900|1080|1440|0 (0 = native)   escalado=fsr|bicubic   nitidez=0..1
 //                      the display (src/engine/display.js; default 16:9, 900p, FSR 1; manual=1: libre and native)
 //   auto=0             no autoQuality (the internal resolution never drops by itself)
@@ -65,6 +67,7 @@ import { installGameLife } from '../life/game.js';
 import { buildCourse } from '../game/course.js';
 import { createLoader, IN_LOADER_WORKER, runLoaderScene } from '../ui/loader.js';
 import { createOptions } from '../ui/options.js';
+import { createIntro, INTRO } from '../ui/intro.js';
 import { attachGameAudio } from '../audio/game.js';
 
 /** Weapon picks of the recorded scripts: [time, arsenal id]. */
@@ -183,7 +186,9 @@ async function load(params, num, loader, at) {
   for (const s of shops) pois.push({ x: (s.x0 + s.x1) / 2, z: 38.4 + Math.min(110, s.maxDepth * 0.5), weight: 1, r: 160 });
   const doorAt = (id) => { const s = shops.find((q) => q.id === id) || shops[0]; return s.doorX + s.doorW / 2 - 34; };
   const xp = params.get('x') || '';
-  const startX = xp === 'door' ? doorAt('shop7') : xp.startsWith('door:') ? doorAt(xp.slice(5)) : num('x', 620);
+  // the seated start (src/ui/intro.js): on the loading screen's corner, unless the page asks for another start
+  const introOn = params.get('intro') === '1' || (params.get('intro') !== '0' && params.get('manual') !== '1' && !params.get('script') && !params.has('x'));
+  const startX = introOn ? INTRO.seat.x : xp === 'door' ? doorAt('shop7') : xp.startsWith('door:') ? doorAt(xp.slice(5)) : num('x', 620);
 
   // tuning from the URL: cam=pitch:9,dutch:2 (DIRECTOR_TUNING keys), pl=run:230 (PLAYER_TUNING), gun=rate:6
   const tuneOf = (k) => {
@@ -327,6 +332,7 @@ async function load(params, num, loader, at) {
     const v = game.director.get('preset') === 'carga' ? 'juego' : 'carga';
     if (options) options.set('cam:preset', v); else game.director.set('preset', v);
   });
+  const intro = introOn ? createIntro(engine, game, { info }) : null;      // its stools and signs, before the GPU warm-up
   const script = params.get('script');
   if (script && SCRIPTS[script]) game.input.script = SCRIPTS[script];
   if (script === 'sentado') {                            // the boot's stools (the loading scene's set, its left seat)
@@ -387,10 +393,13 @@ async function load(params, num, loader, at) {
       hud.textContent = `${st.width}x${st.height} cpu ${st.frameMs.toFixed(1)} ms draws ${st.drawCalls} lonchas ${st.lonchas} lights ${st.lights} | ${p.state} x ${p.x.toFixed(0)} ${game.rooms.phase}`;
     }, 250);
   };
-  // the game starts in the blackout of the loading screen, its lights come on as the screen opens
-  if (loader) { loader.progress(1, 'done'); await loader.finish({ dark: go, lights: canvas }); }
+  // the game starts under the loading screen, on its corner and in its shot (seated: src/ui/intro.js), then the screen
+  // fades away over it
+  const start = () => { go(); if (intro) intro.begin(); };
+  if (loader) { loader.progress(1, 'done'); await loader.finish({ start, lights: canvas }); }
   window.__ready = true;
-  if (!loader && params.get('manual') !== '1') go();
+  if (!loader && params.get('manual') !== '1') start();
+  else if (!loader && intro) intro.begin();             // manual=1&intro=1: the seat and the shot (captures)
   if (options && params.get('manual') !== '1') options.listen();
 }
 
