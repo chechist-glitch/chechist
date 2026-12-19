@@ -18,8 +18,9 @@
 //            holding up at the foot, or jumped onto.
 //   ballistic  p.free (a rope swing, a throw): the controller leaves vx alone until the player lands.
 //   seated     p.sit({ x, y }) puts the player on a stool (y: the seat's top; the feet on the floor below), waiting
-//              with its gestures; p.standUp() - or any key, unless sit(..., { auto: false }) - stands it up with its
-//              anticipation and push, back to the normal moves. p.seated is true while sitting or getting up.
+//              with its gestures; p.stand() - or any key while p.control, unless sit(..., { auto: false }) - stands it
+//              up with its anticipation and push (bus 'stand'), back to the normal moves (bus 'stood').
+//              p.seated is true while sitting or getting up.
 //
 // The art reads p.state (and p.anim = { clip, frame } for the moves drawn step by step), the camera p.support.
 // Units: world px of the walk plane (the player stands 58 px: poses.js SCALE), seconds. All tuning lives in
@@ -130,22 +131,29 @@ export function createPlayer(o) {
     /** sitting on a stool or getting up from it */
     get seated() { return !!seat; },
     /**
-     * Sit on a stool: stool = { x, y (the top of its seat, world px), facing?, floor? (the floor under it, default the
-     * world's) }; o.auto = false: only standUp() gets the player up (default: any key does).
+     * Sit on a stool: stool = { x, y (the top of its seat, world px), z? (depth, default 0), facing? (1 / 'right',
+     * -1 / 'left'), floor? (the floor under it, default the world's) }; o.auto = false: only stand() gets the player
+     * up (default: any key does, while p.control).
      */
     sit(stool, o = {}) {
       p.place(stool.x, stool.floor === undefined ? (p.world.floorY || 0) : stool.floor);
-      if (stool.facing) p.facing = stool.facing;
+      p.depth = stool.z || 0;
+      const f = stool.facing;
+      if (f) p.facing = f === 'left' || f < 0 ? -1 : 1;
       seat = { x: stool.x, y: stool.y, t: 0, up: -1, auto: o.auto !== false };
       p.mode = 'seated'; setState('seated');
       emit('sit', { x: p.x, y: stool.y });
     },
-    /** Get up off the stool (the anticipation, the push, a little stretch), then the normal moves. */
-    standUp() {
-      if (!seat || seat.up >= 0) return;
-      seat.up = 0; setState('standUp');
-      emit('stand', { x: p.x, y: p.y });
+    /**
+     * Get up off the stool (the anticipation, the push, a little stretch), then the normal moves; bus 'stood' when up.
+     * @returns {number} the seconds until standing (0 when not seated)
+     */
+    stand() {
+      if (!seat) return 0;
+      if (seat.up < 0) { seat.up = 0; setState('standUp'); emit('stand', { x: p.x, y: p.y }); }
+      return Math.max(0, T.standTime - seat.up);
     },
+    standUp() { return p.stand(); },
     /**
      * Put the player somewhere by hand (out of a room onto its entrance, a respawn): standing there at rest, nothing
      * held, no jump pending. world: the world to walk in from now on (default: the current one).
@@ -196,13 +204,13 @@ export function createPlayer(o) {
     p.vx = 0; p.vy = 0; p.grounded = true; p.aim = Math.max(p.aim, T.aimHold);
     if (seat.up < 0) {
       seat.t += dt;
-      if (seat.auto && p.control && (input.axis !== 0 || Object.values(input.a).some((q) => q.pressed))) p.standUp();
+      if (seat.auto && p.control && (input.axis !== 0 || Object.values(input.a).some((q) => q.pressed))) p.stand();
       else { p.anim = { clip: 'sit', frame: Math.floor(seat.t) % 8, f: seat.t }; return; }
     }
     seat.up += dt;
     const u = Math.min(1, seat.up / T.standTime);
     p.anim = { clip: 'standUp', frame: Math.min(3, Math.floor(u * 3)), f: u * 3 };
-    if (u >= 1) { seat = null; p.mode = 'ground'; p.anim = null; setState('idle'); p._regrab = 0.2; }
+    if (u >= 1) { seat = null; p.mode = 'ground'; p.anim = null; setState('idle'); p._regrab = 0.2; emit('stood', { x: p.x, y: p.y }); }
   }
   /** depth (z) of the one-way platform under the feet, 0 for the floor and solids */
   const zUnder = () => { const l = p.world.ledges.find((q) => Math.abs(q.y - p.y) < 1 && p.x >= q.x0 && p.x <= q.x1); return l && l.z ? l.z : 0; };
