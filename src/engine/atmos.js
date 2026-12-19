@@ -43,14 +43,18 @@ export const POST_DEFAULTS = {
   enabled: true,
   /** bloom: strength, radiance where it starts (soft knee), gain of each coarser level (> 1 = wider halos). Look 3:
    *  a higher threshold and coarse levels that fade (< 1): the glow stays around what is bright, no veil over all */
-  bloom: 0.5, bloomThreshold: 1.1, bloomKnee: 0.35, bloomSpread: 0.78,
+  bloom: 0.5, bloomThreshold: 1.7, bloomKnee: 0.25, bloomSpread: 0.68,
   /** LIGHT (look 3): the radius of the point and tube lights x lightReach (neon, windows, signs, fills), of the spots
    *  x spotReach (lamps and headlamps: their cone makes the pool; in the lighting, the shafts and the lights of the
    *  haze and the smoke), the
    *  inverse-square core h = max(size, falloff x lightFalloff x radius) (smaller = a hot pool and a fast, physical
    *  fall), its intensity x lightGain (the pools keep their heart); ambient x the scene's hemisphere ambient (base pass
    *  and haze). 1, 1, 1, 1 = the light as before. */
-  lightReach: 0.72, spotReach: 1, lightFalloff: 0.5, lightGain: 1.5, ambient: 0.65,
+  lightReach: 0.6, spotReach: 0.88, lightFalloff: 0.4, lightGain: 1.3, ambient: 0.4,
+  /** the DARK look (19-12-2026): exposureTrim multiplies whatever exposure the scene sets (market.js, the rooms, the
+   *  'carga' preset); freeGain is the intensity gain of the lookFree lights (muzzle flashes, blasts, fire, the player's
+   *  fill and back lights): out of the shortened look, and brighter than the scene round them. 1, 1 = as before */
+  exposureTrim: 0.82, freeGain: 2,
   /** tonemap: 0 = the ACES fit as before; 1 = filmic on the brightest channel (keeps the hue of neon and light, a
    *  real toe for the blacks and a long shoulder for the highlights): toe contrast, shoulder, white point (scene
    *  radiance that maps to white), mid grey out, how much of a plain per-channel curve is mixed in at the top */
@@ -61,7 +65,7 @@ export const POST_DEFAULTS = {
   /** THE VARNISH over the picture (shaders/atmos.js FINAL_FS): hairline scratches and smudges that only light up round
    *  strong lights, a faint mirrored reflection of the street's glow. varnish = 0 turns it all off */
   varnish: 1, varnishScratch: 1.6, varnishSmudge: 0.45, varnishReflect: 0.018,
-  tonemap: 1, toneContrast: 1.32, toneShoulder: 0.96, toneWhite: 9, toneMid: 0.2, toneDesat: 0.3,
+  tonemap: 1, toneContrast: 1.4, toneShoulder: 0.96, toneWhite: 9, toneMid: 0.17, toneDesat: 0.3,
   /** how much the haze glows with the light of the scene (0 = plain fog colour only) */
   scatter: 1.0,
   /** volumetric light: global strength, and how much drifting smoke texture the shafts show (0..1) */
@@ -807,7 +811,7 @@ export function installAtmosphere(engine) {
   function atmosphere() {
     programs();
     const view = engine.debugView;
-    const ex = post.exposure;
+    const ex = post.exposure * (post.exposureTrim === undefined ? 1 : post.exposureTrim);
     lensStage.update();
     pickLights();
 

@@ -573,7 +573,7 @@ export function createRenderer(engine) {
     const rects = r.lightRects;
     for (let i = 0; i < vis.length; i++) {
       const L = vis[i];
-      const k = (L.driver ? L.intensity * L.driver.value : L.intensity) * (L.lookFree ? 1 : post.lightGain || 1);
+      const k = (L.driver ? L.intensity * L.driver.value : L.intensity) * (L.lookFree ? post.freeGain || 1 : post.lightGain || 1);
       const type = L.type === 'spot' ? 1 : (L.type === 'tube' ? 2 : 0);
       const reach = lookReach(L, post);
       lp.f4('u_lpos', L.x, L.y, L.z, L.radius * reach);
