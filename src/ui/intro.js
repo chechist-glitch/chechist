@@ -27,6 +27,9 @@ export const INTRO = {
   stools: { X: 1000, seed: 3, o: { n: 3, table: true } },
   seat: { x: 985, y: 15, z: 0, facing: 1 },     // the stool left of the little table (the bowl at x 1015, y 23)
   camera: { x: 1040, y: 84, zoom: 1.55, shiftY: 0, pitch: 1 * DEG, roll: 0, yaw: 0, fisheye: 0.08 },
+  // the look of the 'carga' camera preset while the player sits (engine.post; play_entry applies it with the preset):
+  // the loading screen ends on it
+  look: { exposure: 0.85, bloom: 0.3, vignette: 0.7, focusNear: -30, focusFar: 90, dofFar: 5, focusZ: null, fStop: 1.4 },
 };
 /** the signs of the corner that carry the load, then the call to play: [layer, world X, Y, dz] */
 export const INTRO_SIGNS = {

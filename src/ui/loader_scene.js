@@ -59,8 +59,9 @@ const FLAT = { lights: false };
 const NIGHT = {
   amb: [0.026, 0.040, 0.070], ground: [0.030, 0.026, 0.040], top: [0.010, 0.010, 0.030], horizon: [0.10, 0.06, 0.11], glow: [0.30, 0.10, 0.20],
   fog: { density: 0.0009, heightFalloff: 0.0012, color: [0.040, 0.066, 0.100] }, rain: 0.32, wind: 0.10,
-  post: { exposure: 1.08, bloom: 0.6, vignette: 0.42 },
 };
+/** the lens and grade: from the dark start to the look the game has while the player sits (INTRO.look) */
+const LOOK0 = { exposure: 0.78, bloom: 0.24, vignette: 0.78 };
 const mix3 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 
 /** @param {Object} self  the worker's global scope, or a stand-in with onmessage / postMessage / requestAnimationFrame */
@@ -94,8 +95,8 @@ export function runLoaderScene(self) {
     Object.assign(scene.sky, { top: [0.002, 0.002, 0.006], horizon: [0.004, 0.003, 0.008], glow: [0, 0, 0], stars: 0 });
     Object.assign(scene.fog, { density: 0, heightFalloff: NIGHT.fog.heightFalloff, color: NIGHT.fog.color.slice() });
     Object.assign(scene.rain, { intensity: 0, wind: NIGHT.wind });
-    // the lens as the game's director holds it at the start: the player's plane in focus
-    Object.assign(engine.post, { exposure: 0.8, bloom: 0.4, vignette: 0.6, focusZ: 0, fStop: 2 });
+    // the lens and grade the game has while the player sits (INTRO.look: the 'carga' camera preset)
+    Object.assign(engine.post, INTRO.look, LOOK0);
 
     const A = createPlacer(), items = [];
     const pX = (name) => P(layerOf(name).z);
@@ -356,9 +357,10 @@ export function runLoaderScene(self) {
     scene.rain.intensity = NIGHT.rain * ss(0.06, 0.3, end ? 1 : q);
     for (const g of ground) { g.puddles = (g.basePuddles ?? (g.basePuddles = g.puddles)) * (0.5 + 0.5 * ss(0.1, 0.6, end ? 1 : q)); }
     const P2 = engine.post;
-    P2.bloom = 0.4 + (NIGHT.post.bloom - 0.4) * n + pulse * 0.4;
-    P2.exposure = 0.8 + (NIGHT.post.exposure - 0.8) * n;
-    P2.vignette = 0.6 + (NIGHT.post.vignette - 0.6) * n;
+    const Lk = INTRO.look;
+    P2.bloom = LOOK0.bloom + (Lk.bloom - LOOK0.bloom) * n + pulse * 0.4 * (end ? 0 : 1);
+    P2.exposure = LOOK0.exposure + (Lk.exposure - LOOK0.exposure) * n;
+    P2.vignette = LOOK0.vignette + (Lk.vignette - LOOK0.vignette) * n;
     // the camera: comes slowly towards the bar, the mouse moves it a little (the layers part); at the end it settles
     // exactly on the game's first shot
     const C = INTRO.camera, cam = engine.camera, free = 1 - settle;
