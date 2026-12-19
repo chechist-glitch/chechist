@@ -138,6 +138,10 @@ export const DIRECTOR_TUNING = {
 /** the zoom at which the frame is composed: other zooms pivot on the player (pose; a preset brings its own) */
 const ZOOM_REF = DIRECTOR_TUNING.zoom;
 
+/** the LOOK of the preset 'carga' (the page applies it: src/dev/play_entry.js dir.onPreset), the one source of
+ *  these values: the loading screen ends on them too (src/ui/intro.js) */
+export const PRESET_CARGA_LOOK = { exposure: 0.85, bloom: 0.3, vignette: 0.7, focusNear: -30, focusFar: 90, dofFar: 5, focusZ: null, fStop: 1.4 };
+
 /** the camera of the loading screen (src/ui/loader_scene.js), as tune values: dir.set('preset', 'carga') */
 export const PRESET_CARGA = {
   zoom: 1, zoomRef: 1, pitch: 3, fisheye: 0.08, fisheyeRun: 0, y: 84, shiftY: 0, orbit: 0, orbitBase: 0, dutch: 0, roll: 0,

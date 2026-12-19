@@ -58,6 +58,7 @@ import { attachDestruction } from '../destruct/game.js';
 import { attachPowers } from '../destruct/powers.js';
 import { createHeights } from '../game/heights.js';
 import { createBoot } from '../game/boot.js';
+import { PRESET_CARGA_LOOK } from '../game/director.js';
 import { attachPhysicalWeapons } from '../game/physical.js';
 import { attachDress } from '../life/dress.js';
 import { installGameLife } from '../life/game.js';
@@ -295,8 +296,9 @@ async function load(params, num, loader, at) {
     if (a > 0 && !presetWas) {
       presetWas = { exposure: game.exposureBase, bloom: post.bloom, vignette: post.vignette, focusNear: post.focusNear, focusFar: post.focusFar,
         dofFar: post.dofFar, focusZ: post.focusZ, fStop: post.fStop, height: display ? display.values.height : null };
-      Object.assign(post, { focusNear: -30, focusFar: 90, dofFar: 5 });
-      if (name === 'carga') Object.assign(post, { focusZ: null, fStop: 1.4 });
+      const LK = PRESET_CARGA_LOOK;
+      Object.assign(post, { focusNear: LK.focusNear, focusFar: LK.focusFar, dofFar: LK.dofFar });
+      if (name === 'carga') Object.assign(post, { focusZ: LK.focusZ, fStop: LK.fStop });
       if (display) display.set({ height: 0 });
     }
     if (!presetWas) return;
@@ -308,8 +310,8 @@ async function load(params, num, loader, at) {
       if (display && w.height !== null) display.set({ height: w.height });
       return;
     }
-    game.exposureBase = L(w.exposure, 0.85);
-    post.bloom = L(w.bloom, 0.3); post.vignette = L(w.vignette, 0.7);
+    game.exposureBase = L(w.exposure, PRESET_CARGA_LOOK.exposure);
+    post.bloom = L(w.bloom, PRESET_CARGA_LOOK.bloom); post.vignette = L(w.vignette, PRESET_CARGA_LOOK.vignette);
   };
   const options = params.get('options') === '0' ? null : createOptions(engine, game, { storage: params.get('manual') !== '1', display, audio: sound.audio });
   // the start (src/game/boot.js): the loading screen hands over with game.boot.seat(...) - the player sitting, the
