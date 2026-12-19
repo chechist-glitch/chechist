@@ -500,3 +500,7 @@ en calidad `medium` a 1920×804:
 - **Arranque en el bar: HECHO y unido (Jugabilidad 7d449a4, Movimiento d7d900e y Carga a7c8048; `src/ui/intro.js`, `src/game/boot.js`, `player.sit` y `player.standUp`; `intro=0` lo quita, `boot=x,y,z` para pruebas):** la pantalla de carga es el arranque del juego.
   El personaje está sentado en el bar de fideos de esa escena; cuando acaba la carga aparece «Pulsa cualquier botón», y
   al pulsar se levanta y empieza el juego sin corte. Movimiento hace la pose de sentado y la de levantarse.
+- **Más oscuro (Vida):** menos exposición y menos ambiente, luces que bañan menos y bloom solo en las fuentes fuertes. Lo
+  que es `lookFree` (fogonazos, explosiones, fuego y el personaje) destaca más.
+- **Trazado de rayos siempre encendido (Óptica):** reflejos y sombras trazados en todas las calidades, sin que
+  `autoQuality` los apague. Hay que medir que siga por encima de 60 fps en high y de 55 en gama media.
