@@ -465,6 +465,30 @@ sin pulir. Clips de 2 s en `ref/explosiones/tec_*.mp4`:
 - `luz`: casi solo luz (fogonazo enorme y apagón del 88 %) y onda: anillo tramado, polvo levantado y cosas que tiemblan;
 - `mezcla`: núcleo de cubos (rejilla) con humo de fluido posterizado.
 
+### Quinta tanda (19-12-2026): la BOLA DE FUEGO como fluido 3D, plano protagonista
+
+El propietario esperaba «más variedad y más espectacular la explosión del principio, de cómo se infla la bola de fuego».
+- **`src/destruct/booms/fireball.js`**: una rejilla de fluido propia por explosión, en la GPU (4 px por celda,
+  56 × 64 × 24: 224 × 256 px y de la calzada a la fachada), a 90 pasos por segundo. Lleva combustible, calor y hollín: el
+  combustible arde en calor y hollín, el calor sube y la turbulencia (ruido de rizo) más el confinamiento de vórtices hacen
+  que la superficie HIERVA en lóbulos. La proyección de presión la hace rodar hacia fuera y arriba, y un anillo cuando se
+  despega. El empuje inicial la infla muy rápido y el arrastre la frena. Lleva lenguas secundarias (cargas pequeñas que
+  salen un instante después) y la onda empuja el gas al pasar. El núcleo del solver está COPIADO de `smoke.js`, que no se
+  toca; las fuentes, las fuerzas y el dibujo son propios.
+- **Dibujo en pixel art**: una loncha plana por capa de la rejilla y un píxel de 2 px. Cada píxel toma UNO de pocos tonos:
+  blanco, amarillo, naranja, rojo y rojo oscuro según la temperatura (en `plasma`, violeta y cian), y negro y carbón donde
+  el hollín se come el fuego. La cobertura es dura, con tramado Bayer solo en el borde fino. El humo lo alumbran las luces
+  (la de la bola desde dentro y desde abajo). El fuego es HDR: brilla y hace bloom.
+- **Tipos** (`KINDS`; se distinguen por cómo entra el gas, cómo arde, sube y hierve, y por su paleta): `gasolina` (bola
+  ancha y naranja, mucho hollín), `gas` (frente rápido y fino que barre la calle a ras de suelo), `seco` (fogonazo blanco,
+  casi sin fuego, mucho polvo y cascotes), `anillo` (el depósito de un coche: sube y rueda en anillo), `soplete` (desde
+  dentro de un local, sale por el escaparate), `rodante` (se arrastra y sube por la fachada), `plasma`, `granada` y
+  `enorme`.
+- **Laboratorio**: `?boom=<tipo>`. El fogonazo quema la imagen dos fotogramas (exposición ×7 y ×3); la onda sale por
+  delante levantando polvo; los cascotes con estela de humo atraviesan la bola; hay apagón y luz que cambia de color.
+- **`tools/boom_hero.cjs`**: plano cercano y bajo (`cam=zoom:1.3,y:2,…`, sin el alejamiento automático) a velocidad real
+  2 s, luego los primeros 0,75 s a ×4 y luego el plano de juego. Clips en `ref/explosiones/hero_<tipo>.mp4`.
+
 ## Rendimiento y escalado (Rendimiento, 18-12-2026)
 
 **Formato fijo y escalado.** El juego arranca en 16:9 con bandas negras, dibuja a una resolución interna FIJA (900p por

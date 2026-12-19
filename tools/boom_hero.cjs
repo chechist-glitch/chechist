@@ -64,7 +64,7 @@ async function main() {
   const mp4 = path.join(out, `${name}.mp4`);
   for (const crf of [26, 30, 34]) {
     execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', path.join(work, 'list.txt'), '-vf', vf, '-r', '24', '-c:v', 'libx264', '-preset', 'slow', '-crf', String(crf), '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mp4]);
-    if (fs.statSync(mp4).size < 2.4e6) break;
+    if (fs.statSync(mp4).size < 1.9e6) break;
   }
   // strip: 6 moments of the slow motion
   const pick = [1, 6, 14, 26, 44, nS - 1].map((i) => path.join(work, `c${String(Math.min(nS - 1, i)).padStart(3, '0')}.png`));
