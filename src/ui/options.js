@@ -54,9 +54,9 @@ const HOURS = [
   { h: 30, sky: [2.4, 2.8, 3.2], hor: [2.6, 2.4, 2.8], glow: [1.2, 1.3, 1.6], amb: [2.4, 2.6, 3.0], fog: [2.0, 2.2, 2.6] },
 ];
 /** the director's settings in the camera tab, by section; short labels (the full name is the row's tooltip) */
-const CAM_GROUPS = [['モード', 'Modo', ['mode']], ['構図', 'Encuadre', ['zoom', 'fisheye', 'y', 'pitch', 'shiftY', 'orbitBase']],
+const CAM_GROUPS = [['モード', 'Modo', ['preset', 'mode']], ['構図', 'Encuadre', ['zoom', 'fisheye', 'y', 'pitch', 'shiftY', 'orbitBase']],
   ['追従', 'Seguimiento', ['followFreq', 'sightLead', 'orbit', 'handheld']], ['効果', 'Efectos', ['hitScale', 'shakePx', 'slowMo']]];
-const CAM_LABELS = { mode: 'Cámara', zoom: 'Distancia', fisheye: 'Ojo de pez', y: 'Altura', pitch: 'Inclinación', shiftY: 'Encuadre vertical',
+const CAM_LABELS = { preset: 'Cámara predefinida', mode: 'Cámara', zoom: 'Distancia', fisheye: 'Ojo de pez', y: 'Altura', pitch: 'Inclinación', shiftY: 'Encuadre vertical',
   orbitBase: 'Órbita', orbit: 'Órbita al correr', followFreq: 'Rapidez del seguimiento', sightLead: 'Sigue a la mira', handheld: 'Cámara al hombro',
   hitScale: 'Golpes de cámara', shakePx: 'Temblor', slowMo: 'Cámara lenta' };
 

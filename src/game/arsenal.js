@@ -62,6 +62,8 @@ export function createArsenal(game, o = {}) {
     get active() { return list[active]; },
     get index() { return active; },
     get hud() { return hud; },
+    /** hide the bar (the start: the player sits waiting) */
+    hide(on) { if (hud) hud.style.visibility = on ? 'hidden' : ''; },
     /** Add a weapon or a power (see the header); returns its index. A digit key already taken is dropped. */
     register(w) {
       if (!w || !w.id) throw new Error('arsenal: an entry needs an id');
