@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Gran Tonelaje</title>
+<meta name="claude:search" content="Gran Tonelaje, un juego de carreras espaciales en 3D para PC con destructores de 2 km vistos desde la cabina. Se conduce con WASD, se carga energía junto a un agujero negro, se tira de la palanca para saltar a la velocidad de la luz y dentro del salto se dispara de costado, se recarga a tiempo y se devuelven cañonazos con el escudo. Aspecto realista de cine, con cabina de camión, un pato de goma y rivales con dorsal.">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<style>
+@font-face{font-family:"Saira Condensed";font-weight:500;src:url(lib/saira-condensed-500.woff2) format("woff2")}
+@font-face{font-family:"Saira Condensed";font-weight:700;src:url(lib/saira-condensed-700.woff2) format("woff2")}
+@font-face{font-family:"Saira Condensed";font-weight:900;src:url(lib/saira-condensed-900.woff2) format("woff2")}
+:root{color-scheme:dark;--bg:#050506;--ink:#ffe9cf;--dim:#b9a994;--hot:#ff7a1f;--cold:#63d4ff;--ok:#7dffb0;--bad:#ff3a1e}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:500 18px/1.4 "Saira Condensed","Arial Narrow",Arial,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+body.jugando canvas{cursor:none}
+.capa{position:fixed;inset:0;pointer-events:none}
+#grande{position:absolute;left:0;right:0;top:15%;text-align:center;opacity:0;transition:opacity .45s;text-shadow:0 2px 26px #000a}
+#grande b{display:block;font-weight:900;font-size:clamp(44px,9vw,132px);line-height:.95;letter-spacing:-.01em}
+#grande span{font-size:clamp(18px,2vw,28px);color:var(--dim)}
+#pista,#radio{position:absolute;left:50%;transform:translateX(-50%);padding:.32em .8em;background:#0b0a09cc;border-radius:4px;opacity:0;transition:opacity .3s;text-align:center;max-width:min(92vw,900px)}
+#pista{top:9%;font-weight:700;font-size:clamp(17px,1.7vw,25px)}
+#radio{top:calc(9% + 58px);font-size:clamp(16px,1.35vw,21px);color:#ffd9ae}
+#radio::before{content:"";display:inline-block;width:.6em;height:.6em;border-radius:50%;background:var(--hot);margin-right:.55em}
+.ver{opacity:1!important}
+#avisos{position:absolute;left:0;right:0;top:44%;text-align:center}
+#avisos div{font-weight:900;font-size:clamp(24px,3vw,44px);line-height:1.05;text-shadow:0 2px 18px #000c;animation:sube 1.1s ease-out forwards}
+#avisos .gordo{font-size:clamp(38px,5.4vw,82px)}
+@keyframes sube{0%{transform:translateY(26px) scale(.8);opacity:0}14%{transform:none;opacity:1}70%{opacity:1}100%{transform:translateY(-34px);opacity:0}}
+.naranja{color:var(--hot)}.verde{color:var(--ok)}.rojo{color:var(--bad)}.cian{color:var(--cold)}.hueso{color:var(--ink)}
+#mira,#debil,#objetivo{position:absolute;left:0;top:0;opacity:0}
+.golpe{position:absolute;top:0;bottom:0;width:26%;opacity:0}
+#gI{left:0;background:linear-gradient(90deg,#ff2a10cc,#ff2a1000)}#gD{right:0;background:linear-gradient(270deg,#ff2a10cc,#ff2a1000)}
+.golpe b{position:absolute;top:40%;font-weight:900;font-size:clamp(30px,4vw,60px);line-height:1}#gI b{left:22px}#gD b{right:22px}
+.pant{position:fixed;inset:0;display:none;flex-direction:column;justify-content:flex-end;padding:clamp(18px,4.5vw,72px);background:linear-gradient(0deg,#050506f2 0%,#050506b0 34%,#05050600 72%)}
+.pant.on{display:flex}
+h1{margin:0;font-weight:900;font-size:clamp(56px,11.5vw,176px);line-height:.84;letter-spacing:-.02em}
+.pant p{margin:.5em 0 0;max-width:34em;font-size:clamp(18px,1.7vw,24px);color:var(--ink)}
+.fila{display:flex;flex-wrap:wrap;gap:14px 34px;align-items:flex-end;margin-top:26px}
+button{font:700 24px/1 "Saira Condensed","Arial Narrow",Arial,sans-serif;color:#160a02;background:var(--hot);border:0;border-radius:4px;padding:17px 34px 16px;cursor:pointer;min-height:54px}
+button:hover{background:#ff9444}button:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+button.sec{background:#ffe9cf1f;color:var(--ink);font-size:19px;padding:12px 18px;min-height:46px}button.sec[aria-pressed=true]{background:var(--ink);color:#160a02}
+dl{display:grid;grid-template-columns:auto auto;gap:3px 16px;margin:0;font-size:19px}dt{font-weight:700;color:var(--hot);white-space:nowrap}dd{margin:0}
+#carga{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;background:var(--bg);gap:16px;transition:opacity .7s;text-align:center;padding:20px}
+#carga i{display:block;width:min(420px,76vw);height:8px;background:#ffe9cf22;border-radius:2px;overflow:hidden}#carga i::after{content:"";display:block;height:100%;width:var(--p,4%);background:var(--hot);transition:width .25s}
+#res dl{font-size:26px}
+#tactil{display:none}body.tactil #tactil{display:block}
+#tactil button{position:absolute;pointer-events:auto;opacity:.82;padding:0;width:84px;height:84px;border-radius:50%;font-size:17px}
+#mas{position:fixed;right:14px;top:14px;pointer-events:auto;display:flex;gap:8px;opacity:.75}
+body.jugando #mas{opacity:0;transition:opacity .3s}body.jugando #mas:hover{opacity:1}
+@media (max-width:760px){dl{font-size:17px}.fila{gap:12px 20px;margin-top:16px}}
+</style>
+<script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="capa">
+  <div class="golpe" id="gI"><b>ESCUDO</b></div><div class="golpe" id="gD"><b>ESCUDO</b></div>
+  <svg id="mira" width="64" height="64" viewBox="-32 -32 64 64" fill="none" stroke="#ffe9cf" stroke-width="2"><circle r="13"/><path d="M-26 0h9M17 0h9M0-26v9M0 17v9"/><circle r="1.6" fill="#ffe9cf" stroke="none"/></svg>
+  <svg id="debil" width="96" height="96" viewBox="-48 -48 96 96" fill="none" stroke="#ff7a1f" stroke-width="4"><path d="M-34-18v-16h16M34-18v-16h-16M-34 18v16h16M34 18v16h-16"/></svg>
+  <div id="grande"><b></b><span></span></div>
+  <div id="pista"></div><div id="radio"></div><div id="avisos"></div>
+</div>
+<div class="capa" id="tactil">
+  <button data-a="palanca" style="right:20px;bottom:120px">Palanca</button><button data-a="escudo" style="right:116px;bottom:54px" class="sec">Escudo</button>
+  <button data-a="izq" style="left:20px;top:42%" class="sec">Babor</button><button data-a="der" style="right:20px;top:42%" class="sec">Estribor</button>
+</div>
+<div class="pant" id="tit">
+  <h1>Gran<br>Tonelaje</h1>
+  <p>Carreras de destructores de 2 km por el espacio. Tú vas en la cabina, con la palanca del salto a la derecha y el pato de copiloto.</p>
+  <div class="fila">
+    <button id="ir">Arrancar</button>
+    <dl><dt>W A S D</dt><dd>conducir (pesa: gira antes de la curva)</dd><dt>Ratón y clic</dt><dd>apuntar y disparar; en el salto, clic en lo verde para recargar</dd></dl>
+    <dl><dt>Espacio</dt><dd>palanca del salto; dentro del salto, escudo</dd><dt>A / D en el salto</dt><dd>girarte a cada lado · <b class="naranja">H</b> bocina</dd></dl>
+  </div>
+</div>
+<div class="pant" id="res"><h1 id="puesto"></h1><div class="fila"><dl id="datos"></dl><button id="otra">Otra carrera</button></div></div>
+<div id="mas"><button class="sec" id="cal" title="Calidad de imagen">Calidad: auto</button><button class="sec" id="son">Sonido</button><button class="sec" id="full">Pantalla completa</button></div>
+<div id="carga"><b style="font-weight:900;font-size:clamp(40px,7vw,84px);line-height:.9">Gran Tonelaje</b><i></i><span id="paso">Arrancando motores</span></div>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

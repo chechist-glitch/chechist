@@ -158,9 +158,9 @@ export class Cabin {
           float pcss( sampler2D m, vec4 c ){
             c.xyz /= c.w; if(any(lessThan(c.xy,vec2(0.0)))||any(greaterThan(c.xy,vec2(1.0)))||c.z>1.0) return 1.0;
             c.z -= 0.0012; float a0 = texelFetch(uBlue, ivec2(gl_FragCoord.xy)&63, 0).r*6.2831853; float b = 0.0, n = 0.0;
-            for(int i=0;i<14;i++){ float r = sqrt((float(i)+0.5)/14.0), a = a0+float(i)*2.39996; float d = unpackRGBAToDepth(texture2D(m, c.xy+vec2(cos(a),sin(a))*r*uPen)); if(d<c.z){ b += d; n += 1.0; } }
+            for(int i=0;i<14;i++){ float r = sqrt((float(i)+0.5)/14.0), a = a0+float(i)*2.39996; float d = unpackRGBAToDepth(textureLod(m, c.xy+vec2(cos(a),sin(a))*r*uPen, 0.0)); if(d<c.z){ b += d; n += 1.0; } }
             if(n<0.5) return 1.0; b /= n; float w = clamp((c.z-b)*2.6, 0.02, 1.0)*uPen; float s = 0.0;
-            for(int i=0;i<26;i++){ float r = sqrt((float(i)+0.5)/26.0), a = a0+float(i)*2.39996; s += step(c.z, unpackRGBAToDepth(texture2D(m, c.xy+vec2(cos(a),sin(a))*r*w))); }
+            for(int i=0;i<26;i++){ float r = sqrt((float(i)+0.5)/26.0), a = a0+float(i)*2.39996; s += step(c.z, unpackRGBAToDepth(textureLod(m, c.xy+vec2(cos(a),sin(a))*r*w, 0.0))); }
             return s/26.0; }
           float getShadow(`))
         .replace('#include <color_fragment>', `

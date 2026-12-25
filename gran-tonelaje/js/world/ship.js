@@ -248,8 +248,8 @@ export function buildShip(o) {
     }
     // visera iluminada
     const vy = ty + 0.98, vz = 4.55 - 0.85;
-    L.quad(V(0.62, vy, vz - 0.006), V(-0.62, vy, vz - 0.006), V(-0.62, vy + 0.24, vz - 0.006), V(0.62, vy + 0.24, vz - 0.006), [1, 0.80, 0.52, 0.19]);
-    for (const sx of [-1, 1]) L.quad(...[[-0.8, 0], [0.3, 0], [0.3, 0.24], [-0.8, 0.24]].map(([a, b]) => V(sx * 0.686, vy + b, 4.55 + a)), [1, 0.80, 0.52, 0.17]);
+    L.quad(V(0.62, vy, vz - 0.006), V(-0.62, vy, vz - 0.006), V(-0.62, vy + 0.24, vz - 0.006), V(0.62, vy + 0.24, vz - 0.006), [1, 0.76, 0.46, 0.13]);
+    for (const sx of [-1, 1]) { for (let i = 0; i < 9; i++) { const z0 = 3.77 + i * 0.128; if (r() < 0.16) continue; const g = r.range(0.07, 0.15); L.quad(V(sx * 0.686, vy + 0.03, z0), V(sx * 0.686, vy + 0.03, z0 + 0.10), V(sx * 0.686, vy + 0.21, z0 + 0.10), V(sx * 0.686, vy + 0.21, z0), [1, 0.76, 0.46, g]); } windows(V(sx * 0.683, ty + 1.00, 4.98), Z, Y, V(sx, 0, 0), 0.36, 5, 0.5, 0.034); }
     for (let i = -4; i <= 4; i++) B.box(i * 0.15, vy + 0.12, vz - 0.01, 0.022, 0.26, 0.03, [0.3, 0, 0, MECH]);
     for (let i = -3; i <= 3; i++) { lamp(V(i * 0.2, ty + 1.47, 3.62), [1, 0.55, 0.12], 0.10); B.box(i * 0.2, ty + 1.45, 3.62, 0.09, 0.05, 0.06, [0.3, 0, 0, MECH]); }
     greeble([V(0.7, ty + 1.42, 3.7), V(-0.7, ty + 1.42, 3.7), V(-0.7, ty + 1.42, 5.3), V(0.7, ty + 1.42, 5.3)], Y, 40, 1.1, 0.7);
@@ -445,7 +445,7 @@ export function makeLamps(list) {
   return q;
 }
 
-const PLUME = { azul: 0x5aa2ff, ambar: 0xff8a2a, blanco: 0xffd9a8, verde: 0x4dffc0 };
+const PLUME = { azul: 0x5aa2ff, ambar: 0xff8a2a, blanco: 0xffd9a8, verde: 0x4dffc0, rosa: 0xff6a9a };
 
 // Nave completa lista para la escena
 export class Ship {
@@ -474,7 +474,7 @@ export class Ship {
   }
   update(dt) {
     this.plumes.material.uniforms.uThrust.value = this.thrust * (0.96 + 0.08 * Math.random());
-    this.mat.userData.u.uEngC.value.copy(this.flowCol).multiplyScalar(2.2 * this.thrust);
+    this.mat.userData.u.uEngC.value.copy(this.flowCol).multiplyScalar(0.75 * this.thrust);
     this.mat.userData.u.uHeat.value = 0.4 + 0.7 * this.thrust;
     for (const t of this.turrets) { t.kick = Math.max(0, t.kick - dt * 2.4); t.mesh.position.z = 0.22 * t.kick * t.kick; }
   }

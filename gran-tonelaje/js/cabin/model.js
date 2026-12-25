@@ -123,7 +123,7 @@ export function buildCabin() {
     const yaw = -s * 0.66; at(yaw);
     // armazon entre consolas
     S.sweep(roundProfile([[-0.345, -1.16], [-0.330, -0.985, 0.03], [-0.350, -0.930, 0.02], [-0.430, -0.880, 0.02], [-0.60, -0.80, 0.03], [-0.85, -0.85], [-0.85, -1.16]], 0.01, 5), -0.235, 0.235, M.SALPIC, 0.5);
-    for (const q of [-1, 1]) S.bx(q * 0.222, -0.40, -0.93, 0.026, 0.17, 0.26, 0.010, M.GRIS, 0.42);
+    S.bx(-s * -0.222, -0.40, -0.93, 0.026, 0.17, 0.26, 0.010, M.GRIS, 0.42); S.bx(-s * 0.222, -0.425, -0.965, 0.026, 0.15, 0.19, 0.010, M.GRIS, 0.42);
   }
   {
     at(0.66); // izquierda
@@ -214,7 +214,7 @@ export function buildCabin() {
   for (const a of [Math.PI / 2 + Math.PI, 0.32, Math.PI - 0.32]) { const d = V(Math.cos(a), Math.sin(a), 0); wheel.bar(d.clone().multiplyScalar(0.045).add(V(0, 0, -0.022)), d.clone().multiplyScalar(0.186), 0.030, 0.010, Z, 0.004, M.ACERO, 0.5); }
   wheel.puck(V(0, 0, -0.045), Z, 0.056, 0.040, 0.008, M.GOMA, 0.55, 40); wheel.puck(V(0, 0, -0.006), Z, 0.034, 0.006, 0.002, M.NARANJA, 0.6, 32);
   wheel.cyl(V(0, 0, -0.18), V(0, 0, -0.03), 0.030, 0.026, 20, wheel.I(M.GOMA, 0, 0.4));
-  parts.wheel = { geo: wheel.geometry(), pivot: V(0, -0.528, -0.592), n: V(0, 0.80, 0.60).normalize() };
+  parts.wheel = { geo: wheel.geometry(), pivot: V(0, -0.510, -0.600), n: V(0, 0.80, 0.60).normalize() };
 
   const lev = new Cab(6000);
   lev.bar(V(0, 0, 0), V(0, 0.155, 0), 0.026, 0.018, Z, 0.005, M.ACERO, 0.5); lev.cyl(V(-0.036, 0, 0), V(0.036, 0, 0), 0.020, 0.020, 20, lev.I(M.ACERO, 0, 0.4), true, true);

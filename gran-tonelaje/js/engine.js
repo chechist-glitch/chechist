@@ -31,7 +31,7 @@ void main(){
     vec2 d = (u-uVan); float r = length(d*uAsp);
     d *= uBlur*smoothstep(0.03,0.9,r);
     vec3 s = vec3(0.0); 
-    for(int i=0;i<14;i++){ float t=(float(i)+j)/14.0; s += min(texture(tSpace,u-d*t).rgb,vec3(uClamp*2.0)); }
+    for(int i=0;i<14;i++){ float t=(float(i)+j)/14.0; s += min(textureLod(tSpace,u-d*t,0.0).rgb,vec3(uClamp*2.0)); }
     c = min(s/14.0,vec3(uClamp));
   }
   o = vec4(c,0.0);

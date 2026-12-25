@@ -54,7 +54,7 @@ in vec2 vUv; out vec4 o;
 uniform sampler2D tSrc; uniform float uDx, uThr;
 void main(){
   vec3 s = vec3(0.0); float w = 0.0;
-  for(int i=-3;i<=3;i++){ float k = exp(-float(i*i)*0.18); vec3 c = texture(tSrc, vUv+vec2(float(i)*uDx,0.0)).rgb; s += max(c-uThr,0.0)*k; w += k; }
+  for(int i=-3;i<=3;i++){ float k = exp(-float(i*i)*0.18); vec3 c = textureLod(tSrc, vUv+vec2(float(i)*uDx,0.0), 0.0).rgb; s += max(c-uThr,0.0)*k; w += k; }
   o = vec4(s/w,1.0);
 }`;
 
@@ -68,8 +68,8 @@ void main(){
   vec2 u = vUv + d*j;
   for(int i=0;i<20;i++){
     vec2 q = clamp(u,vec2(0.002),vec2(0.998));
-    float a = 1.0-texture(tMain,q).a;
-    s += min(texture(tSpace,q).rgb,vec3(uCap))*a*w;
+    float a = 1.0-textureLod(tMain,q,0.0).a;
+    s += min(textureLod(tSpace,q,0.0).rgb,vec3(uCap))*a*w;
     w *= 0.955; u += d;
   }
   o = vec4(s/20.0,1.0);

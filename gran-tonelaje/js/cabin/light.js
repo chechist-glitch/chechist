@@ -57,8 +57,8 @@ void main(){
   for(int i=0;i<N;i++){
     vec3 p = uPos+rd*(0.10+dz*(float(i)+j)); vec4 c = uShadow*vec4(p,1.0); c.xyz /= c.w;
     float lit = 1.0;
-    if(all(greaterThan(c.xy,vec2(0.0)))&&all(lessThan(c.xy,vec2(1.0)))) lit = step(c.z-0.002, dot(texture(tShadow,c.xy),UP));
-    float m = texture(uVol, p*0.9+vec3(uTime*0.01,uTime*0.006,0.0)).g; 
+    if(all(greaterThan(c.xy,vec2(0.0)))&&all(lessThan(c.xy,vec2(1.0)))) lit = step(c.z-0.002, dot(textureLod(tShadow,c.xy,0.0),UP));
+    float m = textureLod(uVol, p*0.9+vec3(uTime*0.01,uTime*0.006,0.0), 0.0).g; 
     s += lit*(0.70+0.6*m);
   }
   float c = dot(normalize(rd),uL); float g = 0.60; float ph = (1.0-g*g)/pow(1.0+g*g-2.0*g*c,1.5)*0.011+0.006;
@@ -67,7 +67,7 @@ void main(){
 const BLUR = /* glsl */ `
 in vec2 vUv; out vec4 o; uniform sampler2D tSrc, tDepth; uniform vec2 uD;
 void main(){ float z0 = texture(tDepth,vUv).r; vec3 s = vec3(0.0); float w = 0.0;
-  for(int i=-4;i<=4;i++){ vec2 u = vUv+uD*float(i); float z = texture(tDepth,u).r; float k = exp(-float(i*i)*0.10)*exp(-abs(z-z0)*900.0); s += texture(tSrc,u).rgb*k; w += k; }
+  for(int i=-4;i<=4;i++){ vec2 u = vUv+uD*float(i); float z = textureLod(tDepth,u,0.0).r; float k = exp(-float(i*i)*0.10)*exp(-abs(z-z0)*900.0); s += textureLod(tSrc,u,0.0).rgb*k; w += k; }
   o = vec4(s/max(w,1e-4),1.0); }`;
 
 export class CabinLight {

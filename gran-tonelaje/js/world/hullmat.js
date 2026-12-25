@@ -84,11 +84,11 @@ export function hullMaterial(o = {}) {
             vec2 w = vec2(sg*(vOP.z-uNumR.x)/uNumR.y, (vOP.y-uNumR.z)/uNumR.w)*0.5+0.5;
             if(all(greaterThan(w,vec2(0.0))) && all(lessThan(w,vec2(1.0)))){ vec4 t = texture2D(uNum, w); nm = t.a; k = mix(k, vec4(t.rgb,1.0), t.a); }
           }
-          float wear = smoothstep(0.52,0.80, grime*0.62 + (1.0-gAO)*0.55 + (texture2D(uNoise, tuv*0.9).b-0.5)*0.55);
+          float wear = smoothstep(0.47,0.76, grime*0.62 + (1.0-gAO)*0.55 + (texture2D(uNoise, tuv*0.9).b-0.5)*0.55);
           float mask = k.a*vInfo.y*(1.0-wear*0.92);
           vec3 pc = (uC1*k.r + uC2*k.g + uC3*k.b)/max(k.r+k.g+k.b, 0.001);
           pc *= 0.86+0.24*big+0.20*fine;
-          pc *= mix(1.0, 0.50, smoothstep(0.42,0.85,grime)); pc = mix(pc, vec3(dot(pc,vec3(0.33)))*vec3(1.0,0.95,0.88), 0.14+0.25*smoothstep(0.5,0.9,grime));
+          float drip = texture2D(uNoise, vec2(tuv.x*0.11, tuv.y*1.3)).g*0.6+texture2D(uNoise, vec2(tuv.x*0.04+0.3, tuv.y*0.5)).r*0.5; pc *= 0.70*mix(1.0, 0.36, smoothstep(0.40,0.85,grime*0.55+drip*0.50)); pc = mix(pc, vec3(dot(pc,vec3(0.33)))*vec3(1.0,0.95,0.88), 0.20+0.30*smoothstep(0.5,0.9,grime));
           base = mix(base, pc, mask); mtl = mix(mtl, 0.02, mask); rough = mix(rough, 0.44+(a2.w-0.5)*0.30, mask);
         }
         #endif
@@ -126,7 +126,7 @@ export function hullMaterial(o = {}) {
           vec3 R = reflect(normalize(vWP-cameraPosition), wN);
           float st = pow(texture2D(uNoise, vec2(atan(R.y,R.x)*1.9, R.z*0.06-uFlow*1.6)).g, 5.0);
           vec3 wc = mix(vec3(0.62,0.80,1.15), vec3(1.15,0.78,0.48), f2);
-          totalEmissiveRadiance += (gAlb*wc*pul*(0.35+0.65*max(-wN.z,0.0)) + wc*st*(0.35+pul)*0.55*(1.0-rough))*uWarp*gAO;
+          totalEmissiveRadiance += (gAlb*wc*pul*(0.30+0.70*max(-wN.z,0.0))*0.75 + wc*st*(0.25+pul)*0.9*(1.0-rough))*uWarp*gAO;
         }`)
       .replace('#include <lights_fragment_maps>', `
         if(uEnvK>0.0){ vec3 vR = inverseTransformDirection(reflect(-geometryViewDir, normal), viewMatrix);

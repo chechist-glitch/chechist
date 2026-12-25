@@ -306,15 +306,15 @@ void main(){
   float n2 = hebra(a, z, 7.0, 0.045, 0.110, 0.43);
   float n3 = textureLod(uNoise, vec2(a*23.0, z*0.030-uFlow*0.16), 0.0).r;
   float n4 = textureLod(uNoise, vec2(a*61.0, z*0.012-uFlow*0.21), 0.0).b;
-  float cur = pow(sat(n1*0.62+n2*0.50-0.30),2.6)*2.6;
-  float fine = pow(sat(n3*0.7+n4*0.62-0.42),3.0)*9.0;
+  float cur = pow(sat(n1*0.62+n2*0.50-0.40),3.0)*2.6;
+  float fine = pow(sat(n3*0.7+n4*0.62-0.44),3.2)*12.0;
   float depth = smoothstep(0.02,1.4,rr*1.6);
   float fwd = exp(-th*th*9.0), core = exp(-th*th*420.0), mid = exp(-th*th*60.0);
   vec3 ca = mix(uTintA, uTintB, smoothstep(0.25,0.75,textureLod(uNoise, vec2(a*2.0+0.3, z*0.01-uFlow*0.02),1.0).r));
   // azul por delante, ambar por detras: efecto Doppler
   vec3 dop = mix(vec3(1.25,0.62,0.30), vec3(0.62,0.86,1.30), smoothstep(-0.5,0.8,c));
   vec3 col = ca*dop*(cur*0.42 + fine*0.55*(0.35+cur))*(0.16+1.5*fwd+0.45*depth*exp(-th*0.9));
-  col += vec3(0.80,0.92,1.10)*(core*85.0 + mid*5.5 + fwd*0.55);
+  col += vec3(0.80,0.92,1.10)*(core*85.0 + mid*4.2 + fwd*0.26);
   // anillos de choque que pasan
   float ring = fract(lz*0.55 + uFlow*0.055);
   float sh = exp(-pow((ring-0.5)*16.0,2.0));
