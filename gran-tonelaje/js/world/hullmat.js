@@ -20,6 +20,7 @@ export function hullMaterial(o = {}) {
     uNumR: { value: new THREE.Vector4(-6.2, 3.1, 0.0, 0.62) },     // centro z, semilargo, centro y, semialto del dorsal
     uTopR: { value: new THREE.Vector4(2.5, 0, 0, 0) },
     uEngZ: { value: 8.6 }, uEngC: { value: new THREE.Color(0, 0, 0) },
+    uTr: { value: new THREE.Vector4(0, 1, 0, 0) },
     uHeat: { value: 0 }, uScale: { value: o.scale ?? 1 },
   };
   m.userData.u = u;
@@ -47,7 +48,7 @@ export function hullMaterial(o = {}) {
         uniform sampler2D uPA, uPB, uSide, uTop, uNum, uNoise;
         uniform vec3 uC1, uC2, uC3, uEngC; uniform vec4 uExt, uNumR, uTopR;
         uniform vec4 uFlashP[6]; uniform vec3 uFlashC[6];
-        uniform float uWarp, uFlow, uTime, uEngZ, uHeat, uScale;
+        uniform float uWarp, uFlow, uTime, uEngZ, uHeat, uScale; uniform vec4 uTr;
         uniform vec3 uBounceDir, uBounceCol; uniform samplerCube uEnvC; uniform mat3 uEnvM; uniform float uEnvK;
         float gAO; vec3 gAlb; vec3 gN;`)
       .replace('#include <color_fragment>', `
@@ -61,10 +62,10 @@ export function hullMaterial(o = {}) {
         float mech = step(0.3, vInfo.w)*step(vInfo.w, 0.7), metal = step(0.7, vInfo.w);
         vec3 pn = vON + (tT*(a1.x-0.5) + tB*(a1.y-0.5))*1.05 + (tT*(a2.x-0.5) + tB*(a2.y-0.5))*0.95;
         gN = normalize(pn);
-        gAO = mix(1.0, b1.x, 0.85)*mix(1.0, b2.x, 0.65);
+        gAO = mix(1.0, b1.x, 0.92)*mix(1.0, b2.x, 0.72);
         float grime = b1.z*0.6 + b2.z*0.4, fine = a2.z-0.5, big = a1.z-0.5;
         // metal desnudo
-        vec3 base = vec3(0.235,0.245,0.262)*(1.0+big*0.85+fine*0.5)*(0.62+0.80*vInfo.x);
+        vec3 base = vec3(0.180,0.188,0.200)*(1.0+big*1.0+fine*0.6)*(0.55+0.85*vInfo.x);
         base = mix(base, vec3(0.045,0.048,0.054)*(0.7+0.9*vInfo.x+fine), mech);
         base = mix(base, vec3(0.50,0.49,0.47)*(0.55+0.6*vInfo.x), metal);
         float rough = mix(0.60, 0.42, metal) + (a1.w-0.5)*0.30 + (a2.w-0.5)*0.22;
@@ -84,15 +85,15 @@ export function hullMaterial(o = {}) {
             vec2 w = vec2(sg*(vOP.z-uNumR.x)/uNumR.y, (vOP.y-uNumR.z)/uNumR.w)*0.5+0.5;
             if(all(greaterThan(w,vec2(0.0))) && all(lessThan(w,vec2(1.0)))){ vec4 t = texture2D(uNum, w); nm = t.a; k = mix(k, vec4(t.rgb,1.0), t.a); }
           }
-          float wear = smoothstep(0.47,0.76, grime*0.62 + (1.0-gAO)*0.55 + (texture2D(uNoise, tuv*0.9).b-0.5)*0.55);
+          float chip = texture2D(uNoise, tuv*1.9).b*0.55+texture2D(uNoise, tuv*6.3).a*0.45; float wear = smoothstep(0.60,0.74, chip + (1.0-gAO)*0.30 + (texture2D(uNoise, tuv*0.21).r-0.5)*0.42);
           float mask = k.a*vInfo.y*(1.0-wear*0.92);
           vec3 pc = (uC1*k.r + uC2*k.g + uC3*k.b)/max(k.r+k.g+k.b, 0.001);
           pc *= 0.86+0.24*big+0.20*fine;
-          float drip = texture2D(uNoise, vec2(tuv.x*0.11, tuv.y*1.3)).g*0.6+texture2D(uNoise, vec2(tuv.x*0.04+0.3, tuv.y*0.5)).r*0.5; pc *= 0.70*mix(1.0, 0.36, smoothstep(0.40,0.85,grime*0.55+drip*0.50)); pc = mix(pc, vec3(dot(pc,vec3(0.33)))*vec3(1.0,0.95,0.88), 0.20+0.30*smoothstep(0.5,0.9,grime));
-          base = mix(base, pc, mask); mtl = mix(mtl, 0.02, mask); rough = mix(rough, 0.44+(a2.w-0.5)*0.30, mask);
+          float drip = texture2D(uNoise, vec2(tuv.x*0.09, tuv.y*2.1)).g*0.55+texture2D(uNoise, vec2(tuv.x*0.025+0.3, tuv.y*0.7)).r*0.55; pc *= 0.82*mix(1.0, 0.44, smoothstep(0.50,0.95,drip+(1.0-gAO)*0.25)); pc = mix(pc, vec3(dot(pc,vec3(0.33)))*vec3(1.0,0.95,0.88), 0.20+0.30*smoothstep(0.5,0.9,grime));
+          base = mix(base, pc, mask); mtl = mix(mtl, 0.0, mask); rough = mix(rough, 0.36+(a2.w-0.5)*0.34+(a1.w-0.5)*0.20, mask);
         }
         #endif
-        base *= mix(0.72,1.0,gAO);
+        base *= mix(0.42,1.0,gAO);
         diffuseColor.rgb = base; gAlb = base;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(rough, 0.16, 1.0);')
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = mtl;')
@@ -110,6 +111,11 @@ export function hullMaterial(o = {}) {
         totalEmissiveRadiance += vec3(1.0,0.30,0.06)*vInfo.z*vInfo.z*14.0*uHeat*(0.55+0.6*b2.w);
         // reflejo de los motores en la popa
         float ez = max(0.0, vOP.z-uEngZ+3.2); totalEmissiveRadiance += gAlb*uEngC*max(gN.z*0.8+0.2,0.0)*smoothstep(0.0,3.4,ez)*0.9;
+        // focos ambar que bañan la zanja de los cañones
+        if(uTr.w>0.5 && abs(vOP.x)>1.2 && vOP.y<uTr.z+0.10 && vOP.y>uTr.z-0.62){
+          float i0 = clamp(floor((vOP.z-uTr.x)/uTr.y+0.5),0.0,uTr.w-1.0); vec2 q = vec2(vOP.z-uTr.x-i0*uTr.y, vOP.y-uTr.z);
+          float cone = exp(-pow(q.x/(0.15+max(-q.y,0.0)*0.55),2.0)*1.6); totalEmissiveRadiance += gAlb*vec3(1.0,0.45,0.14)*cone*7.5/(1.0+q.y*q.y*26.0)*smoothstep(0.10,-0.02,q.y)*(0.35+0.65*max(gN.y+0.75*abs(gN.x),0.0))*gAO;
+        }
         // fogonazos y explosiones cercanas
         for(int i=0;i<6;i++){
           vec3 L = uFlashP[i].xyz-vWP; float d2 = dot(L,L), R = uFlashP[i].w;
@@ -122,17 +128,17 @@ export function hullMaterial(o = {}) {
           // en el salto la luz corre por el casco de proa a popa
           float a = atan(vWP.y, vWP.x)*0.95493;
           float f1 = texture2D(uNoise, vec2(vWP.z*0.010-uFlow*0.9, a*0.50)).g, f2 = texture2D(uNoise, vec2(vWP.z*0.031-uFlow*2.1, a*1.7+0.3)).r;
-          float pul = pow(clamp(f1*0.8+f2*0.5-0.36,0.0,1.0),2.2)*9.0;
+          float pul = pow(clamp(f1*0.8+f2*0.5-0.46,0.0,1.0),2.4)*13.0;
           vec3 R = reflect(normalize(vWP-cameraPosition), wN);
           float st = pow(texture2D(uNoise, vec2(atan(R.y,R.x)*1.9, R.z*0.06-uFlow*1.6)).g, 5.0);
           vec3 wc = mix(vec3(0.62,0.80,1.15), vec3(1.15,0.78,0.48), f2);
-          totalEmissiveRadiance += (gAlb*wc*pul*(0.30+0.70*max(-wN.z,0.0))*0.75 + wc*st*(0.25+pul)*0.9*(1.0-rough))*uWarp*gAO;
+          totalEmissiveRadiance += (gAlb*wc*pul*(0.12+0.88*pow(max(-wN.z*0.8+wN.y*0.35,0.0),1.2)) + wc*st*(0.15+pul)*1.1*(1.0-rough))*uWarp*gAO;
         }`)
       .replace('#include <lights_fragment_maps>', `
         if(uEnvK>0.0){ vec3 vR = inverseTransformDirection(reflect(-geometryViewDir, normal), viewMatrix);
           irradiance += min(textureLod(uEnvC, uEnvM*wN, 5.0).rgb,vec3(20.0))*PI*uEnvK; vec3 rr = min(textureLod(uEnvC, uEnvM*vR, 0.5+roughnessFactor*5.0).rgb,vec3(30.0))*uEnvK; radiance += rr*mix(0.55,1.0,gAO); iblIrradiance += rr; }
       `)
-      .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= gAO; reflectedLight.indirectSpecular *= gAO*0.9; reflectedLight.directDiffuse *= mix(1.0,gAO,0.45);');
+      .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= gAO; reflectedLight.indirectSpecular *= gAO*0.9; reflectedLight.directDiffuse *= mix(1.0,gAO,0.70); reflectedLight.directSpecular *= mix(0.25,1.0,gAO);');
     m.userData.shader = s;
   };
   if (o.side) m.defines = { ...(m.defines || {}), LIVERY: 1 };

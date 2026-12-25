@@ -159,7 +159,7 @@ export function buildShip(o) {
       B.box(m.x + sx * 0.07, m.y, zr, 0.15, 0.40, 0.055, [0.45, 0, 0, HULL], true);
       const y0 = at(f, z, f === 2 ? 0.30 : 0.70).y;
       strip(V(a.x + sx * 0.006, y0 - 0.03, z - 0.20), V(a.x + sx * 0.006, y0 - 0.03, z + 0.20), 0.016, N, [1, 0.46, 0.13], 0.30);
-      lamp(V(a.x + sx * 0.03, y0 - 0.03, z), [1, 0.42, 0.10], 0.05);
+      lamp(V(a.x + sx * 0.03, y0 - 0.03, z), [1, 0.42, 0.10], 0.05); if (f === 2) { if (i === 0) out.trench = [z, 0, y0 - 0.03, count]; else if (i === 1) out.trench[1] = z - out.trench[0]; out.trench[2] += i ? (y0 - 0.03 - out.trench[2]) / (i + 1) : 0; }
     }
     // hangar iluminado, para dar escala
     const hz = o.hangar ?? -1.2, hf = f === 2 ? 3 : 5;
@@ -457,7 +457,7 @@ export class Ship {
     const u = mat.userData.u;
     const S = SHAPES[o.shape || 'ariete'];
     u.uExt.value.set(d.z0 - 0.4, d.z1 - d.z0 + 1.6, -1.5, 3.0);
-    u.uTopR.value.x = 2.0; u.uNumR.value.set(d.z0 + 2.55, 1.72, 0.04, 0.70); u.uEngZ.value = d.z1;
+    u.uTopR.value.x = 2.0; u.uNumR.value.set(d.z0 + 2.55, 1.72, 0.04, 0.70); u.uEngZ.value = d.z1; u.uTr.value.set(...d.trench);
     this.hull = new THREE.Mesh(d.hull, mat); this.hull.castShadow = this.hull.receiveShadow = true;
     this.glow = new THREE.Mesh(d.glow, glowMaterial()); this.glow.material.side = THREE.DoubleSide;
     this.plumes = makePlumes(d.engines, o.plume ?? PLUME.azul);

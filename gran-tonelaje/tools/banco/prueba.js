@@ -1,17 +1,17 @@
 import * as THREE from 'three';
-import { Engine } from './engine.js';
-import { Ship, PLUME } from './world/ship.js';
-import { makePanels } from './world/panels.js';
-import { shared } from './world/hullmat.js';
-import { Cabin, grainTexture } from './cabin/cabin.js';
-import { FX, makeShield } from './world/fx.js';
+import { Engine } from '../../js/engine.js';
+import { Ship, PLUME } from '../../js/world/ship.js';
+import { makePanels } from '../../js/world/panels.js';
+import { shared } from '../../js/world/hullmat.js';
+import { Cabin, grainTexture } from '../../js/cabin/cabin.js';
+import { FX, makeShield } from '../../js/world/fx.js';
 window.THREE = THREE;
 const Q = new URLSearchParams(location.search);
 const e = (window.E = new Engine(document.getElementById('c'), { keep: true }));
 const pn = makePanels(1024); shared.uPA.value = pn.a; shared.uPB.value = pn.b; shared.uNoise.value = e.tex.noise;
 const FLEET = {
   own: { seed: 47, own: true, shape: 'ariete', c1: 0xe9e4da, c2: 0xd8380a, c3: 0x101215, livery: { style: 0, n: '47' }, plume: PLUME.azul },
-  a: { seed: 88, shape: 'hacha', c1: 0x0d5663, c2: 0xefe9dc, c3: 0xf0a800, livery: { style: 1, n: '88', numFill: '#0f0', numEdge: '#00f' }, plume: PLUME.ambar },
+  a: { seed: 88, shape: 'hacha', c1: 0x0b4a57, c2: 0xe9e2d2, c3: 0x15181b, livery: { style: 1, n: '88', numFill: '#0f0', numEdge: '#00f' }, plume: PLUME.ambar },
   b: { seed: 13, shape: 'yunque', c1: 0x1a1b1e, c2: 0xf2ae00, c3: 0xe8e4da, livery: { style: 2, n: '13', numFill: '#0f0', numEdge: '#00f' }, plume: PLUME.blanco },
 };
 const N = (window.N = {});
@@ -19,11 +19,11 @@ for (const k of (Q.get('n') ?? 'a').split(',').filter(Boolean)) { N[k] = new Shi
 const sun = (e.sun = new THREE.DirectionalLight(0xffffff, 6)); sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096); Object.assign(sun.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, near: 1, far: 120 }); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.012;
 e.space.add(sun, sun.target); e.space.add((e.amb = new THREE.HemisphereLight(0x8fb0ff, 0x30241a, 0.12)));
-await Promise.all([500, 700, 900].map(async (w) => { const f = new FontFace('Saira Condensed', `url(./lib/saira-condensed-${w}.woff2)`, { weight: String(w) }); document.fonts.add(await f.load()); }));
+await Promise.all([500, 700, 900].map(async (w) => { const f = new FontFace('Saira Condensed', `url(../../lib/saira-condensed-${w}.woff2)`, { weight: String(w) }); document.fonts.add(await f.load()); }));
 const FXX = (window.FX = new FX(e)); window.mkShield = makeShield;
 let C = null;
 if (Q.get('cab') !== '0') {
-  const gi = new Uint8Array(await (await fetch('./lib/luz-cabina.bin')).arrayBuffer());
+  const j = await (await fetch('../../lib/luz-cabina.json')).json(); const gi = new Uint8Array(await new Response(new Blob([Uint8Array.from(atob(j.datos), (c) => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
   C = window.C = new Cabin(e, gi, { grain: grainTexture(e.tex.noise) }); e.cab = C;
   console.log('cabina lista', C.model.shell.index.count / 3);
 }

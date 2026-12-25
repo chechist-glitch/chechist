@@ -34,7 +34,7 @@ body.jugando canvas{cursor:none}
 .golpe b{position:absolute;top:40%;font-weight:900;font-size:clamp(30px,4vw,60px);line-height:1}#gI b{left:22px}#gD b{right:22px}
 .pant{position:fixed;inset:0;display:none;flex-direction:column;justify-content:flex-end;padding:clamp(18px,4.5vw,72px);background:linear-gradient(0deg,#050506f2 0%,#050506b0 34%,#05050600 72%)}
 .pant.on{display:flex}
-h1{margin:0;font-weight:900;font-size:clamp(56px,11.5vw,176px);line-height:.84;letter-spacing:-.02em}
+h1{margin:0 0 .16em;font-weight:900;font-size:clamp(56px,11.5vw,176px);line-height:.84;letter-spacing:-.02em}
 .pant p{margin:.5em 0 0;max-width:34em;font-size:clamp(18px,1.7vw,24px);color:var(--ink)}
 .fila{display:flex;flex-wrap:wrap;gap:14px 34px;align-items:flex-end;margin-top:26px}
 button{font:700 24px/1 "Saira Condensed","Arial Narrow",Arial,sans-serif;color:#160a02;background:var(--hot);border:0;border-radius:4px;padding:17px 34px 16px;cursor:pointer;min-height:54px}
@@ -56,7 +56,7 @@ body.jugando #mas{opacity:0;transition:opacity .3s}body.jugando #mas:hover{opaci
 <canvas id="c"></canvas>
 <div class="capa">
   <div class="golpe" id="gI"><b>ESCUDO</b></div><div class="golpe" id="gD"><b>ESCUDO</b></div>
-  <svg id="mira" width="64" height="64" viewBox="-32 -32 64 64" fill="none" stroke="#ffe9cf" stroke-width="2"><circle r="13"/><path d="M-26 0h9M17 0h9M0-26v9M0 17v9"/><circle r="1.6" fill="#ffe9cf" stroke="none"/></svg>
+  <svg id="mira" width="120" height="120" viewBox="-60 -60 120 120" fill="none" stroke="#ffe9cf" stroke-width="2"><circle r="13"/><path d="M-26 0h9M17 0h9M0-26v9M0 17v9"/><circle r="1.6" fill="#ffe9cf" stroke="none"/><g id="rec" transform="rotate(-90)"><circle r="42" stroke="#ffe9cf44" stroke-width="7"/><circle id="zona" r="42" pathLength="1" stroke="#7dffb0" stroke-width="9"/><path id="aguja" d="M32 0h20" stroke="#ffe9cf" stroke-width="5"/></g></svg>
   <svg id="debil" width="96" height="96" viewBox="-48 -48 96 96" fill="none" stroke="#ff7a1f" stroke-width="4"><path d="M-34-18v-16h16M34-18v-16h-16M-34 18v16h16M34 18v16h-16"/></svg>
   <div id="grande"><b></b><span></span></div>
   <div id="pista"></div><div id="radio"></div><div id="avisos"></div>

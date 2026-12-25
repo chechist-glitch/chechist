@@ -35,7 +35,7 @@ const DASH_V = /* glsl */ `precision highp float; in vec3 position; in vec4 iA, 
 // iA = origen + nacimiento, iB = velocidad + vida, iC = color + (ancho*10+tipo)
 void main(){ gl_Position = vec4(2.0,2.0,2.0,1.0); vP = vec2(0.0); vL = 0.0; vC = vec3(0.0); vS = 1.0; float a = uNow-iA.w; if(a<0.0 || a>iB.w) return; float k = a/iB.w; float w = floor(iC.w)/1000.0; float ty = fract(iC.w);
   vec3 dr = ty<0.25 ? vec3(0.0,0.0,uDrift) : vec3(0.0); float dg = ty<0.25 ? 1.6 : 0.0; float q = dg>0.0 ? (1.0-exp(-dg*a))/dg : a; vec3 p = iA.xyz+iB.xyz*q+dr*0.5*a*a; vec3 vel = iB.xyz*exp(-dg*a)+dr*a;
-  float ln = ty<0.25 ? 0.038 : ty<0.55 ? 0.055 : 0.16; vec3 A = (viewMatrix*vec4(p,1.0)).xyz, B = (viewMatrix*vec4(p-vel*min(ln,a),1.0)).xyz; const float N = 0.06; if(A.z>-N&&B.z>-N) return; if(A.z>-N) A = mix(A,B,(A.z+N)/(A.z-B.z)); else if(B.z>-N) B = mix(B,A,(B.z+N)/(B.z-A.z));
+  float ln = ty<0.25 ? 0.028 : ty<0.55 ? 0.055 : 0.16; vec3 A = (viewMatrix*vec4(p,1.0)).xyz, B = (viewMatrix*vec4(p-vel*min(ln,a),1.0)).xyz; const float N = 0.06; if(A.z>-N&&B.z>-N) return; if(A.z>-N) A = mix(A,B,(A.z+N)/(A.z-B.z)); else if(B.z>-N) B = mix(B,A,(B.z+N)/(B.z-A.z));
   vec2 f = vec2(projectionMatrix[0][0],projectionMatrix[1][1])*uRes*0.5; vec2 sa = A.xy/-A.z*f, sb = B.xy/-B.z*f; vec2 e = sb-sa; float L = length(e); vec2 t = L>0.01?e/L:vec2(1.0,0.0), n = vec2(-t.y,t.x);
   float pw = w*f.y/-(0.5*(A.z+B.z)); float s = max(pw,0.85), h = s*2.4; vec2 P = mix(sa,sb,position.y)+n*position.x*h+t*(position.y*2.0-1.0)*h; vP = vec2(position.x*h, position.y>0.5?L+h:-h); vL = L; vS = s;
   float fd = ty<0.25 ? pow(1.0-k,1.4) : 1.0-smoothstep(0.92,1.0,k); vC = iC.rgb*fd*min(1.0,pw/0.85+0.12); vec4 cp = projectionMatrix*vec4(mix(A,B,position.y),1.0); gl_Position = vec4(P/(uRes*0.5),cp.z/cp.w,1.0); }`;
@@ -103,14 +103,14 @@ export class FX {
   light(p, c, R, life, v) { this.lights.push({ p: p.clone(), c, R, life, a: 0, v: v ? v.clone() : V() }); if (this.lights.length > 24) this.lights.shift(); }
   sparks(p, n, sp, o = {}) {
     const r = this.r, d = o.dir, sd = o.spread ?? 1;
-    for (let i = 0; i < n; i++) { _v.set(r.gauss(), r.gauss(), r.gauss()).normalize().multiplyScalar(sd); if (d) _v.add(d); _v.normalize().multiplyScalar(sp * (0.15 + 1.2 * r() * r())); if (o.v) _v.add(o.v); const h = r(); this.d.put(p, _v, this.now + r() * 0.05, (o.life ?? 0.9) * (0.35 + r()), o.c ?? [7 + 10 * h, 2.6 + 5 * h, 0.5 + 2 * h], (o.w ?? 0.02) * 0.42 * (0.4 + r()), 0.1); }
+    for (let i = 0; i < n; i++) { _v.set(r.gauss(), r.gauss(), r.gauss()).normalize().multiplyScalar(sd); if (d) _v.add(d); _v.normalize().multiplyScalar(sp * (0.15 + 1.2 * r() * r())); if (o.v) _v.add(o.v); const h = r(); this.d.put(p, _v, this.now + r() * 0.05, (o.life ?? 0.9) * (0.35 + r()), o.c ?? [3.6 + 7 * h, 1.3 + 3.4 * h, 0.22 + 1.3 * h], (o.w ?? 0.02) * 0.36 * (0.35 + r()), 0.1); }
   }
   chunks(p, n, sp, s, o = {}) {
     const r = this.r; for (let i = 0; i < n; i++) { const g = this.scrap[r.int(0, 5)], c = g.L[(g.i = (g.i + 1) % 56)]; c.on = true; c.a = 0; c.life = r.range(1.6, 3.6); c.p.copy(p); c.v.set(r.gauss(), r.gauss(), r.gauss() * 0.7).normalize().multiplyScalar(sp * r.range(0.3, 1.2)); if (o.dir) c.v.addScaledVector(o.dir, sp * 0.7); c.w.set(r.gauss(), r.gauss(), r.gauss()).multiplyScalar(3.2); c.q.set(r.gauss(), r.gauss(), r.gauss(), r.gauss()).normalize(); c.s = s * (0.25 + 1.3 * r() * r()); c.hot = r() < 0.6 ? 1 : 0; c.k = r.range(0.7, 1.4); }
   }
   explode(p, R, o = {}) {
     let f = this.fires.find((q) => !q.on) || this.fires.reduce((a, b) => (a.a / a.life > b.a / b.life ? a : b)); f.on = true; f.a = 0; f.life = o.life ?? 1.1 + R * 0.55; f.R = R; f.u.uPos.value.copy(p); f.u.uSeed.value = this.r() * 7; f.u.uHot.value = o.hot ?? 1; f.v.set(0, 0, 0); if (o.v) f.v.copy(o.v); f.dr = o.drift ?? 0.10; f.q.visible = true;
-    this.light(p, [13 * R, 6.2 * R, 2.2 * R], 2.2 + R * 1.3, 0.55 + R * 0.12, o.v); this.sparks(p, (o.sparks ?? 60) * Math.min(2, 0.5 + R) | 0, 7 + R * 7, { life: 0.8 + R * 0.4, w: 0.012 + 0.010 * R, dir: o.dir, v: o.v }); this.chunks(p, (o.chunks ?? 7) * Math.min(2, 0.5 + R * 0.7) | 0, 3.2 + R * 2.4, 0.09 + 0.09 * R, o);
+    this.light(p, [13 * R, 6.2 * R, 2.2 * R], 2.2 + R * 1.3, 0.55 + R * 0.12, o.v); this.sparks(p, (o.sparks ?? 60) * Math.min(2, 0.5 + R) | 0, 6 + R * 5.5, { life: 0.8 + R * 0.4, w: 0.012 + 0.010 * R, dir: o.dir, v: o.v }); this.chunks(p, (o.chunks ?? 7) * Math.min(2, 0.5 + R * 0.7) | 0, 3.2 + R * 2.4, 0.09 + 0.09 * R, o);
   }
   // cañonazo de a hasta b
   shoot(a, b, o = {}) {

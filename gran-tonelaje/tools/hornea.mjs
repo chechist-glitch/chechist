@@ -1,6 +1,7 @@
-// Hornea la luz de la cabina: desde cada punto, cuanto cielo ve por cada ventana, con rebotes. Salida: lib/luz-cabina.bin
+// Hornea la luz de la cabina: desde cada punto, cuanto cielo ve por cada ventana, con rebotes. Salida: lib/luz-cabina.json (gzip en base64)
 import { register } from 'module';
 import fs from 'fs';
+import zlib from 'zlib';
 register(new URL('./three-loader.mjs', import.meta.url).href);
 const { buildCabin, yHead } = await import('../js/cabin/model.js');
 const { FACETS, GRID } = await import('../js/cabin/light.js');
@@ -62,4 +63,4 @@ const samp = (A, x, y, z, out) => { const f = (v, a, n) => Math.min(n - 1.001, M
 let prev = D, total = D.slice(); const tmp = new Float32Array(C);
 for (let b = 0; b < 2; b++) { const B = new Float32Array(N * C); for (let o = 0; o < N; o++) { if (badKeep[o]) continue; for (let q = 0; q < R; q++) { const h = (o * R + q) * 4; if (hits[h + 3] < 0) continue; samp(prev, hits[h], hits[h + 1], hits[h + 2], tmp); const al = hits[h + 3] * 1.9; for (let e = 0; e < C; e++) B[o * C + e] += (tmp[e] * al) / R; } } bad.set(badKeep); fill(B); for (let i = 0; i < total.length; i++) total[i] += B[i]; prev = B; }
 const out = new Uint8Array(N * 8); const mx = new Float32Array(C); for (let o = 0; o < N; o++) for (let e = 0; e < C; e++) { const v = total[o * C + e] * (e < 6 ? 2.0 : 3.0); mx[e] = Math.max(mx[e], v); out[e < 4 ? o * 4 + e : N * 4 + o * 4 + e - 4] = Math.min(255, Math.round(v * 255)); }
-fs.writeFileSync(new URL('../lib/luz-cabina.bin', import.meta.url), out); console.log('maximos', Array.from(mx, (v) => v.toFixed(2)).join(' '), 'total', ((Date.now() - t0) / 1000).toFixed(1), 's', out.length, 'bytes');
+fs.writeFileSync(new URL('../lib/luz-cabina.json', import.meta.url), JSON.stringify({ formato: 'gzip+base64', bytes: out.length, datos: zlib.gzipSync(out, { level: 9 }).toString('base64') })); console.log('maximos', Array.from(mx, (v) => v.toFixed(2)).join(' '), 'total', ((Date.now() - t0) / 1000).toFixed(1), 's', out.length, 'bytes');

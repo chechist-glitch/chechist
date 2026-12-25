@@ -124,6 +124,8 @@ export class Engine {
   }
 
   setFov(f) {
+    // en pantallas estrechas se abre el campo para no perder los lados
+    const a = this.cam.aspect; if (a < 1.35) f = Math.min(100, (360 / Math.PI) * Math.atan((Math.tan((f * Math.PI) / 360) * 1.35) / a));
     this.cam.fov = this.cabCam.fov = f;
     this.cam.updateProjectionMatrix();
     this.cabCam.updateProjectionMatrix();
