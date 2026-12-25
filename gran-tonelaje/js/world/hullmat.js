@@ -7,6 +7,7 @@ export const shared = {
   uFlashC: { value: Array.from({ length: 6 }, () => new THREE.Vector3()) },
   uWarp: { value: 0 }, uFlow: { value: 0 }, uTime: { value: 0 },
   uNoise: { value: null },
+  uEnvC: { value: null }, uEnvM: { value: new THREE.Matrix3() }, uEnvK: { value: 0 },
   uBounceDir: { value: new THREE.Vector3(0, -1, 0) }, uBounceCol: { value: new THREE.Color(0, 0, 0) },
 };
 
@@ -47,7 +48,7 @@ export function hullMaterial(o = {}) {
         uniform vec3 uC1, uC2, uC3, uEngC; uniform vec4 uExt, uNumR, uTopR;
         uniform vec4 uFlashP[6]; uniform vec3 uFlashC[6];
         uniform float uWarp, uFlow, uTime, uEngZ, uHeat, uScale;
-        uniform vec3 uBounceDir, uBounceCol;
+        uniform vec3 uBounceDir, uBounceCol; uniform samplerCube uEnvC; uniform mat3 uEnvM; uniform float uEnvK;
         float gAO; vec3 gAlb; vec3 gN;`)
       .replace('#include <color_fragment>', `
         vec3 an = abs(vON); vec2 tuv; vec3 tT, tB; int ax;
@@ -127,6 +128,10 @@ export function hullMaterial(o = {}) {
           vec3 wc = mix(vec3(0.62,0.80,1.15), vec3(1.15,0.78,0.48), f2);
           totalEmissiveRadiance += (gAlb*wc*pul*(0.35+0.65*max(-wN.z,0.0)) + wc*st*(0.35+pul)*0.55*(1.0-rough))*uWarp*gAO;
         }`)
+      .replace('#include <lights_fragment_maps>', `
+        if(uEnvK>0.0){ vec3 vR = inverseTransformDirection(reflect(-geometryViewDir, normal), viewMatrix);
+          irradiance += min(textureLod(uEnvC, uEnvM*wN, 5.0).rgb,vec3(20.0))*PI*uEnvK; vec3 rr = min(textureLod(uEnvC, uEnvM*vR, 0.5+roughnessFactor*5.0).rgb,vec3(30.0))*uEnvK; radiance += rr*mix(0.55,1.0,gAO); iblIrradiance += rr; }
+      `)
       .replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse *= gAO; reflectedLight.indirectSpecular *= gAO*0.9; reflectedLight.directDiffuse *= mix(1.0,gAO,0.45);');
     m.userData.shader = s;
   };

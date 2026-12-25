@@ -16,6 +16,11 @@ export class Builder {
   vert(x, y, z, nx, ny, nz, c) {
     if (this.k >= this.cap) this.grow();
     const k = this.k++;
+    if (this.m) { // transformacion en curso (rotacion y traslado)
+      const e = this.m.elements, X = x, Y = y, Q = z, a = nx, b = ny, d = nz;
+      x = e[0] * X + e[4] * Y + e[8] * Q + e[12]; y = e[1] * X + e[5] * Y + e[9] * Q + e[13]; z = e[2] * X + e[6] * Y + e[10] * Q + e[14];
+      nx = e[0] * a + e[4] * b + e[8] * d; ny = e[1] * a + e[5] * b + e[9] * d; nz = e[2] * a + e[6] * b + e[10] * d;
+    }
     this.p[k * 3] = x; this.p[k * 3 + 1] = y; this.p[k * 3 + 2] = z;
     this.n[k * 3] = nx; this.n[k * 3 + 1] = ny; this.n[k * 3 + 2] = nz;
     this.c[k * 4] = c[0]; this.c[k * 4 + 1] = c[1]; this.c[k * 4 + 2] = c[2]; this.c[k * 4 + 3] = c[3];

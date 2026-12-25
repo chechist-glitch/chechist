@@ -203,14 +203,14 @@ export class Post {
       ping = 1 - ping;
     }
     // haces de luz desde las ventanas
-    if (p.shaft > 0) {
+    if (p.shaft > 0 && !p.airTex) {
       const h = this.shaft.u;
       h.tMain.value = main.texture; h.tSpace.value = space.texture; h.uLight.value.copy(p.lightUv); h.uLen.value = p.shaftLen ?? 0.7;
       this.shaft.render(r, this.sh[0]);
     }
     const f = this.final.u;
     f.tMain.value = main.texture; f.tSpace.value = space.texture; f.tBloom.value = this.ups[0].texture;
-    f.tStreak.value = this.sa[ping].texture; f.tShaft.value = this.sh[0].texture;
+    f.tStreak.value = this.sa[ping].texture; f.tShaft.value = p.airTex || this.sh[0].texture;
     f.uShaft.value = p.shaft || 0; f.uExpo.value = p.expo; f.uBloom.value = p.bloom; f.uStreak.value = p.streak;
     f.uFlash.value = p.flash || 0; f.uCA.value = p.ca ?? 0.006; f.uRed.value = p.red || 0;
     if (p.flashCol) f.uFlashCol.value.copy(p.flashCol);

@@ -170,6 +170,7 @@ uniform vec3 uSun;       // direccion al sol
 uniform vec3 uSunCol;
 uniform vec3 uPlA, uPlB, uPlC;  // colores de las bandas
 uniform vec3 uAtm;       // color de la atmosfera
+uniform float uEnv;
 const float R1 = 1.30, R2 = 2.75;
 
 float ringD(float r, float lod){
@@ -265,7 +266,7 @@ void main(){
   float cs = dot(rd,uSun);
   float ang = acos(clamp(cs,-1.0,1.0));
   float sd = smoothstep(0.0082,0.0066,ang);
-  vec3 sun = uSunCol*(sd*240.0 + 0.55*exp(-ang*70.0) + 0.05*exp(-ang*14.0));
+  vec3 sun = uSunCol*(sd*240.0*(1.0-uEnv) + 0.55*exp(-ang*70.0) + 0.05*exp(-ang*14.0));
   float occ = cov;
   vec3 back = mix(bg+sun, pc, cov) + halo;
   float Tb = 1.0-cov;
@@ -380,7 +381,7 @@ export function makeSky(tex) {
     uRot: { value: new THREE.Matrix3() },
     uTan: { value: new THREE.Vector2(1, 1) },
     uCam: { value: new THREE.Vector3(0, 2, 30) },
-    uTime: { value: 0 },
+    uTime: { value: 0 }, uEnv: { value: 0 },
     uPix: { value: 0.001 },
     uNoise: { value: tex.noise },
     uBlue: { value: tex.blue },

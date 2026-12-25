@@ -90,6 +90,7 @@ export class Engine {
 
     this.post = new Post(r, this.tex);
     this.zone = 'hole';
+    this.shipQ = new THREE.Quaternion();
     this.skyQ = new THREE.Quaternion();   // marco del cielo respecto a la pista
     this.skyCam = new THREE.Vector3(0, 2.4, 34);
     this.look = { expo: 1, bloom: 0.09, streak: 0.05, shaft: 0.0, flash: 0, ca: 0.0016, blur: 0, red: 0, lightUv: new THREE.Vector2(0.5, 0.5) };
@@ -113,6 +114,10 @@ export class Engine {
     this.rtSky = RT(W * this.skyScale, H * this.skyScale);
     this.rtSpace = RT(W, H, { depthBuffer: true, samples: this.samples });
     this.rtMain = RT(W, H, { depthBuffer: true, samples: this.samples });
+    this.rtMain.depthTexture = new THREE.DepthTexture(W, H, THREE.UnsignedIntType);
+    this.rtMain.depthTexture.format = THREE.DepthFormat; this.rtMain.depthTexture.minFilter = this.rtMain.depthTexture.magFilter = THREE.NearestFilter;
+    for (const t of this.rtAir || []) t.dispose();
+    this.rtAir = [RT(W >> 1, H >> 1), RT(W >> 1, H >> 1)];
     this.post.resize(W, H);
     this.cam.aspect = this.cabCam.aspect = w / h;
     this.spaceBlit.uniforms.uAsp.value.set(w / h, 1);
@@ -157,6 +162,11 @@ export class Engine {
       l.material.uniforms.uTravel.value = this.travel;
     }
 
+    if (this.cab) {
+      this.cab.light.updateEnv(this.shipQ);
+      u.uRot.value.setFromMatrix4(this._m4.makeRotationFromQuaternion(this._q.copy(this.skyQ).invert().multiply(cam.quaternion)));
+      u.uTan.value.set(tx, ty); u.uPix.value = (2 * ty) / this.rtSky.height;
+    }
     r.setRenderTarget(this.rtSky);
     r.render(this.skyPass[this.zone], this.ortho);
 
@@ -165,7 +175,7 @@ export class Engine {
     this.skyBlit.uniforms.uCubic.value = this.skyScale < 0.99 ? 1 : 0;
     r.setRenderTarget(this.rtSpace);
     r.clear(true, true, false);
-    if (this.onShadowSpace) this.onShadowSpace();
+    r.shadowMap.needsUpdate = true;
     r.render(this.space, cam);
 
     // punto de fuga del avance en pantalla
@@ -177,9 +187,24 @@ export class Engine {
     sb.uBlur.value = L.blur; sb.uWob.value = L.wob || 0; sb.uTime.value = this.time; sb.uClamp.value = this.post.clamp;
     r.setRenderTarget(this.rtMain);
     r.clear(true, true, false);
+    r.shadowMap.needsUpdate = true;
     r.render(this.cabin, this.cabCam);
+    if (this.cab) this.air(tx, ty);
 
     this.post.render(this.rtMain, this.rtSpace, this.rtSky, out, { ...L, seed: (this.time * 7.13) % 1 });
+  }
+
+  // haces de luz en el aire de la cabina
+  air(tx, ty) {
+    const L = this.cab.light, a = L.air.u, b = L.blur.u, sun = this.cab.sun, r = this.renderer; if (!sun.shadow.map) return;
+    a.tDepth.value = this.rtMain.depthTexture; a.tShadow.value = sun.shadow.map.texture; a.uShadow.value.copy(sun.shadow.matrix);
+    this.cabCam.updateMatrixWorld(); a.uCam.value.setFromMatrix4(this.cabCam.matrixWorld); a.uPos.value.copy(this.cabCam.position); a.uTan.value.set(tx, ty); a.uNear.value = this.cabCam.near; a.uFar.value = this.cabCam.far;
+    a.uL.value.copy(sun.position).normalize(); a.uCol.value.copy(sun.color); a.uTime.value = this.time; a.uSeed.value = (this.time * 9.7) % 1;
+    L.air.render(r, this.rtAir[0]);
+    b.tDepth.value = this.rtMain.depthTexture;
+    b.tSrc.value = this.rtAir[0].texture; b.uD.value.set(1.6 / this.rtAir[0].width, 0); L.blur.render(r, this.rtAir[1]);
+    b.tSrc.value = this.rtAir[1].texture; b.uD.value.set(0, 1.6 / this.rtAir[0].height); L.blur.render(r, this.rtAir[0]);
+    this.look.airTex = this.rtAir[0].texture;
   }
 }
 export { Pass };
