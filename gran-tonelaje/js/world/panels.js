@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { rng, perlin2 } from '../gfx/noise.js';
 
-export function makePanels(size = 1024, seed = 3) {
+export function makePanels(size = 1024, seed = 3, o = {}) {
   const N = size, r = rng(seed);
   const H = new Float32Array(N * N), A = new Float32Array(N * N), R = new Float32Array(N * N), G = new Float32Array(N * N), W = new Uint8Array(N * N);
   const rect = (x, y, w, h, f) => {
@@ -15,14 +15,14 @@ export function makePanels(size = 1024, seed = 3) {
   const leaves = [];
   const split = (x, y, w, h, d) => {
     const big = Math.max(w, h), small = Math.min(w, h);
-    if (d <= 0 || big < 34 || (big < 150 && r() < 0.24 && small > 20)) { leaves.push([x, y, w, h]); return; }
+    if (d <= 0 || big < (o.denso ? 20 : 34) || (big < (o.denso ? 90 : 150) && r() < (o.denso ? 0.30 : 0.24) && small > (o.denso ? 10 : 20))) { leaves.push([x, y, w, h]); return; }
     const t = r.pick([0.5, 0.5, 0.33, 0.66, 0.25, 0.75, 0.42]);
     if (w > h * (0.7 + r() * 0.7)) { const a = Math.round(w * t); split(x, y, a, h, d - 1); split(x + a, y, w - a, h, d - 1); }
     else { const a = Math.round(h * t); split(x, y, w, a, d - 1); split(x, y + a, w, h - a, d - 1); }
   };
   split(0, 0, N, N, 9);
   for (const [x, y, w, h] of leaves) {
-    const lv = r.pick([0, 0, 0, 0.25, 0.5, -0.3, 0.9]), al = r.range(-1, 1) * (r() < 0.2 ? 1 : 0.45), ro = r.range(-1, 1);
+    const lv = o.denso ? r.pick([-1.4, -0.6, 0, 0.6, 1.2, 1.9, 2.6]) : r.pick([0, 0, 0, 0.25, 0.5, -0.3, 0.9]), al = r.range(-1, 1) * (r() < 0.2 ? 1 : 0.45), ro = r.range(-1, 1);
     rect(x, y, w, h, (k, i, j) => {
       const e = Math.min(i, j, w - 1 - i, h - 1 - j);
       H[k] = lv + (e === 0 ? -1.6 : e === 1 ? -0.7 : e === 2 ? 0.10 : 0);
@@ -52,8 +52,8 @@ export function makePanels(size = 1024, seed = 3) {
     }
   }
   // tuberias largas
-  for (let n = 0; n < 16; n++) {
-    const v = r() < 0.35, p = r() * N | 0, s = r() * N | 0, l = N * r.range(0.2, 0.8) | 0, w = r.pick([3, 4, 5, 7]);
+  for (let n = 0; n < (o.denso ? 60 : 16); n++) {
+    const v = r() < (o.denso ? 0.5 : 0.35), p = r() * N | 0, s = r() * N | 0, l = N * r.range(0.2, 0.8) | 0, w = r.pick([3, 4, 5, 7]);
     rect(v ? p : s, v ? s : p, v ? w : l, v ? l : w, (k, i, j) => { const t = ((v ? i : j) + 0.5) / w * 2 - 1; H[k] = 1.2 + 1.6 * Math.sqrt(Math.max(0, 1 - t * t)); A[k] = -0.35; G[k] = 0; });
   }
   const P = new Uint8Array(512);

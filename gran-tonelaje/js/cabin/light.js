@@ -47,7 +47,7 @@ void main(){
 const AIR = /* glsl */ `
 in vec2 vUv; in vec2 vNdc; out vec4 o;
 uniform sampler2D tDepth, tShadow, tBlue; uniform mat4 uShadow; uniform mat3 uCam; uniform vec2 uTan; uniform float uNear, uFar, uSeed; uniform vec3 uL, uCol, uPos; uniform sampler3D uVol; uniform float uTime;
-const float U = 255.0/256.0; const vec4 UP = vec4(1.0/(256.0*256.0*256.0),1.0/(256.0*256.0),1.0/256.0,1.0)*U;
+const vec4 UP = vec4(255.0/256.0, 255.0/65536.0, 255.0/16777216.0, 1.0/16777216.0);
 void main(){
   float z = texture(tDepth,vUv).r; float vz = uNear*uFar/(uFar-z*(uFar-uNear));
   vec3 rv = vec3(vNdc*uTan,-1.0); vec3 rd = uCam*rv; // por unidad de profundidad
