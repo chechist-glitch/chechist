@@ -24,3 +24,7 @@ Sale del mismo código que suena en el juego (`js/audio.js`), generado sin tiemp
 
 - **Blender**: nada a medias. Se llegó a instalar en la nube, pero no se modeló nada.
 - Aquí no hay Unreal, tarjeta gráfica ni altavoces, así que nada de esto está probado en Unreal ni escuchado. Cada carpeta cuenta qué se ha comprobado y cómo.
+
+## Si algo falla
+
+Pásale el error tal cual a la sesión de la nube que ha preparado esto. Puede leer mensajes de otras sesiones, pero no contestarlos: la respuesta llegará como un cambio en esta rama.
