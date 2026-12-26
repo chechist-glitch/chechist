@@ -5,7 +5,7 @@ Sacado de Gran Tonelaje (carpeta de arriba) para la versión de Unreal 5.9.
 | Carpeta o archivo | Qué hay | Estado |
 |---|---|---|
 | `agujero-negro/` | Agujero negro, planeta y túnel en HLSL para nodos Custom, con sus texturas e imágenes de referencia | Listo |
-| `reglas.json` | Números del juego con nombre y unidad | En camino |
+| `reglas.json` | Números del juego con nombre y unidad: tramos, corriente, vuelo, energía, armas, rivales, agujero | Listo |
 | `sonido/` | Efectos y bucles en WAV de 48 kHz | En camino |
 
 ## Escala
