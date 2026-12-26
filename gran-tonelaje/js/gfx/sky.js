@@ -7,6 +7,7 @@ in vec2 vNdc;
 out vec4 o;
 uniform mat3 uRot;      // camara -> marco del cielo
 uniform vec2 uTan;      // tangentes de medio campo de vision
+uniform vec2 uJ;        // desplazamiento de subpixel
 uniform vec3 uCam;      // posicion de la camara en el marco del cielo
 uniform float uTime;
 uniform float uPix;     // angulo de un pixel
@@ -91,7 +92,7 @@ vec4 sheet(vec3 h, vec3 d, float s, float k, float path){
 }
 
 void main(){
-  vec3 rd = normalize(uRot*vec3(vNdc*uTan,-1.0));
+  vec3 rd = normalize(uRot*vec3((vNdc-uJ)*uTan,-1.0));
   vec3 p = uCam, d = rd;
   float bn = texelFetch(uBlue, ivec2(gl_FragCoord.xy)&63, 0).r;
   float path = 0.0;
@@ -190,7 +191,7 @@ float ringD(float r, float lod){
 float hg(float c,float g){ return (1.0-g*g)/pow(1.0+g*g-2.0*g*c,1.5); }
 
 void main(){
-  vec3 rd = normalize(uRot*vec3(vNdc*uTan,-1.0));
+  vec3 rd = normalize(uRot*vec3((vNdc-uJ)*uTan,-1.0));
   vec3 ro = uCam;
   float T = 1.0; vec3 col = vec3(0.0);
   float b = dot(ro,rd), c = dot(ro,ro)-1.0, q = b*b-c;
@@ -294,7 +295,7 @@ float hebra(float a, float z, float fa, float fz, float sp, float seed){
   return n;
 }
 void main(){
-  vec3 rd = normalize(uRot*vec3(vNdc*uTan,-1.0));
+  vec3 rd = normalize(uRot*vec3((vNdc-uJ)*uTan,-1.0));
   float c = -rd.z;                       // 1 = justo delante
   float th = acos(clamp(c,-1.0,1.0));
   float a = atan(rd.y,rd.x)/TAU;
@@ -379,7 +380,7 @@ const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 export function makeSky(tex) {
   const base = () => ({
     uRot: { value: new THREE.Matrix3() },
-    uTan: { value: new THREE.Vector2(1, 1) },
+    uTan: { value: new THREE.Vector2(1, 1) }, uJ: { value: new THREE.Vector2(0, 0) },
     uCam: { value: new THREE.Vector3(0, 2, 30) },
     uTime: { value: 0 }, uEnv: { value: 0 },
     uPix: { value: 0.001 },

@@ -1,0 +1,11 @@
+import * as THREE from 'three';
+import { Engine } from '../../js/engine.js';
+import { LZ } from '../../js/gfx/luz.js';
+import { CabinLight } from '../../js/cabin/light.js';
+import { Rocks } from '../../js/world/rocks.js';
+import { Flow } from '../../js/world/flow.js';
+import { roadX, roadY } from '../../js/world/road.js';
+window.THREE = THREE; const Q = new URLSearchParams(location.search); const e = (window.E = new Engine(document.getElementById('c'), { keep: true })); const t0 = performance.now(); const R = (window.R = new Rocks()); console.log('rocas ms', (performance.now() - t0) | 0, 'tri', R.sets[0].a.geometry.index.count / 3, R.sets[0].b.geometry.index.count / 3); e.space.add(R.group); for (const s of R.sets) { e.pre.add(s.a); e.pre.add(s.b); } const F = (window.F = new Flow()); e.fx.add(F.m); e.lines = [F.m];
+const sun = (e.sun = new THREE.DirectionalLight(0xffffff, 1)); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -30, right: 30, top: 30, bottom: -30, near: 1, far: 160 }); e.space.add(sun, sun.target); const cl = new CabinLight(e); e.cal.dof = 0; e.cal.cielo = 1; e.resize(innerWidth, innerHeight, 1); e.setFov(58);
+window.luz = (d, I, c) => { d.normalize(); sun.position.copy(d).multiplyScalar(70); LZ.uSunDir.value.copy(d); LZ.uSunCol.value.setRGB(...c).multiplyScalar(I); };
+window.shot = (f) => { new Function('E', 'THREE', 'R', 'F', 'LZ', 'road', f)(e, THREE, R, F, LZ, [roadX, roadY]); LZ.uTime.value = e.time; cl.updateEnv(e.shipQ); const t = performance.now(); e.reset = 1; for (let i = 0; i < +(Q.get('fr') || 4); i++) e.render(); const gl = e.renderer.getContext(), px = new Uint8Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return performance.now() - t; }; window.listo = true;

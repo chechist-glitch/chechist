@@ -57,7 +57,7 @@ export function buildBarbara(seed = 13) {
   H.c = BIG; H.box(0, -1.25, 12.2, 5.6, 2.7, 1.2, I(M.MECA, 0, 0.35), 0.1); for (const [c, u, n, w, h] of [[V(0, 0.10, 12.2), X, Y, 5.4, 1.1], [V(2.80, -1.25, 12.2), NZ, X, 1.1, 2.5], [V(-2.80, -1.25, 12.2), Z, NX, 1.1, 2.5]]) { const F = { c, u, v: V().crossVectors(n, u), n }; k.plating([k.at(F, -w / 2, -h / 2), k.at(F, w / 2, -h / 2), k.at(F, w / 2, h / 2), k.at(F, -w / 2, h / 2)], { paint: 2, alt: [1, 4], max: 0.5, t: 0.07, mix: MIXES.casco, gd: 0.4 }); } k.greebles({ c: V(0, -1.25, 12.81), u: X, v: Y, n: Z, w: 5.3, h: 2.5 }, 360, 1.7, 0.32);
   k.nozzle(V(0, -0.35, 13.1), 1.12, 1.9, 2); k.nozzle(V(-1.65, -1.75, 13.0), 1.02, 1.75, 2); k.nozzle(V(1.65, -1.75, 13.0), 1.02, 1.75, 2);
   for (const s of [-1, 1]) for (let z = -11.8; z < 12; z += 0.62) { const d = ring10(S, z)[s > 0 ? 0 : 1]; k.lamp(V(d.x, d.y + 0.06, z), LUZ.AMBAR, 0.022, { b: 0, R: 0.35, k: 0.6 }); }
-  k.info = { name: 'SANTA BÁRBARA', pal: PAL_BARBARA, bridge: V(0, 5.05, 5.7), engZ: 12.9, bow: [V(3.3, -0.25, -14.5), V(-3.3, -0.25, -14.5), V(0, 3.1, -14.5), V(0, -3.6, -14.5), V(2.4, 2.1, -14.5), V(-2.4, 2.1, -14.5)], ext: V(3.8, 3.7, 15), plume: 0xff9a4a, half: 3.8, dirt: 0.8 };
+  k.info = { name: 'SANTA BÁRBARA', pal: PAL_BARBARA, bridge: V(0, 4.42, 5.2), engZ: 12.9, bow: [V(3.3, -0.25, -14.5), V(-3.3, -0.25, -14.5), V(0, 3.1, -14.5), V(0, -3.6, -14.5), V(2.4, 2.1, -14.5), V(-2.4, 2.1, -14.5)], ext: V(3.8, 3.7, 15), plume: 0xff9a4a, half: 3.8, dirt: 0.8 };
   return k;
 }
 void face; void SMALL;

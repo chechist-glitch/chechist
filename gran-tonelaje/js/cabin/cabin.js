@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { buildCabin, LED, SILL, yHead, FLARE, ySill } from './model.js';
 import { CabinLight, WIN_GLSL, winUniforms, GRID } from './light.js';
 import { Screens } from './screens.js';
+import { TIDE } from '../gfx/luz.js';
 
 // color+rugosidad, metal+desgaste+grano+polvo
 const PAL = [
@@ -57,7 +58,7 @@ export class Cabin {
       uPort: { value: this.light.port.texture }, uEnv: { value: this.light.env.texture }, uGrain: { value: tex.grain },
       uGiK: { value: 1.6 }, uScreenCol: { value: new THREE.Color(0.9, 0.5, 0.25) }, uLampCol: { value: new THREE.Color(1.0, 0.56, 0.26) },
       uFlashIn: { value: new THREE.Color(0, 0, 0) }, uAlarm: { value: new THREE.Vector2(0, 0) }, uPen: { value: 0.045 }, uBlue: { value: engine.tex.blue }, uTime: { value: 0 },
-      ...winUniforms(),
+      ...winUniforms(), ...engine.cabTide,
     };
     this.sun = new THREE.DirectionalLight(0xffffff, 1); this.sun.castShadow = true;
     const sh = this.sun.shadow; sh.mapSize.set(2048, 2048); Object.assign(sh.camera, { left: -1.75, right: 1.75, top: 1.35, bottom: -1.35, near: 0.2, far: 8 }); sh.bias = -0.0008; sh.normalBias = 0.004;
@@ -68,8 +69,8 @@ export class Cabin {
     // luces de botones
     this.led = new Float32Array(48).fill(1);
     this.leds = new THREE.Mesh(M.leds.geometry(), new THREE.RawShaderMaterial({
-      glslVersion: THREE.GLSL3, uniforms: { uLed: { value: this.led }, uGain: { value: 1 } }, side: THREE.DoubleSide,
-      vertexShader: 'precision highp float; in vec3 position; in vec4 aInfo; uniform mat4 modelViewMatrix, projectionMatrix; uniform float uLed[48]; out vec3 vC; void main(){ int i = int(aInfo.w*255.0+0.5); vC = aInfo.rgb*aInfo.rgb*uLed[i]; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+      glslVersion: THREE.GLSL3, uniforms: { uLed: { value: this.led }, uGain: { value: 1 }, uTime: this.u.uTime, ...engine.cabTide }, side: THREE.DoubleSide,
+      vertexShader: `precision highp float; in vec3 position; in vec4 aInfo; uniform mat4 viewMatrix, projectionMatrix; uniform float uLed[48], uTime; ${TIDE} out vec3 vC; void main(){ int i = int(aInfo.w*255.0+0.5); vC = aInfo.rgb*aInfo.rgb*uLed[i]; gl_Position = projectionMatrix*viewMatrix*vec4(tide(position,uTime),1.0); }`,
       fragmentShader: 'precision highp float; in vec3 vC; out vec4 o; uniform float uGain; void main(){ o = vec4(vC*uGain,1.0); }',
     }));
     scene.add(this.leds);
@@ -95,8 +96,8 @@ export class Cabin {
     this.tubes = M.tubes.map((t) => {
       const h = t.a.distanceTo(t.b), g = new THREE.CylinderGeometry(t.r, t.r, h, 36, 1, true), m = new THREE.RawShaderMaterial({
         glslVersion: THREE.GLSL3, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
-        uniforms: { uLevel: { value: 1 }, uTime: this.u.uTime, uNoise: { value: engine.tex.noise }, uCol: { value: new THREE.Color(0.16, 0.62, 1.0) }, uEnv: this.u.uEnv, uKick: { value: 0 }, uWinA: this.u.uWinA, uWinB: this.u.uWinB },
-        vertexShader: 'precision highp float; in vec3 position, normal; in vec2 uv; uniform mat4 modelMatrix, viewMatrix, projectionMatrix; out vec3 vN, vW; out vec2 vU; void main(){ vec4 w = modelMatrix*vec4(position,1.0); vW = w.xyz; vN = mat3(modelMatrix)*normal; vU = uv; gl_Position = projectionMatrix*viewMatrix*w; }',
+        uniforms: { uLevel: { value: 1 }, uTime: this.u.uTime, uNoise: { value: engine.tex.noise }, uCol: { value: new THREE.Color(0.16, 0.62, 1.0) }, uEnv: this.u.uEnv, ...engine.cabTide, uKick: { value: 0 }, uWinA: this.u.uWinA, uWinB: this.u.uWinB },
+        vertexShader: `precision highp float; in vec3 position, normal; in vec2 uv; uniform mat4 modelMatrix, viewMatrix, projectionMatrix; uniform float uTime; ${TIDE} out vec3 vN, vW; out vec2 vU; void main(){ vec4 w = modelMatrix*vec4(position,1.0); vW = w.xyz; vN = mat3(modelMatrix)*normal; vU = uv; gl_Position = projectionMatrix*viewMatrix*vec4(tide(w.xyz,uTime),1.0); }`,
         fragmentShader: `precision highp float; precision highp samplerCube; in vec3 vN, vW; in vec2 vU; out vec4 o; uniform float uLevel, uTime, uKick; uniform sampler2D uNoise; uniform vec3 uCol; uniform samplerCube uEnv; ${WIN_GLSL}
           void main(){ vec3 n = normalize(vN), v = normalize(-vW); float f = abs(dot(n,v)); float fr = 0.04+0.96*pow(1.0-f,5.0); vec3 R = reflect(-v,n);
             vec3 c = textureLod(uEnv,R,1.0).rgb*fr*(0.05+winHit(vW,R,0.02));
@@ -119,9 +120,10 @@ export class Cabin {
     this.sw = { x: 0, z: 0, vx: 0, vz: 0 }; this.dk = { x: 0, z: 0, vx: 0, vz: 0 };
 
     this.addGlass(tex.grain);
-    this.leverT = 0; this.leverA = 0; this.kick = { fireL: 0, fireR: 0 };
+    this.leverT = 0; this.leverA = 0; this.kick = { fireL: 0, fireR: 0 }; this.objs = scene.children.filter((c) => c !== engine.lienzo);
   }
-  add(m, to) { m.castShadow = m.receiveShadow = true; (to || this.e.cabin).add(m); return m; }
+  show(on) { for (const o of this.objs) o.visible = on; }
+  add(m, to) { m.castShadow = m.receiveShadow = true; (to || this.e.cabin).add(m); this.e.preC && this.e.preC.add(m); return m; }
 
   material(def = {}, extra = {}) {
     const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5, metalness: 0 }); m.defines = { ...m.defines, ...def };
@@ -132,7 +134,7 @@ export class Cabin {
         #ifndef SCREEN
           attribute vec4 aInfo;
         #endif
-        varying vec4 vInfo; varying vec3 vOP, vON, vWP; varying vec2 vU;`)
+        varying vec4 vInfo; varying vec3 vOP, vON, vWP; varying vec2 vU; uniform float uTime; ${TIDE}`)
         .replace('#include <begin_vertex>', `#include <begin_vertex>
         vOP = position; vON = normal; vU = uv;
         #ifndef SCREEN
@@ -140,6 +142,7 @@ export class Cabin {
         #else
           vInfo = vec4(10.0/255.0,0.0,0.4,1.0);
         #endif`)
+        .replace('#include <project_vertex>', 'vec4 wpT = modelMatrix*vec4(transformed,1.0); wpT.xyz = tide(wpT.xyz,uTime); vec4 mvPosition = viewMatrix*wpT; gl_Position = projectionMatrix*mvPosition;')
         .replace('#include <worldpos_vertex>', 'vec4 worldPosition = modelMatrix*vec4(transformed,1.0); vWP = worldPosition.xyz;');
       s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
         varying vec4 vInfo; varying vec3 vOP, vON, vWP; varying vec2 vU;
@@ -246,10 +249,10 @@ export class Cabin {
       glslVersion: THREE.GLSL3, transparent: true, depthWrite: false, side: THREE.DoubleSide,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
       uniforms: {
-        uGrain: { value: grain }, uL: { value: new THREE.Vector3(0, 0, -1) }, uLC: { value: new THREE.Color(1, 1, 1) }, uPort: this.u.uPort, uCrack: { value: 0 }, uTime: this.u.uTime, uFlashIn: this.u.uFlashIn, uShield: { value: new THREE.Vector4(0, 0, -1, 0) },
+        uGrain: { value: grain }, uL: { value: new THREE.Vector3(0, 0, -1) }, uLC: { value: new THREE.Color(1, 1, 1) }, uPort: this.u.uPort, uCrack: { value: 0 }, uTime: this.u.uTime, uFlashIn: this.u.uFlashIn, ...this.e.cabTide, uShield: { value: new THREE.Vector4(0, 0, -1, 0) },
         uT: { value: R.map((k) => this.screens.tex[k]) }, uC: { value: R.map((k) => S[k].c) }, uX: { value: R.map((k) => S[k].u.clone().multiplyScalar(2 / S[k].w)) }, uY: { value: R.map((k) => S[k].v.clone().multiplyScalar(2 / S[k].h)) }, uNn: { value: R.map((k) => S[k].n) },
       },
-      vertexShader: 'out vec3 vW, vN; out vec2 vU; void main(){ vec4 w = modelMatrix*vec4(position,1.0); vW = w.xyz; vN = normal; vU = uv; gl_Position = projectionMatrix*viewMatrix*w; }',
+      vertexShader: `uniform float uTime; ${TIDE} out vec3 vW, vN; out vec2 vU; void main(){ vec4 w = modelMatrix*vec4(position,1.0); vW = w.xyz; vN = normal; vU = uv; gl_Position = projectionMatrix*viewMatrix*vec4(tide(w.xyz,uTime),1.0); }`,
       fragmentShader: `precision highp float; in vec3 vW, vN; in vec2 vU; out vec4 o; uniform sampler2D uGrain, uPort, uT[5]; uniform vec3 uL, uLC, uC[5], uX[5], uY[5], uNn[5], uFlashIn; uniform float uCrack, uTime; uniform vec4 uShield;
         vec3 scr(int i, vec2 q){ if(i==0) return textureLod(uT[0],q,3.0).rgb; if(i==1) return textureLod(uT[1],q,3.0).rgb; if(i==2) return textureLod(uT[2],q,3.0).rgb; if(i==3) return textureLod(uT[3],q,3.0).rgb; return textureLod(uT[4],q,3.0).rgb; }
         float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
@@ -269,7 +272,7 @@ export class Cabin {
           c += uFlashIn*(dust*0.05+smear*0.012+0.004);
           float al = dust*0.06+smear*0.006+edge*0.10;
           // grietas
-          if(uCrack>0.0){ vec2 q = vU*7.0; vec2 ip = floor(q); float d1 = 9.0,d2 = 9.0; for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ vec2 g2 = vec2(i,j); vec2 r = g2+vec2(hash(ip+g2),hash(ip+g2+7.7))-fract(q); float dd = dot(r,r); if(dd<d1){ d2=d1; d1=dd; } else if(dd<d2) d2=dd; } float cr = smoothstep(0.035,0.0,sqrt(d2)-sqrt(d1)); vec2 cc = vec2(1.7*2.0+1.05,0.52); float rg = smoothstep(uCrack*0.55,uCrack*0.12,length((vU-cc)*vec2(1.0,1.3))+0.12*a.r); c += cr*rg*(uLC*(0.02+0.35*f1)+vec3(0.05)); al += cr*rg*0.35; }
+          if(uCrack>0.0){ vec2 q = vU*7.0; vec2 ip = floor(q); float d1 = 9.0,d2 = 9.0; for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ vec2 g2 = vec2(i,j); vec2 r = g2+vec2(hash(ip+g2),hash(ip+g2+7.7))-fract(q); float dd = dot(r,r); if(dd<d1){ d2=d1; d1=dd; } else if(dd<d2) d2=dd; } float cr = smoothstep(0.012,0.0,sqrt(d2)-sqrt(d1))+0.35*smoothstep(0.05,0.0,sqrt(d2)-sqrt(d1))*step(0.75,hash(ip+3.3)); vec2 cc = vec2(1.7*2.0+1.05,0.52); float rg = smoothstep(uCrack*0.55,uCrack*0.12,length((vU-cc)*vec2(1.0,1.3))+0.12*a.r); c += cr*rg*(uLC*(0.004+0.10*f1)+vec3(0.022)+uFlashIn*0.05); al += cr*rg*0.30; }
           o = vec4(c, clamp(al,0.0,1.0));
         }`,
     });

@@ -88,7 +88,7 @@ export function buildColoso(seed = 88) {
   k.truss(V(0, 0.95, -14.6), V(0, 2.4, -14.4), Z, 0.16, 0.16, 0.18, 0.014, I(M.CHAPA, 1, 0.5)); k.beacon(V(0, 2.46, -14.4), LUZ.ROJA, 0.08, 0.5);
   for (let b = 1; b < bays; b += 3) for (const s of [-1, 1]) k.silo(k.F(V(s * 1.4, 2.62, z0 + b * 2.0 - 0.125), Y, X), 6, 2, 0.15, s);
   for (const s of [-1, 1]) for (let z = -13.0; z < 12; z += 0.62) { const d = ring10(S, z)[s > 0 ? 0 : 1]; k.lamp(V(d.x - s * 0.02, d.y + 0.05, z), LUZ.AMBAR, 0.022, { b: 0, R: 0.35, k: 0.6 }); }
-  k.info = { name: 'COLOSO', pal: PAL_COLOSO, bridge: V(0, 4.72, 6.35), engZ: 13.2, bow: [V(1.6, 0.35, -13.7), V(-1.6, 0.35, -13.7), V(0.5, -0.6, -15), V(-0.5, -0.6, -15), V(2.6, 0.0, -11.5), V(-2.6, 0.0, -11.5)], ext: V(3.4, 3.1, 15), plume: 0x5aa2ff, half: 3.3 };
+  k.info = { name: 'COLOSO', pal: PAL_COLOSO, bridge: V(0, 4.42, 3.05), engZ: 13.2, bow: [V(1.6, 0.35, -13.7), V(-1.6, 0.35, -13.7), V(0.5, -0.6, -15), V(-0.5, -0.6, -15), V(2.6, 0.0, -11.5), V(-2.6, 0.0, -11.5)], ext: V(3.4, 3.1, 15), plume: 0x5aa2ff, half: 3.3 };
   return k;
 }
 void turret; void NY; void SMALL;

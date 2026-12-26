@@ -1,0 +1,37 @@
+// Corriente de particulas finisimas: cientos de miles de motas que corren por hebras. Todo en la grafica, sin memoria.
+import * as THREE from 'three';
+import { LZ, TIDE } from '../gfx/luz.js';
+import { ROAD } from './road.js';
+
+export class Flow {
+  constructor(max = 420000) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Uint8Array(max * 2), 1)); this.max = max; this.g = g; g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+    const m = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, transparent: true, depthWrite: false, depthTest: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+      uniforms: { ...LZ, uS: { value: 0 }, uV: { value: 40 }, uGain: { value: 1 }, uC0: { value: new THREE.Color(1, 0.93, 0.80) }, uC1: { value: new THREE.Color(1, 0.62, 0.22) }, uC2: { value: new THREE.Color(1, 0.20, 0.03) }, uOn: { value: 0 }, uRes: { value: new THREE.Vector2(1, 1) }, uFar: { value: 300 }, uRad: { value: 5.6 }, uTurb: { value: 1 }, uFil: { value: 90 }, uSuck: { value: new THREE.Vector4(0, 0, 0, 0) } },
+      vertexShader: `precision highp float; precision highp int; precision highp sampler3D; in float position; uniform mat4 viewMatrix, projectionMatrix; uniform sampler3D uVol; uniform float uS, uV, uGain, uOn, uFar, uRad, uTurb, uFil, uTime; uniform vec3 uC0, uC1, uC2; uniform vec2 uRes; uniform vec4 uSuck; out vec3 vC; ${ROAD} ${TIDE}
+        float h(uint n){ n = (n<<13U)^n; n = n*(n*n*15731U+789221U)+1376312589U; return float(n&0x7fffffffU)/2147483647.0; }
+        // cada tela es una cortina de hilos que ondulan juntos
+        vec3 at(float s, float th, float t, float rad, float seed, vec2 j, out float n){ vec2 c = road(s); vec4 a = textureLod(uVol,vec3(s*0.0026+seed*0.37,t*0.05+seed*0.61,uTime*0.006+seed*0.13),0.0), b = textureLod(uVol,vec3(s*0.0071+seed*0.19,t*0.11+seed*0.83,uTime*0.010+0.5),0.0); n = b.g; float t2 = th+t*(0.30+0.55*a.b)+(a.g-0.5)*3.0*uTurb+(b.g-0.5)*0.75*uTurb; float r = rad+(a.r-0.55)*4.6*uTurb+(b.r-0.55)*1.3*uTurb+t*t*0.8; return vec3(c+vec2(cos(t2),sin(t2)*0.84)*r+j,0.0); }
+        void main(){ uint id = uint(gl_VertexID)>>1U; float e = float(gl_VertexID&1); float r0 = h(id*7U+1U), r1 = h(id*7U+2U), r2 = h(id*7U+3U), r3 = h(id*7U+4U), r4 = h(id*7U+5U), r5 = h(id*7U+6U); float L = uFar+16.0; float sp = 0.10+0.55*r3; float z0 = mod(r0*L*7.0+uS+uTime*14.0*sp,L)-uFar; float s = uS-z0; float k = floor(r1*11.0); uint ki = uint(k)*13U+977U; float th = (k+h(ki)*0.8)/11.0*6.2831853, rad = uRad*(0.80+0.75*h(ki+1U)); float hil = floor(r4*r4*0.0+r4*uFil); uint hi = uint(k*1000.0+hil)*17U+311U; float t = (h(hi)*2.0-1.0); float loose = step(0.80,r2); float g = mix(0.012+0.030*r3,0.22+0.9*r3*r3,loose); vec2 j = vec2(cos(r5*6.2831853),sin(r5*6.2831853))*g*sqrt(r2); float w = 0.05; float n;
+          float shutter = 0.026; float dz = (uV+14.0*sp)*shutter*(0.6+0.8*r3)+0.012; vec3 p = at(s-dz*e,th,t,rad,h(ki+5U)*9.0,j,n); p.y += 0.6; p.z = z0+dz*e; if(uSuck.w>0.0){ vec3 d = uSuck.xyz-p; float q = uSuck.w*smoothstep(60.0,4.0,length(d)); p += d*q*0.5; } p = tide(p,uTime); vec4 mv = viewMatrix*vec4(p,1.0); float d = -mv.z; float near = smoothstep(0.25,1.8,d), far = 1.0-smoothstep(uFar*0.55,uFar*0.96,-z0); float fp = projectionMatrix[1][1]*uRes.y*0.5/max(d,0.2); float len = max(dz*fp*0.35,1.0); float size = 0.0065*fp; float flick = 0.55+0.9*r5; float hot = (1.0-loose*0.75)*(0.10+0.90*pow(h(hi+7U),2.2))*(0.55+0.75*n); float ed = 1.0-0.65*t*t; vec3 c = mix(uC2,uC1,smoothstep(0.0,0.45,hot)); c = mix(c,uC0,smoothstep(0.45,1.0,hot)); float puls = 0.65+1.5*pow(fract(s*0.0085+uTime*0.32+h(ki+9U)*0.3),9.0);
+          vC = c*uGain*(0.75+0.6*uOn)*near*far*flick*puls*ed*(0.16+2.6*hot*hot)*clamp(size,0.10,3.2)*(5.0/(5.0+len*0.16)); gl_Position = projectionMatrix*mv; }`,
+      fragmentShader: 'precision highp float; in vec3 vC; out vec4 o; void main(){ o = vec4(vC,0.0); }' });
+    this.m = new THREE.LineSegments(g, m); this.m.frustumCulled = false; this.m.renderOrder = 40; this.setCount(0.5);
+  }
+  setCount(k) { this.g.setDrawRange(0, Math.round(this.max * Math.min(1, k)) * 2); }
+}
+
+// Estelas de una nave: motas que nacen en los filos de proa y en los motores y se van hacia atras. Sin poligonos a la vista.
+export class Wake {
+  constructor(em, max = 16000) { // em: [{p:[x,y,z], r, out, len, k}]
+    const n = Math.min(16, em.length), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Uint8Array(max * 2), 1)); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6); this.g = g; this.max = max;
+    const E = Array.from({ length: 16 }, (_, i) => { const e = em[i % n]; return new THREE.Vector4(e.p[0], e.p[1], e.p[2], e.r ?? 0.05); }), K = Array.from({ length: 16 }, (_, i) => { const e = em[i % n]; return new THREE.Vector4(e.out ?? 0.5, e.len ?? 26, e.k ?? 1, e.hot ?? 0); });
+    const m = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, uniforms: { ...LZ, uE: { value: E }, uK: { value: K }, uN: { value: n }, uGain: { value: 1 }, uV: { value: 40 }, uC: { value: new THREE.Color(1, 0.6, 0.3) }, uRes: { value: new THREE.Vector2(1, 1) } },
+      vertexShader: `precision highp float; precision highp int; precision highp sampler3D; in float position; uniform mat4 modelMatrix, viewMatrix, projectionMatrix; uniform sampler3D uVol; uniform vec4 uE[16], uK[16]; uniform int uN; uniform float uGain, uV, uTime; uniform vec3 uC; uniform vec2 uRes; out vec3 vC; ${TIDE} float h(uint n){ n = (n<<13U)^n; n = n*(n*n*15731U+789221U)+1376312589U; return float(n&0x7fffffffU)/2147483647.0; }
+        vec3 at(vec4 E, vec4 K, float t, vec2 j, float sd){ float d = t*K.y; vec3 n = textureLod(uVol,vec3(sd*0.37,d*0.030-uTime*0.55,sd*0.71+uTime*0.02),0.0).rga-vec3(0.55,0.5,0.45); vec2 o = length(E.xy)>1e-3?normalize(E.xy):vec2(0,1); return vec3(E.xy+o*K.x*(1.0-exp(-t*5.0))+j*(E.w+pow(t,0.8)*0.75)+n.xy*(0.25+3.4*t)*min(t*9.0,1.0),E.z+d); }
+        void main(){ uint id = uint(gl_VertexID)>>1U; float e = float(gl_VertexID&1), r0 = h(id*5U+1U), r1 = h(id*5U+2U), r2 = h(id*5U+3U), r3 = h(id*5U+4U), r4 = h(id*5U+5U); int k = int(r1*float(uN)); vec4 E = uE[k], K = uK[k]; float rate = (uV*0.9+8.0)/K.y; float t = fract(r0+uTime*rate*(0.7+0.6*r3)); t = t*t*0.35+t*0.65; float a = r2*6.2831853; vec2 j = vec2(cos(a),sin(a))*sqrt(-2.0*log(max(r4,1e-3)))*0.42; float dt = 0.020*rate*(0.5+r3); vec3 p = at(E,K,max(t-dt*e,0.0),j,float(k)+floor(r3*3.0)*0.21); vec4 w = modelMatrix*vec4(p,1.0); w.xyz = tide(w.xyz,uTime); vec4 mv = viewMatrix*w; float d = -mv.z, fp = projectionMatrix[1][1]*uRes.y*0.5/max(d,0.2); float f = pow(1.0-t,1.8)*smoothstep(0.0,0.01,t); float len = max(dt*K.y*fp*0.4,1.0); vec3 c = mix(vec3(1.0,0.93,0.85),uC,smoothstep(0.0,0.16,t+0.25*r4)); vC = c*f*uGain*K.z*(0.3+2.6*r3*r3*r3)*clamp(0.010*fp,0.05,2.6)*(5.0/(5.0+len*0.14))*smoothstep(0.2,1.0,d); gl_Position = projectionMatrix*mv; }`,
+      fragmentShader: 'precision highp float; in vec3 vC; out vec4 o; void main(){ o = vec4(vC,0.0); }' });
+    this.m = new THREE.LineSegments(g, m); this.m.frustumCulled = false; this.m.renderOrder = 41;
+  }
+  setCount(k) { this.g.setDrawRange(0, Math.round(this.max * Math.min(1, k)) * 2); }
+}

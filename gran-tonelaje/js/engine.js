@@ -1,212 +1,83 @@
-// Motor de imagen: cielo -> espacio -> cabina -> revelado. Todo en HDR hasta el ultimo paso.
+// Motor de imagen: cielo -> prepass -> oclusion -> exterior -> niebla -> cabina -> antialias temporal -> desenfoques -> revelado. Todo en HDR.
 import * as THREE from 'three';
 import { fsMaterial, fsQuad, Pass } from './gfx/pass.js';
 import { makeNoise2D, makeNoise3D, makeBlueNoise } from './gfx/noise.js';
 import { makeSky, bakeDeepSky } from './gfx/sky.js';
 import { makeStars, makeLineField } from './gfx/stars.js';
 import { Post, RT } from './gfx/post.js';
+import { Prepass } from './gfx/pre.js';
+import { Deferred, WARP } from './gfx/deferred.js';
+import { LZ } from './gfx/luz.js';
 
-const SKY_BLIT = /* glsl */ `
-in vec2 vUv; out vec4 o; uniform sampler2D tSky; uniform vec2 uSz; uniform float uCubic, uClamp;
-void main(){
-  if(uCubic<0.5){ o = texture(tSky,vUv); o = vec4(min(o.rgb,vec3(uClamp)), o.a*0.5); return; }
-  vec2 p = vUv*uSz-0.5, f = fract(p); p -= f;
-  vec2 w0=(1.0-f)*(1.0-f)*(1.0-f)/6.0, w1=(4.0-6.0*f*f+3.0*f*f*f)/6.0, w3=f*f*f/6.0, w2=1.0-w0-w1-w3;
-  vec2 s0=w0+w1, s1=w2+w3; vec2 a=(p-0.5+w1/s0)/uSz, b=(p+1.5+w3/s1)/uSz;
-  a += 0.5/uSz*vec2(0.0); 
-  o = (texture(tSky,a+0.0/uSz)*s0.x + texture(tSky,vec2(b.x,a.y))*s1.x)*s0.y + (texture(tSky,vec2(a.x,b.y))*s0.x + texture(tSky,b)*s1.x)*s1.y;
-  o = vec4(min(o.rgb,vec3(uClamp)), o.a*0.5);
-}`;
+const SKY_BLIT = /* glsl */ `in vec2 vUv; out vec4 o; uniform sampler2D tSky; uniform vec2 uSz; uniform float uCubic;
+void main(){ if(uCubic<0.5){ o = textureLod(tSky,vUv,0.0); o.a *= 0.5; return; } vec2 p = vUv*uSz-0.5, f = fract(p); p -= f; vec2 w0=(1.0-f)*(1.0-f)*(1.0-f)/6.0, w1=(4.0-6.0*f*f+3.0*f*f*f)/6.0, w3=f*f*f/6.0, w2=1.0-w0-w1-w3, s0=w0+w1, s1=w2+w3, a=(p-0.5+w1/s0)/uSz, b=(p+1.5+w3/s1)/uSz; o = (textureLod(tSky,a,0.0)*s0.x+textureLod(tSky,vec2(b.x,a.y),0.0)*s1.x)*s0.y+(textureLod(tSky,vec2(a.x,b.y),0.0)*s0.x+textureLod(tSky,b,0.0)*s1.x)*s1.y; o.a *= 0.5; }`;
+// lo que se ve por la ventana: exterior + niebla + trazos, con la lente del agujero
+const SPACE_BLIT = /* glsl */ `in vec2 vUv; out vec4 o; uniform sampler2D tSpace, tVol, tFx, uBlue; uniform vec2 uVan; uniform float uBlur, uWob, uTime, uFrame; ${WARP}
+vec3 S(vec2 u){ vec4 v = textureLod(tVol,u,0.0); return textureLod(tSpace,u,0.0).rgb*v.a+v.rgb+textureLod(tFx,u,0.0).rgb; }
+void main(){ vec2 u = lente(vUv); if(uWob>0.0){ vec2 q = (u-0.5)*uAsp; float r = length(q); u += q/uAsp*sin(r*26.0-uTime*30.0)*uWob*0.012; } vec3 c; if(uBlur<=0.0005){ float k = uLens.z; if(k>0.01){ vec2 e = (vUv-u)*0.035; c = vec3(S(u+e).r,S(u).g,S(u-e).b); } else c = S(u); } else { float j = fract(texelFetch(uBlue,ivec2(gl_FragCoord.xy)&63,0).r+uFrame*0.618); vec2 d = u-uVan; float r = length(d*uAsp); d *= uBlur*smoothstep(0.03,0.9,r); vec3 s = vec3(0.0); for(int i=0;i<10;i++){ float t = (float(i)+j)/10.0; s += min(S(u-d*t),vec3(200.0)); } c = s/10.0; } o = vec4(c,0.0); }`;
+// oclusion y aire de la cabina
+const COMP = /* glsl */ `in vec2 vUv; out vec4 o; uniform sampler2D tMain, tAO, tAir; uniform float uAO, uAir; void main(){ vec4 c = textureLod(tMain,vUv,0.0); float a = textureLod(tAO,vUv,0.0).r; c.rgb *= mix(1.0,a,uAO*c.a); c.rgb += textureLod(tAir,vUv,0.0).rgb*uAir; o = c; }`;
 
-// El espacio visto desde la cabina: desenfoque radial con la velocidad y recorte suave para que los bordes no sierren
-const SPACE_BLIT = /* glsl */ `
-in vec2 vUv; out vec4 o; uniform sampler2D tSpace, tBlue; uniform vec2 uVan, uAsp; uniform float uBlur, uClamp, uWob, uTime;
-void main(){
-  vec2 u = vUv;
-  if(uWob>0.0){ vec2 q=(u-0.5)*uAsp; float r=length(q); u += q/uAsp*sin(r*26.0-uTime*30.0)*uWob*0.012; }
-  vec3 c;
-  if(uBlur<=0.0005) c = min(texture(tSpace,u).rgb,vec3(uClamp));
-  else {
-    float j = texelFetch(tBlue, ivec2(gl_FragCoord.xy)&63,0).r;
-    vec2 d = (u-uVan); float r = length(d*uAsp);
-    d *= uBlur*smoothstep(0.03,0.9,r);
-    vec3 s = vec3(0.0); 
-    for(int i=0;i<14;i++){ float t=(float(i)+j)/14.0; s += min(textureLod(tSpace,u-d*t,0.0).rgb,vec3(uClamp*2.0)); }
-    c = min(s/14.0,vec3(uClamp));
-  }
-  o = vec4(c,0.0);
-}`;
+export const CAL = { // ajustes de imagen que se tocan desde el menu
+  escala: 1, taa: 1, ao: 1, niebla: 1, mb: 0.5, dof: 1, brillo: 1, grano: 1, nitidez: 0.6, cielo: 0.75, sombra: 4096, detalle: 1, particulas: 1, fov: 58, aberr: 1,
+};
+const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
 
 export class Engine {
   constructor(canvas, opts = {}) {
-    const r = (this.renderer = new THREE.WebGLRenderer({
-      canvas, antialias: false, alpha: false, depth: false, stencil: false,
-      powerPreference: 'high-performance', preserveDrawingBuffer: !!opts.keep,
-    }));
-    r.autoClear = false;
-    r.toneMapping = THREE.NoToneMapping;
-    r.outputColorSpace = THREE.LinearSRGBColorSpace;
-    r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFShadowMap;
-    r.shadowMap.autoUpdate = false;
-    r.setPixelRatio(1);
-    this.tex = { noise: makeNoise2D(512), vol: makeNoise3D(64), blue: makeBlueNoise(64) };
-    this.galN = new THREE.Vector3(0.36, 0.84, 0.40).normalize();
-    const galC = new THREE.Vector3(0.55, -0.1, -0.83);
-    galC.addScaledVector(this.galN, -galC.dot(this.galN)).normalize();
-    this.tex.deep = bakeDeepSky(r, this.tex, {
-      n: this.galN, c: galC,
-      a: new THREE.Color(0.80, 0.84, 1.0), b: new THREE.Color(0.16, 0.24, 0.46), h: new THREE.Color(0.95, 0.22, 0.30),
-    });
-    this.sky = makeSky(this.tex);
-    this.skyPass = {};
-    for (const k in this.sky) {
-      const s = new THREE.Scene();
-      s.add(fsQuad(this.sky[k]));
-      this.skyPass[k] = s;
-    }
-    this.ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-
-    this.space = new THREE.Scene();
-    this.cam = new THREE.PerspectiveCamera(55, 16 / 9, 0.05, 9000);
-    this.cabin = new THREE.Scene();
-    this.cabCam = new THREE.PerspectiveCamera(55, 16 / 9, 0.03, 30);
-
-    this.skyBlit = fsMaterial(SKY_BLIT, { tSky: { value: null }, uSz: { value: new THREE.Vector2() }, uCubic: { value: 0 }, uClamp: { value: 9 } });
-    this.space.add(fsQuad(this.skyBlit, -1000));
-    this.stars = makeStars(12000, this.galN);
-    this.space.add(this.stars);
-    this.dust = makeLineField(1500, { rMin: 0.8, rMax: 26, depth: 150, back: 14, seed: 4, gain: 0.8 });
-    this.space.add(this.dust);
-    this.warp = makeLineField(5200, { rMin: 2.2, rMax: 90, depth: 900, back: 60, seed: 9, warm: 0.28, gain: 3 });
-    this.warp.visible = false;
-    this.space.add(this.warp);
-
-    this.spaceBlit = fsMaterial(SPACE_BLIT, {
-      tSpace: { value: null }, tBlue: { value: this.tex.blue }, uVan: { value: new THREE.Vector2(0.5, 0.5) }, uAsp: { value: new THREE.Vector2(1, 1) },
-      uBlur: { value: 0 }, uClamp: { value: 9 }, uWob: { value: 0 }, uTime: { value: 0 },
-    });
-    this.cabin.add(fsQuad(this.spaceBlit, -1000));
-
-    this.post = new Post(r, this.tex);
-    this.zone = 'hole';
-    this.shipQ = new THREE.Quaternion();
-    this.skyQ = new THREE.Quaternion();   // marco del cielo respecto a la pista
-    this.skyCam = new THREE.Vector3(0, 2.4, 34);
-    this.look = { expo: 1, bloom: 0.09, streak: 0.05, shaft: 0.0, flash: 0, ca: 0.0016, blur: 0, red: 0, lightUv: new THREE.Vector2(0.5, 0.5) };
-    this.warpAmt = 0;
-    this.time = 0;
-    this.travel = 0;
-    this.skyScale = opts.skyScale ?? 1;
-    this.samples = opts.samples ?? 4;
-    this._m4 = new THREE.Matrix4();
-    this._q = new THREE.Quaternion();
-    this._v = new THREE.Vector3();
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: !!opts.keep }));
+    r.autoClear = false; r.toneMapping = THREE.NoToneMapping; r.outputColorSpace = THREE.LinearSRGBColorSpace; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.shadowMap.autoUpdate = false; r.setPixelRatio(1); this.cal = { ...CAL };
+    const gl = r.getContext(), dbg = gl.getExtension('WEBGL_debug_renderer_info'); this.gpu = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    this.tex = { noise: makeNoise2D(512), vol: makeNoise3D(64), blue: makeBlueNoise(64) }; LZ.uBlue.value = this.tex.blue; LZ.uNoise.value = this.tex.noise; LZ.uVol.value = this.tex.vol;
+    this.galN = new THREE.Vector3(0.36, 0.84, 0.40).normalize(); const galC = new THREE.Vector3(0.55, -0.1, -0.83); galC.addScaledVector(this.galN, -galC.dot(this.galN)).normalize();
+    this.tex.deep = bakeDeepSky(r, this.tex, { n: this.galN, c: galC, a: new THREE.Color(0.80, 0.84, 1.0), b: new THREE.Color(0.16, 0.24, 0.46), h: new THREE.Color(0.95, 0.22, 0.30) });
+    this.sky = makeSky(this.tex); this.skyPass = {}; for (const k in this.sky) { const s = new THREE.Scene(); s.add(fsQuad(this.sky[k])); this.skyPass[k] = s; }
+    this.ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); this.space = new THREE.Scene(); this.fx = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(55, 16 / 9, 0.06, 9000); this.cabin = new THREE.Scene(); this.cabCam = new THREE.PerspectiveCamera(55, 16 / 9, 0.03, 30);
+    this.skyBlit = fsMaterial(SKY_BLIT, { tSky: { value: null }, uSz: { value: new THREE.Vector2() }, uCubic: { value: 0 } }); this.space.add(fsQuad(this.skyBlit, -1000)); this.stars = makeStars(12000, this.galN); this.space.add(this.stars);
+    this.dust = makeLineField(1500, { rMin: 0.8, rMax: 26, depth: 150, back: 14, seed: 4, gain: 0.8 }); this.warp = makeLineField(5200, { rMin: 2.6, rMax: 90, depth: 900, back: 60, seed: 9, warm: 0.28, gain: 3 }); this.warp.visible = false; this.fx.add(this.dust, this.warp);
+    const D = (this.def = new Deferred(this.tex.blue, this.tex.vol)); this.spaceBlit = fsMaterial(SPACE_BLIT, { tSpace: { value: null }, tVol: { value: null }, tFx: { value: null }, uBlue: { value: this.tex.blue }, uVan: { value: new THREE.Vector2(0.5, 0.5) }, uBlur: { value: 0 }, uWob: { value: 0 }, uTime: { value: 0 }, uFrame: LZ.uFrame, ...D.lens }); this.lienzo = fsQuad(this.spaceBlit, -1000); this.cabin.add(this.lienzo); this.fuera = false;
+    this.comp = new Pass(COMP, { tMain: { value: null }, tAO: { value: null }, tAir: { value: null }, uAO: { value: 1 }, uAir: { value: 1 } }); this.post = new Post(r, this.tex);
+    this.cabTide = { uTide: { value: new THREE.Vector4(0, 0, -1, 0) }, uEyeW: { value: new THREE.Vector3() } }; this.pre = new Prepass(true); this.preC = new Prepass(true); for (const m of [this.preC.a, this.preC.b]) Object.assign(m.uniforms, this.cabTide);
+    this.zone = 'hole'; this.skyQ = new THREE.Quaternion(); this.shipQ = new THREE.Quaternion(); this.skyCam = new THREE.Vector3(0, 2.4, 34); this.look = { expo: 1, bloom: 0.09, streak: 0.05, shaft: 1, flash: 0, ca: 0.0016, blur: 0, red: 0, tid: new THREE.Vector4(0.5, 0.5, 0, 0) }; this.warpAmt = 0; this.time = 0; this.travel = 0; this.frame = 0; this.gas = { den: 0, col: new THREE.Color(1, 1, 1), g: 0.55, far: 80, clump: 1, fill: new THREE.Color(0, 0, 0), beam: 0 };
+    this._m4 = new THREE.Matrix4(); this._m3 = new THREE.Matrix3(); this._q = new THREE.Quaternion(); this._q2 = new THREE.Quaternion(); this._v = new THREE.Vector3(); this.pSky = new THREE.Quaternion(); this.pCam = new THREE.Quaternion(); this.reset = 1; this.wT = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); this.wT.needsUpdate = true; this.kT = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); this.kT.needsUpdate = true;
   }
 
-  resize(w, h, scale = 1) {
-    this.cssW = w; this.cssH = h;
-    const W = Math.max(320, Math.round(w * scale)), H = Math.max(180, Math.round(h * scale));
-    if (W === this.W && H === this.H) return;
-    this.W = W; this.H = H;
-    this.renderer.setSize(W, H, false);
-    for (const t of [this.rtSky, this.rtSpace, this.rtMain]) t && t.dispose();
-    this.rtSky = RT(W * this.skyScale, H * this.skyScale);
-    this.rtSpace = RT(W, H, { depthBuffer: true, samples: this.samples });
-    this.rtMain = RT(W, H, { depthBuffer: true, samples: this.samples });
-    this.rtMain.depthTexture = new THREE.DepthTexture(W, H, THREE.UnsignedIntType);
-    this.rtMain.depthTexture.format = THREE.DepthFormat; this.rtMain.depthTexture.minFilter = this.rtMain.depthTexture.magFilter = THREE.NearestFilter;
-    for (const t of this.rtAir || []) t.dispose();
-    this.rtAir = [RT(W >> 1, H >> 1), RT(W >> 1, H >> 1)];
-    this.post.resize(W, H);
-    this.cam.aspect = this.cabCam.aspect = w / h;
-    this.spaceBlit.uniforms.uAsp.value.set(w / h, 1);
-  }
-
-  setFov(f) {
-    // en pantallas estrechas se abre el campo para no perder los lados
-    const a = this.cam.aspect; if (a < 1.35) f = Math.min(100, (360 / Math.PI) * Math.atan((Math.tan((f * Math.PI) / 360) * 1.35) / a));
-    this.cam.fov = this.cabCam.fov = f;
-    this.cam.updateProjectionMatrix();
-    this.cabCam.updateProjectionMatrix();
-  }
+  resize(w, h, dpr = 1) { this.css = [w, h, dpr]; const W = Math.max(320, Math.round(w * dpr)), H = Math.max(180, Math.round(h * dpr)), s = this.cal.escala, a = Math.max(320, Math.round(W * s)), b = Math.max(180, Math.round(H * s)), sk = this.cal.cielo; if (W === this.W && H === this.H && a === this.w && sk === this.sk) return; this.W = W; this.H = H; this.w = a; this.h = b; this.sk = sk; this.renderer.setSize(W, H, false); for (const t of this.rts || []) { t.depthTexture && t.depthTexture.dispose(); t.dispose(); }
+    const dt = () => { const d = new THREE.DepthTexture(a, b, THREE.UnsignedIntType); d.minFilter = d.magFilter = THREE.NearestFilter; return d; }, N = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
+    this.rtSky = RT(a * sk, b * sk); this.rtPre = RT(a, b, { ...N, count: 2, depthBuffer: true }); this.rtPre.depthTexture = dt(); this.rtSpace = RT(a, b, { depthBuffer: true }); this.rtSpace.depthTexture = this.rtPre.depthTexture; this.rtFx = RT(a, b, { depthBuffer: true }); this.rtFx.depthTexture = this.rtPre.depthTexture; this.rtCab = RT(a, b, { ...N, count: 2, depthBuffer: true }); this.rtCab.depthTexture = dt(); this.rtMain = RT(a, b, { depthBuffer: true }); this.rtMain.depthTexture = dt();
+    const x = a >> 1, y = b >> 1; this.rtAO = [RT(x, y), RT(x, y)]; this.rtAOc = [RT(x, y), RT(x, y)]; this.rtVol = [RT(x, y), RT(x, y)]; this.rtAir = [RT(x, y), RT(x, y)]; this.rtVel = RT(a, b, N); this.rtComp = RT(a, b); this.rtHis = [RT(W, H), RT(W, H)]; this.rtA = RT(W, H); this.rtB = RT(W, H); this.rtT = [RT(a >> 2, b >> 2, N), RT(a >> 4, b >> 4, N), RT(a >> 4, b >> 4, N)];
+    this.rts = [this.rtSky, this.rtPre, this.rtSpace, this.rtFx, this.rtCab, this.rtMain, ...this.rtAO, ...this.rtAOc, ...this.rtVol, ...this.rtAir, this.rtVel, this.rtComp, ...this.rtHis, this.rtA, this.rtB, ...this.rtT]; this.post.resize(W, H); this.cam.aspect = this.cabCam.aspect = w / h; this.def.lens.uAsp.value.set(w / h, 1); this.reset = 1; }
+  setFov(f) { const a = this.cam.aspect; if (a < 1.35) f = Math.min(100, (360 / Math.PI) * Math.atan((Math.tan((f * Math.PI) / 360) * 1.35) / a)); this.cam.fov = this.cabCam.fov = f; this.cam.updateProjectionMatrix(); this.cabCam.updateProjectionMatrix(); }
 
   render(out = null) {
-    const r = this.renderer, cam = this.cam;
-    cam.updateMatrixWorld();
-    const ty = Math.tan((cam.fov * Math.PI) / 360), tx = ty * cam.aspect;
-    const mat = this.sky[this.zone];
-    const u = mat.uniforms;
-    // camara -> cielo
-    this._q.copy(this.skyQ).invert().multiply(cam.quaternion);
-    this._m4.makeRotationFromQuaternion(this._q);
-    u.uRot.value.setFromMatrix4(this._m4);
-    u.uTan.value.set(tx, ty);
-    u.uPix.value = (2 * ty) / this.rtSky.height;
-    u.uCam.value.copy(this.skyCam);
-    u.uTime.value = this.time;
-    if (this.zone === 'tunnel') { u.uFlow.value = this.travel * 0.05; u.uWarp.value = this.warpAmt; }
-
-    // estrellas
-    const s = this.stars.material.uniforms;
-    s.uToCam.value.setFromMatrix4(this._m4).transpose();
-    s.uProj.value.set(1 / tx, 1 / ty);
-    s.uRes.value.set(this.W, this.H);
-    s.uPx.value = Math.max(0.85, this.H / 1080);
-    if (this.zone === 'hole') {
-      const R = this.skyCam.length();
-      s.uHole.value.set(-this.skyCam.x / R, -this.skyCam.y / R, -this.skyCam.z / R, Math.sqrt(2 / R));
-    } else s.uHole.value.w = 0;
-    s.uTravel.value.set(0, 0, -1).applyQuaternion(this._q.copy(this.skyQ).invert());
-    for (const l of [this.dust, this.warp]) {
-      l.material.uniforms.uRes.value.set(this.W, this.H);
-      l.material.uniforms.uPx.value = Math.max(0.85, this.H / 1080);
-      l.material.uniforms.uTravel.value = this.travel;
-    }
-
-    if (this.cab) {
-      this.cab.light.updateEnv(this.shipQ);
-      u.uRot.value.setFromMatrix4(this._m4.makeRotationFromQuaternion(this._q.copy(this.skyQ).invert().multiply(cam.quaternion)));
-      u.uTan.value.set(tx, ty); u.uPix.value = (2 * ty) / this.rtSky.height;
-    }
-    r.setRenderTarget(this.rtSky);
-    r.render(this.skyPass[this.zone], this.ortho);
-
-    this.skyBlit.uniforms.tSky.value = this.rtSky.texture;
-    this.skyBlit.uniforms.uSz.value.set(this.rtSky.width, this.rtSky.height);
-    this.skyBlit.uniforms.uCubic.value = this.skyScale < 0.99 ? 1 : 0;
-    r.setRenderTarget(this.rtSpace);
-    r.clear(true, true, false);
-    r.shadowMap.needsUpdate = true;
-    r.render(this.space, cam);
-
-    // punto de fuga del avance en pantalla
-    const L = this.look, sb = this.spaceBlit.uniforms;
-    this._v.set(0, 0, -1).applyQuaternion(this._q.copy(cam.quaternion).invert());
-    const vz = Math.min(this._v.z, -0.12);
-    sb.uVan.value.set(0.5 + (0.5 * this._v.x) / -vz / tx, 0.5 + (0.5 * this._v.y) / -vz / ty);
-    sb.tSpace.value = this.rtSpace.texture;
-    sb.uBlur.value = L.blur; sb.uWob.value = L.wob || 0; sb.uTime.value = this.time; sb.uClamp.value = this.post.clamp;
-    r.setRenderTarget(this.rtMain);
-    r.clear(true, true, false);
-    r.shadowMap.needsUpdate = true;
-    r.render(this.cabin, this.cabCam);
-    if (this.cab) this.air(tx, ty);
-
-    this.post.render(this.rtMain, this.rtSpace, this.rtSky, out, { ...L, seed: (this.time * 7.13) % 1 });
+    const r = this.renderer, cam = this.cam, cc = this.cabCam, C = this.cal, L = this.look, D = this.def, w = this.w, h = this.h; this.frame++; LZ.uFrame.value = this.frame % 64; LZ.uInv.value.set(1 / w, 1 / h); cam.updateProjectionMatrix(); cc.updateProjectionMatrix(); cam.updateMatrixWorld(); cc.updateMatrixWorld(); this.space.updateMatrixWorld(); const ty = Math.tan((cam.fov * Math.PI) / 360), tx = ty * cam.aspect;
+    const ji = (this.frame % 16) + 1, jx = C.taa ? halton(ji, 2) - 0.5 : 0, jy = C.taa ? halton(ji, 3) - 0.5 : 0, un = this._u || (this._u = new THREE.Matrix4()), uc = this._uc || (this._uc = new THREE.Matrix4()); un.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); uc.multiplyMatrices(cc.projectionMatrix, cc.matrixWorldInverse); for (const c of [cam, cc]) { c.projectionMatrix.elements[8] -= (2 * jx) / w; c.projectionMatrix.elements[9] -= (2 * jy) / h; c.projectionMatrixInverse.copy(c.projectionMatrix).invert(); }
+    // ---- cielo
+    const u = this.sky[this.zone].uniforms, q = this._q; if (this.cab) this.cab.light.updateEnv(this.shipQ); q.copy(this.skyQ).invert().multiply(cam.quaternion); this._m4.makeRotationFromQuaternion(q); u.uRot.value.setFromMatrix4(this._m4); u.uTan.value.set(tx, ty); u.uJ.value.set((2 * jx) / w, (2 * jy) / h); u.uPix.value = (2 * ty) / this.rtSky.height; u.uCam.value.copy(this.skyCam); u.uTime.value = this.time; if (this.zone === 'tunnel') { u.uFlow.value = this.travel * 0.05; u.uWarp.value = this.warpAmt; }
+    const s = this.stars.material.uniforms; s.uToCam.value.setFromMatrix4(this._m4).transpose(); s.uProj.value.set(1 / tx, 1 / ty); s.uRes.value.set(w, h); s.uJ.value.set((2 * jx) / w, (2 * jy) / h); s.uPx.value = Math.max(0.85, h / 1080); if (this.zone === 'hole') { const R = this.skyCam.length(); s.uHole.value.set(-this.skyCam.x / R, -this.skyCam.y / R, -this.skyCam.z / R, Math.sqrt(2 / R)); } else s.uHole.value.w = 0; s.uTravel.value.set(0, 0, -1).applyQuaternion(this._q2.copy(this.skyQ).invert());
+    for (const l of [this.dust, this.warp, ...(this.lines || [])]) { const v = l.material.uniforms; v.uRes.value.set(w, h); if (v.uPx) v.uPx.value = Math.max(0.85, h / 1080); if (v.uTravel) v.uTravel.value = this.travel; }
+    r.setRenderTarget(this.rtSky); r.render(this.skyPass[this.zone], this.ortho);
+    // ---- exterior
+    this.pre.render(r, this.space, cam, this.rtPre, un); const P0 = this.rtPre.textures[0], P1 = this.rtPre.textures[1]; if (C.ao) { const a = D.ao.u; a.tP.value = P0; a.tN.value = P1; a.uTan.value.set(tx, ty); a.uPx.value.set(2 / w, 2 / h); a.uV.value.setFromMatrix4(cam.matrixWorldInverse); a.uR.value = 0.42; a.uK.value = 1.7; D.ao.render(r, this.rtAO[0]); this.blurAO(this.rtAO); LZ.tSSAO.value = this.rtAO[0].texture; LZ.uSSAO.value = 1; } else { LZ.tSSAO.value = this.wT; LZ.uSSAO.value = 0; }
+    const sun = this.sun; if (sun) { r.shadowMap.needsUpdate = true; if (sun.shadow.map) LZ.tShadow.value = sun.shadow.map.texture; LZ.uShT.value = 1 / sun.shadow.mapSize.x; }
+    this.skyBlit.uniforms.tSky.value = this.rtSky.texture; this.skyBlit.uniforms.uSz.value.set(this.rtSky.width, this.rtSky.height); this.skyBlit.uniforms.uCubic.value = this.sk < 0.99 ? 1 : 0; r.setRenderTarget(this.rtSpace); r.setClearColor(0, 1); r.clear(true, false, false); if (sun && !sun.shadow.map) { LZ.uShOn.value = 0; r.render(this.space, cam); LZ.tShadow.value = sun.shadow.map.texture; r.shadowMap.needsUpdate = true; r.setRenderTarget(this.rtSpace); r.clear(true, false, false); } if (sun) { sun.updateMatrixWorld(); sun.target.updateMatrixWorld(); sun.shadow.updateMatrices(sun); LZ.uShM.value.copy(sun.shadow.matrix); LZ.uShOn.value = 1; } r.render(this.space, cam);
+    r.setRenderTarget(this.rtFx); r.setClearColor(0, 0); r.clear(true, false, false); r.render(this.fx, cam);
+    // ---- niebla con sombra
+    const G = this.gas, vb = this.spaceBlit.uniforms; if (C.niebla && (G.den > 0 || G.rio > 0)) { const v = D.vol.u; v.tP.value = P0; v.uCam.value.setFromMatrix4(cam.matrixWorld); v.uTan.value.set(tx, ty); v.uEye.value.copy(cam.position); v.uGas.value.copy(G.col); v.uOff.value.set(0, 0, -(this.travel % 100000)); v.uDen.value = G.den; v.uG.value = G.g; v.uFar.value = G.far; v.uClump.value = G.clump; v.uFill.value.copy(G.fill); v.uRio.value.set(G.rio || 0, G.rioS || 0, 5.8, 0); if (G.rioC) v.uRioC.value.copy(G.rioC); if (G.beamP) { v.uBeam.value.set(G.beamP.x, G.beamP.y, G.beamP.z, G.beam); v.uBeamD.value.copy(G.beamD); } else v.uBeam.value.w = 0; D.vol.render(r, this.rtVol[0]); const b = D.volb.u; b.tP.value = P0; b.tS.value = this.rtVol[0].texture; b.uD.value.set(2 / w, 0); D.volb.render(r, this.rtVol[1]); b.tS.value = this.rtVol[1].texture; b.uD.value.set(0, 2 / h); D.volb.render(r, this.rtVol[0]); vb.tVol.value = this.rtVol[0].texture; } else vb.tVol.value = this.kT;
+    // ---- cabina
+    const v = this._v.set(0, 0, -1).applyQuaternion(q.copy(cam.quaternion).invert()), vz = Math.min(v.z, -0.12); vb.uVan.value.set(0.5 + (0.5 * v.x) / -vz / tx, 0.5 + (0.5 * v.y) / -vz / ty); vb.tSpace.value = this.rtSpace.texture; vb.tFx.value = this.rtFx.texture; vb.uBlur.value = L.blur; vb.uWob.value = L.wob || 0; vb.uTime.value = this.time; this.preC.render(r, this.cabin, cc, this.rtCab, uc);
+    const inC = this.cab && !this.fuera; r.shadowMap.needsUpdate = !!inC; r.setRenderTarget(this.rtMain); r.setClearColor(0, 0); r.clear(true, true, false); r.render(this.cabin, cc); const cm = this.comp.u; cm.tMain.value = this.rtMain.texture; if (inC) { this.air(tx, ty); cm.tAir.value = this.rtAir[0].texture; cm.uAir.value = L.shaft ?? 1; } else { cm.tAir.value = this.kT; cm.uAir.value = 0; } if (inC && C.ao) { const a = D.ao.u; a.tP.value = this.rtCab.textures[0]; a.tN.value = this.rtCab.textures[1]; a.uV.value.setFromMatrix4(cc.matrixWorldInverse); a.uR.value = 0.13; a.uK.value = 1.55; D.ao.render(r, this.rtAOc[0]); this.blurAO(this.rtAOc); cm.tAO.value = this.rtAOc[0].texture; cm.uAO.value = 0.85; } else { cm.tAO.value = this.wT; cm.uAO.value = 0; } this.comp.render(r, this.rtComp);
+    // ---- velocidad de cada pixel
+    const e = D.vel.u; e.tC.value = this.rtCab.textures[0]; e.tP.value = P0; e.uTan.value.set(tx, ty); q.copy(this.pCam).invert().multiply(this.pSky).multiply(this._q2.copy(this.skyQ).invert()).multiply(cam.quaternion); if (this.reset) q.identity(); e.uSkyR.value.setFromMatrix4(this._m4.makeRotationFromQuaternion(q)); D.vel.render(r, this.rtVel); this.pSky.copy(this.skyQ); this.pCam.copy(cam.quaternion);
+    // ---- antialias temporal
+    let img; if (C.taa) { const t = D.taa.u, i = this.frame & 1; t.tCur.value = this.rtComp.texture; t.tVel.value = this.rtVel.texture; t.tHis.value = this.rtHis[1 - i].texture; t.tFx.value = this.rtFx.texture; t.uIn.value.set(w, h); t.uOut.value.set(this.W, this.H); t.uJit.value.set(jx, jy); t.uReset.value = this.reset ? 1 : 0; D.taa.render(r, this.rtHis[i]); img = this.rtHis[i]; } else img = this.rtComp; this.reset = 0;
+    // ---- motion blur y enfoque
+    if (C.mb > 0.01 && !this.still) { const t = D.tile.u; t.tV.value = this.rtVel.texture; t.uPx.value.set(1 / w, 1 / h); D.tile.render(r, this.rtT[0]); t.tV.value = this.rtT[0].texture; t.uPx.value.set(4 / w, 4 / h); D.tile.render(r, this.rtT[1]); const nb = D.neigh.u; nb.tV.value = this.rtT[1].texture; nb.uPx.value.set(16 / w, 16 / h); D.neigh.render(r, this.rtT[2]); const m = D.mb.u; m.tS.value = img.texture; m.tV.value = this.rtVel.texture; m.tT.value = this.rtT[2].texture; m.uRes.value.set(this.W, this.H); m.uK.value = C.mb * (this.mbK ?? 1); m.uMaxPx.value = 0.045 * this.H; D.mb.render(r, this.rtA); img = this.rtA; }
+    if (C.dof > 0.01 && (L.dof ?? 1) > 0) { const d = D.dof.u; d.tS.value = img.texture; d.tV.value = this.rtVel.texture; d.uRes.value.set(this.W, this.H); d.uAp.value = ((1.9 * this.H) / 1080) * C.dof * (L.dof ?? 1); d.uFoc.value = L.foc ?? 1e4; d.uMax.value = (8 * this.H) / 1080; D.dof.render(r, this.rtB); img = this.rtB; }
+    this.post.render(img, out, { ...L, bloom: L.bloom * C.brillo, streak: L.streak * C.brillo, grain: C.grano, sharp: C.taa ? C.nitidez : 0, fxaa: !C.taa, ca: L.ca * C.aberr, time: this.time, seed: (this.time * 7.13) % 1 });
   }
-
+  blurAO(p) { const b = this.def.aob, r = this.renderer; b.u.tS.value = p[0].texture; b.u.uD.value.set(2 / this.w, 0); b.render(r, p[1]); b.u.tS.value = p[1].texture; b.u.uD.value.set(0, 2 / this.h); b.render(r, p[0]); }
   // haces de luz en el aire de la cabina
-  air(tx, ty) {
-    const L = this.cab.light, a = L.air.u, b = L.blur.u, sun = this.cab.sun, r = this.renderer; if (!sun.shadow.map) return;
-    a.tDepth.value = this.rtMain.depthTexture; a.tShadow.value = sun.shadow.map.texture; a.uShadow.value.copy(sun.shadow.matrix);
-    this.cabCam.updateMatrixWorld(); a.uCam.value.setFromMatrix4(this.cabCam.matrixWorld); a.uPos.value.copy(this.cabCam.position); a.uTan.value.set(tx, ty); a.uNear.value = this.cabCam.near; a.uFar.value = this.cabCam.far;
-    a.uL.value.copy(sun.position).normalize(); a.uCol.value.copy(sun.color); a.uTime.value = this.time; a.uSeed.value = (this.time * 9.7) % 1;
-    L.air.render(r, this.rtAir[0]);
-    b.tDepth.value = this.rtMain.depthTexture;
-    b.tSrc.value = this.rtAir[0].texture; b.uD.value.set(1.6 / this.rtAir[0].width, 0); L.blur.render(r, this.rtAir[1]);
-    b.tSrc.value = this.rtAir[1].texture; b.uD.value.set(0, 1.6 / this.rtAir[0].height); L.blur.render(r, this.rtAir[0]);
-    this.look.airTex = this.rtAir[0].texture;
-  }
+  air(tx, ty) { const L = this.cab.light, a = L.air.u, b = L.blur.u, sun = this.cab.sun, r = this.renderer; if (!sun.shadow.map) return; const D = this.rtMain.depthTexture; a.tDepth.value = D; a.tShadow.value = sun.shadow.map.texture; a.uShadow.value.copy(sun.shadow.matrix); a.uCam.value.setFromMatrix4(this.cabCam.matrixWorld); a.uPos.value.copy(this.cabCam.position); a.uTan.value.set(tx, ty); a.uNear.value = this.cabCam.near; a.uFar.value = this.cabCam.far; a.uL.value.copy(sun.position).normalize(); a.uCol.value.copy(sun.color); a.uTime.value = this.time; a.uSeed.value = (this.frame * 0.618) % 1; L.air.render(r, this.rtAir[0]); b.tDepth.value = D; b.tSrc.value = this.rtAir[0].texture; b.uD.value.set(1.6 / this.rtAir[0].width, 0); L.blur.render(r, this.rtAir[1]); b.tSrc.value = this.rtAir[1].texture; b.uD.value.set(0, 1.6 / this.rtAir[0].height); L.blur.render(r, this.rtAir[0]); }
 }
 export { Pass };

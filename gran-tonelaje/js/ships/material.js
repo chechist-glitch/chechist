@@ -15,13 +15,17 @@ in mat4 instanceMatrix;
 #endif
 uniform mat4 modelMatrix, viewMatrix, projectionMatrix; uniform float uTime;
 ${TIDE}
-out vec3 vP, vW, vN, vO; flat out vec4 vI; out vec4 vB; out vec3 vG;
+out vec3 vP, vW, vN, vO; flat out vec4 vI; out vec4 vB; out vec3 vG; invariant gl_Position;
 void main(){
   mat4 M = modelMatrix;
   #ifdef INST
     M = modelMatrix*instanceMatrix;
   #endif
-  vP = position; vO = normal.xyz; mat3 R = mat3(M); vN = normalize(R*normal.xyz); vI = aInfo; vec4 w = M*vec4(position,1.0); w.xyz = tide(w.xyz,uTime); vW = w.xyz;
+  vP = position;
+  #ifdef INST
+    vP += vec3(float(gl_InstanceID%37)*0.05,float(gl_InstanceID%23)*0.0545,float(gl_InstanceID)*0.25);
+  #endif
+  vO = normal.xyz; mat3 R = mat3(M); vN = normalize(R*normal.xyz); vI = aInfo; vec4 w = M*vec4(position,1.0); w.xyz = tide(w.xyz,uTime); vW = w.xyz;
   #ifdef BAKE
     ivec2 s = textureSize(tBake,0); vec4 b = texelFetch(tBake, ivec2(gl_VertexID%s.x, gl_VertexID/s.x), 0); vB = vec4(normalize(R*(b.xyz*2.0-1.0)+vN*0.001), b.w); vG = aGlow.rgb*aGlow.rgb*8.0*(aGlow.a*4.0+0.0);
   #else
@@ -33,7 +37,7 @@ void main(){
 const FRAG = /* glsl */ `
 precision highp float; precision highp int; precision highp sampler3D;
 in vec3 vP, vW, vN, vO; flat in vec4 vI; in vec4 vB; in vec3 vG; out vec4 o;
-uniform vec3 cameraPosition; uniform sampler2D uPA, uPB, uMA, uMB; uniform mat4 modelMatrix; uniform vec3 uPal[10]; uniform float uHeat, uEngZ, uDirt; uniform vec3 uEngC; uniform vec4 uHit[12]; uniform float uHitR[12]; uniform vec2 uCell;
+uniform vec3 cameraPosition; uniform sampler2D uPA, uPB, uMA, uMB; uniform mat4 modelMatrix; uniform vec3 uPal[10]; uniform float uHeat, uEngZ, uDirt, uVida; uniform vec3 uEngC; uniform vec4 uHit[12]; uniform float uHitR[12]; uniform vec2 uCell;
 #ifdef DBG
 uniform int uDbg;
 #endif
@@ -83,7 +87,7 @@ void main(){
   for(int i=0;i<12;i++){ float a = uHit[i].w; if(a<=0.0) continue; vec3 d = vP-uHit[i].xyz; float r = length(d)/uHitR[i]; if(r>1.6) continue; float nz = texture(uNoise,uv*1.9+float(i)*0.37).g*0.55+texture(uNoise,uv*6.0).r*0.35; float q = r+(nz-0.45)*0.8; float bl = smoothstep(1.25,0.35,q); alb *= 1.0-0.93*bl; mt *= 1.0-bl; ro = mix(ro,0.95,bl); float hot = smoothstep(0.75,0.05,q+0.55*(1.0-a)); float crk = pow(texture(uNoise,uv*4.5+0.2).g,3.0); em += mix(vec3(1.0,0.16,0.02),vec3(1.0,0.62,0.22),hot)*hot*(0.35+2.2*crk)*a*a*13.0; cav *= 1.0-0.5*bl; }
   mat3 R = mat3(modelMatrix); vec3 N = normalize(vN+R*(n-N0)); vec3 V = normalize(cameraPosition-vW);
   vec3 c = iluminar(vW,N,V,alb,ro,mt,ao,normalize(vB.xyz),cav);
-  c += vG*alb*(0.35+0.65*cav); // luces fijas de la propia nave, horneadas
+  c += vG*alb*(0.35+0.65*cav)*uVida; // luces fijas de la propia nave, horneadas
   float ez = smoothstep(uEngZ-4.0,uEngZ,vP.z); c += alb*uEngC*ez*ez*max(n.z*0.75+0.25,0.0)*ao;
   if(uWarp>0.001){ float a = atan(vW.y,vW.x)*0.95493; float f1 = texture(uNoise,vec2(vW.z*0.010-uFlow*0.9,a*0.50)).g, f2 = texture(uNoise,vec2(vW.z*0.031-uFlow*2.1,a*1.7+0.3)).r; float pul = pow(clamp(f1*0.8+f2*0.5-0.46,0.0,1.0),2.4)*13.0; vec3 wc = mix(vec3(0.62,0.80,1.15),vec3(1.15,0.78,0.48),f2); vec3 Rr = reflect(-V,N); float st = pow(texture(uNoise,vec2(atan(Rr.y,Rr.x)*1.9,Rr.z*0.06-uFlow*1.6)).g,5.0); c += (alb*wc*pul*(0.12+0.88*pow(max(-N.z*0.8+N.y*0.35,0.0),1.2))+wc*st*(0.15+pul)*(1.0-ro))*uWarp*ao*cav; }
   o = vec4(c+em,1.0);
@@ -93,7 +97,7 @@ void main(){
 }`;
 
 export function shipMaterial(pal, o = {}) {
-  const u = { ...LZ, ...TX, uPal: { value: pal.map((c) => new THREE.Color(...c)) }, tBake: { value: o.bake || null }, uHeat: { value: 0.7 }, uEngZ: { value: 999 }, uEngC: { value: new THREE.Color(0, 0, 0) }, uDirt: { value: o.dirt ?? 1 }, uHit: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, 0, 0, 0)) }, uHitR: { value: new Float32Array(12).fill(1) }, uCell: { value: new THREE.Vector2() } };
+  const u = { ...LZ, ...TX, uPal: { value: pal.map((c) => new THREE.Color(...c)) }, tBake: { value: o.bake || null }, uHeat: { value: 0.7 }, uEngZ: { value: 999 }, uEngC: { value: new THREE.Color(0, 0, 0) }, uDirt: { value: o.dirt ?? 1 }, uVida: { value: 1 }, uHit: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, 0, 0, 0)) }, uHitR: { value: new Float32Array(12).fill(1) }, uCell: { value: new THREE.Vector2() } };
   return new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: FRAG, uniforms: u, defines: { ...(o.bake ? { BAKE: 1 } : {}), ...(o.inst ? { INST: 1 } : {}) } });
 }
 
@@ -101,6 +105,6 @@ export function shipMaterial(pal, o = {}) {
 const RGB = 'const vec3 LC[8] = vec3[8](vec3(1.0,0.60,0.28),vec3(0.62,0.80,1.0),vec3(1.0,0.36,0.05),vec3(1.0,0.05,0.02),vec3(0.10,1.0,0.32),vec3(0.16,0.46,1.0),vec3(1.0,0.90,0.76),vec3(1.0,0.26,0.04));';
 export function glowMat() {
   return new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, side: THREE.DoubleSide, uniforms: { ...LZ, uGain: { value: 1 } },
-    vertexShader: `precision highp float; in vec3 position; in vec4 aInfo; uniform mat4 modelMatrix, viewMatrix, projectionMatrix; uniform float uTime; ${TIDE} ${RGB} out vec3 vC; void main(){ int k = int(aInfo.x)&15; float t = aInfo.y/255.0; float f = aInfo.z>1.0 ? step(0.25,fract(sin(floor(uTime*9.0+position.z*7.0)*91.7)*437.5)) : 1.0; vC = LC[k]*t*t*20.0*f; vec4 w = modelMatrix*vec4(position,1.0); w.xyz = tide(w.xyz,uTime); gl_Position = projectionMatrix*viewMatrix*w; }`,
-    fragmentShader: 'precision highp float; in vec3 vC; out vec4 o; uniform float uGain; void main(){ o = vec4(vC*uGain,1.0); }' });
+    vertexShader: `precision highp float; in vec3 position; in vec4 aInfo; uniform mat4 modelMatrix, viewMatrix, projectionMatrix; uniform float uTime; uniform vec3 cameraPosition; ${TIDE} ${RGB} out vec3 vC; out vec3 vQ; void main(){ int k = int(aInfo.x)&15; float t = aInfo.y/255.0; float f = aInfo.z>1.0 ? step(0.25,fract(sin(floor(uTime*9.0+position.z*7.0)*91.7)*437.5)) : 1.0; vC = LC[k]*t*t*20.0*f; vec4 w = modelMatrix*vec4(position,1.0); w.xyz = tide(w.xyz,uTime); vQ = w.xyz-cameraPosition; gl_Position = projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: 'precision highp float; in vec3 vC, vQ; out vec4 o; uniform float uGain; void main(){ o = vec4(vC*uGain*mix(0.05,1.0,smoothstep(0.7,4.5,length(vQ))),1.0); }' });
 }

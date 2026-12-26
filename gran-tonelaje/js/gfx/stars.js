@@ -51,7 +51,7 @@ export function makeStars(count, galN) {
     glslVersion: THREE.GLSL3,
     uniforms: {
       uToCam: { value: new THREE.Matrix3() },
-      uProj: { value: new THREE.Vector2(1, 1) },
+      uProj: { value: new THREE.Vector2(1, 1) }, uJ: { value: new THREE.Vector2(0, 0) },
       uRes: { value: new THREE.Vector2(1, 1) },
       uHole: { value: new THREE.Vector4(0, 0, -1, 0) },
       uTravel: { value: new THREE.Vector3(0, 0, -1) },
@@ -62,7 +62,7 @@ export function makeStars(count, galN) {
     vertexShader: /* glsl */ `
       precision highp float;
       in vec3 position; in vec3 iDir; in vec4 iCol;
-      uniform mat3 uToCam; uniform vec2 uProj, uRes; uniform vec4 uHole; uniform vec3 uTravel;
+      uniform mat3 uToCam; uniform vec2 uProj, uRes, uJ; uniform vec4 uHole; uniform vec3 uTravel;
       uniform float uStretch, uGain, uPx;
       out vec2 vP; out float vL; out vec3 vC; out float vS;
       void main(){
@@ -88,11 +88,11 @@ export function makeStars(count, galN) {
         vec2 p = mix(sa,sb,position.y) + n*position.x*h + t*(position.y*2.0-1.0)*h;
         vP = vec2(position.x*h, position.y>0.5 ? L+h : -h); vL = L; vS = s;
         vC = 2.0*iCol.rgb*uGain*boost*(1.0+uStretch*2.5)/(1.0+L*0.10/s);
-        gl_Position = vec4(p/(uRes*0.5), 1.0, 1.0);
+        gl_Position = vec4(p/(uRes*0.5)+uJ, 1.0, 1.0);
       }`,
     fragmentShader: FRAG,
     side: THREE.DoubleSide,
-    depthTest: false,
+    depthTest: true,
     depthWrite: false,
     transparent: true,
     blending: THREE.CustomBlending,

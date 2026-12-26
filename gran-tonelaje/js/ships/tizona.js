@@ -41,7 +41,7 @@ export function buildTizona(seed = 47) {
   for (const s of [-1, 1]) { k.radiator({ c: V(s * 2.32, 0.95, 9.9), u: s > 0 ? NZ : Z, v: Y, n: V(s, 0, 0) }, 2.2, 1.5, 30, 0.58); H.c = BIG; H.box(s * 2.24, 0.95, 9.9, 0.12, 1.6, 2.3, I(M.CHAPA, 1, 0.45), 0.03); H.c = MED; for (let i = 0; i < 2; i++) k.vessel(V(s * (0.6 + i * 0.75), 0.48, 9.7), V(s * (0.6 + i * 0.75), 0.48, 11.6), 0.34, 22, [1, 5][i], 5); }
   // motores
   k.block(0, -1.05, 12.55, 5.6, 2.8, 1.3, { paint: 1, alt: [1, 2, 9], max: 0.55, t: 0.06, gd: 0.4 }); k.greebles({ c: V(0, -1.05, 13.21), u: X, v: Y, n: Z, w: 5.2, h: 2.5 }, 300, 1.7, 0.3); for (const s of [-1, 1]) { k.nozzle(V(s * 1.05, -0.45, 13.4), 0.80, 1.4, 1); k.nozzle(V(s * 1.05, -1.80, 13.35), 0.52, 0.95, 1); k.nozzle(V(s * 2.25, -1.15, 13.3), 0.44, 0.85, 1); }
-  k.info = { name: 'TIZONA', pal: PAL_TIZONA, bridge: V(0, k.bridgeY + 0.06, -3.15), engZ: 13.1, bow: [V(1.6, -0.55, -13.6), V(-1.6, -0.55, -13.6), V(1.0, -0.9, -16), V(-1.0, -0.9, -16), V(2.3, -1.0, -12), V(-2.3, -1.0, -12)], ext: V(3.8, 3.6, 16), plume: 0x6ab0ff, half: 3.6, dirt: 0.75 };
+  k.info = { name: 'TIZONA', pal: PAL_TIZONA, bridge: V(0, 2.05, -4.45), engZ: 13.1, bow: [V(1.6, -0.55, -13.6), V(-1.6, -0.55, -13.6), V(1.0, -0.9, -16), V(-1.0, -0.9, -16), V(2.3, -1.0, -12), V(-2.3, -1.0, -12)], ext: V(3.8, 3.6, 16), plume: 0x6ab0ff, half: 3.6, dirt: 0.75 };
   return k;
 }
 void face; void NY; void SMALL;

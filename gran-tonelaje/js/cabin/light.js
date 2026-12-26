@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { SILL, FLARE, yHead } from './model.js';
 import { Pass } from '../gfx/pass.js';
-import { shared } from '../world/hullmat.js';
+import { LZ } from '../gfx/luz.js';
 
 // Caras acristaladas: normal hacia fuera, distancia, antepecho; centro y semilargo
 export const FACETS = [0, 1, 2, 3, 4].map((i) => {
@@ -61,7 +61,7 @@ void main(){
     float m = textureLod(uVol, p*0.9+vec3(uTime*0.01,uTime*0.006,0.0), 0.0).g; 
     s += lit*(0.70+0.6*m);
   }
-  float c = dot(normalize(rd),uL); float g = 0.60; float ph = (1.0-g*g)/pow(1.0+g*g-2.0*g*c,1.5)*0.011+0.006;
+  float c = dot(normalize(rd),uL); float g = 0.60; float ph = (1.0-g*g)/pow(1.0+g*g-2.0*g*c,1.5)*0.0024+0.0011;
   o = vec4(uCol*s*dz*len*ph,1.0);
 }`;
 const BLUR = /* glsl */ `
@@ -87,11 +87,11 @@ export class CabinLight {
   updateEnv(shipQ) {
     const e = this.e, r = e.renderer, u = e.sky[e.zone].uniforms;
     this.q.copy(e.skyQ).invert().multiply(shipQ); this.m4.makeRotationFromQuaternion(this.q); this.m3.setFromMatrix4(this.m4);
-    u.uTan.value.set(1, 1); u.uPix.value = 2 / 64; u.uCam.value.copy(e.skyCam); u.uTime.value = e.time; u.uEnv.value = 1;
+    u.uTan.value.set(1, 1); u.uJ.value.set(0, 0); u.uPix.value = 2 / 64; u.uCam.value.copy(e.skyCam); u.uTime.value = e.time; u.uEnv.value = 1;
     if (e.zone === 'tunnel') { u.uFlow.value = e.travel * 0.05; u.uWarp.value = e.warpAmt; }
     for (let f = 0; f < 6; f++) { u.uRot.value.multiplyMatrices(this.m3, this.faces[f]); r.setRenderTarget(this.env, f); r.render(e.skyPass[e.zone], e.ortho); }
     u.uEnv.value = 0;
-    shared.uEnvC.value = this.env.texture; shared.uEnvK.value = this.envK ?? 0.8; shared.uEnvM.value.setFromMatrix4(this.m4.makeRotationFromQuaternion(this.q.copy(shipQ).invert()));
+    LZ.uEnv.value = this.env.texture; LZ.uEnvK.value = this.envK ?? 0.8; LZ.uEnvM.value.setFromMatrix4(this.m4.makeRotationFromQuaternion(this.q.copy(shipQ).invert()));
     this.portal.render(r, this.port);
   }
 }
