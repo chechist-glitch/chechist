@@ -1,14 +1,5 @@
 {
-  "_sobre": {
-    "origen": "Juego web Gran Tonelaje, version 2 (js/game.js, rivals.js, weapons.js, naves.js, world/road.js, world/rocks.js, world/decor.js).",
-    "escala": "1 u = 100 metros = 10 000 unidades de Unreal (cm). Es correcto: el marcador muestra v / 10 en km/s y las naves miden unas 30 u.",
-    "ejes": "Web: X derecha, Y arriba, -Z delante. A Unreal: (x, y, z) -> (-z, x, y).",
-    "fraccion": "Escudo, casco y energia van de 0 a 1. Un daño de 0.24 quita el 24 % de la barra.",
-    "suavizado": "Donde pone unidad 1/s y nota \"suavizado\": x += (objetivo - x) * (1 - exp(-k * dt)).",
-    "rango": "Un valor [a, b] se sortea entre a y b cada vez.",
-    "equilibrio": "Ajustado solo con piloto automatico, que apunta sin fallar: en las 8 carreras medidas gana y destruye a los tres rivales. Nadie lo ha jugado para afinarlo.",
-    "comprobado": "Cada numero se ha buscado en su linea de codigo al generar este archivo. Los que ponen \"calculado\" o \"medido\" en la nota no salen literales del codigo."
-  },
+  "_sobre": {"origen": "Juego web Gran Tonelaje, version 2 (js/game.js, rivals.js, weapons.js, naves.js, world/road.js, world/rocks.js, world/decor.js).", "escala": "1 u = 100 metros = 10 000 unidades de Unreal (cm). Es correcto: el marcador muestra v / 10 en km/s y las naves miden unas 30 u.", "ejes": "Web: X derecha, Y arriba, -Z delante. A Unreal: (x, y, z) -> (-z, x, y).", "fraccion": "Escudo, casco y energia van de 0 a 1. Un daño de 0.24 quita el 24 % de la barra.", "suavizado": "Donde pone unidad 1/s y nota \"suavizado\": x += (objetivo - x) * (1 - exp(-k * dt)).", "valor": "Si es una lista, la nota dice que es cada numero, en ese orden.", "entre": "Se sortea entre los dos extremos cada vez.", "equilibrio": "Ajustado solo con piloto automatico, que apunta sin fallar: en las 8 carreras medidas gana y destruye a los tres rivales. Nadie lo ha jugado para afinarlo.", "comprobado": "Cada numero se ha buscado en su linea de codigo al generar este archivo. Los que ponen \"calculado\" o \"medido\" en la nota no salen literales del codigo."},
   "carrera": {
     "orden": ["parrilla", "tramo 1", "carga", "salto", "tramo 2", "carga", "salto", "tramo 3", "meta"],
     "cuenta_atras": {"valor": 6.2, "unidad": "s", "nota": "Primeros 3.3 s con camara exterior; numeros a 3, 2 y 1"},
@@ -23,7 +14,7 @@
     },
     "como_acaba_un_tramo": "Los tramos 1 y 2 no duran un tiempo fijo: acaban cuando la energia llega a 1 y se tira de la palanca. Pasada la duracion prevista, la energia sube mucho mas deprisa. El tramo 3 acaba al cruzar el aro de meta.",
     "aro_de_meta": {"valor": [6, 5.4], "unidad": "s", "nota": "Aparece 6 s antes del final previsto, a 5.4 s de distancia"},
-    "medido": {"valor": {"tramo 1": [31, 39], "salto 1": [17, 32], "tramo 2": [34, 41], "salto 2": [5, 28], "tramo 3": [43, 44], "total": [140, 180]}, "unidad": "s", "nota": "medido en 8 carreras con piloto automatico, 4 en Normal y 4 en Bestia"},
+    "medido": {"valor": {"tramo 1": [31, 39], "salto 1": [17, 32], "tramo 2": [34, 41], "salto 2": [5, 28], "tramo 3": [43, 44], "total": [140, 180]}, "unidad": "s", "nota": "Minimo y maximo medidos en 8 carreras con piloto automatico, 4 en Normal y 4 en Bestia"},
     "tramos": [
       {
         "nombre": "El astillero",
@@ -69,7 +60,7 @@
       "recta_final": {"valor": 1.08, "unidad": "x"}
     },
     "impulso_de_aro": {"valor": [20, 0.8], "unidad": "u/s y 1/s", "nota": "Al pasar un aro el impulso vale 1 y baja 0.8 por segundo: +20 u/s que se van en 1.25 s"},
-    "aceleracion": {"valor": [1.3, 2.4, 2.6], "unidad": "1/s", "nota": "suavizado: normal, con turbo, con freno"},
+    "aceleracion": {"valor": [1.3, 2.4, 2.6], "unidad": "1/s", "nota": "Normal, con turbo y con freno (suavizado)"},
     "velocidad_en_el_salto": {"valor": 900, "unidad": "u/s", "nota": "Solo para las estelas; en el salto no se avanza por el trazado"},
     "mando": {
       "zona_muerta": {"valor": 0.045, "unidad": "fraccion"},
@@ -112,7 +103,7 @@
     }
   },
   "defensa": {
-    "escudo_regenera": {"valor": [0.022, 0.085], "unidad": "fraccion/s", "nota": "En los tramos: normal y frenando. En el salto no regenera"},
+    "escudo_regenera": {"valor": [0.022, 0.085], "unidad": "fraccion/s", "nota": "Normal y frenando, solo en los tramos. En el salto no regenera"},
     "escudo_mantenido": {
       "daño_que_pasa": {"valor": 0.35, "unidad": "x"},
       "gasto": {"valor": 0.05, "unidad": "fraccion/s"}
@@ -161,7 +152,7 @@
     "punto_debil": {
       "multiplicador": {"valor": 1.8, "unidad": "x"},
       "anchura": {"valor": 1.8, "unidad": "u", "nota": "A cada lado, a lo largo del casco. Solo en el salto"},
-      "se_mueve_a": {"valor": [-9, 9], "unidad": "u", "nota": "Cada vez que lo aciertas"}
+      "se_mueve_a": {"entre": [-9, 9], "unidad": "u", "nota": "Cada vez que lo aciertas"}
     },
     "pierde_puesto": {"valor": 26, "unidad": "u por unidad de daño", "nota": "Cada golpe lo retrasa"},
     "escudo_regenera": {"valor": 0.035, "unidad": "fraccion/s", "nota": "Tras 2.6 s sin recibir"},
@@ -186,8 +177,8 @@
       "recarga": {
         "espera": {"valor": 0.44, "unidad": "s"},
         "aguja": {"valor": 1.2, "unidad": "s", "nota": "Tiempo de la vuelta completa. Pulsar en lo verde deja el arma lista al momento"},
-        "zona_verde_empieza": {"valor": [0.46, 0.22], "unidad": "fraccion de vuelta", "nota": "Entre 0.46 y 0.68"},
-        "zona_verde_ancho": {"valor": [0.18, 0.05, 0.018], "unidad": "fraccion de vuelta", "nota": "0.18 menos 0.018 por racha, con 0.13 de minimo"},
+        "zona_verde_empieza": {"entre": [0.46, 0.68], "unidad": "fraccion de vuelta"},
+        "zona_verde_ancho": {"valor": [0.18, 0.018], "unidad": "fraccion de vuelta", "nota": "Ancho, y lo que pierde por racha. Minimo 0.13"},
         "atasco": {"valor": 1.4, "unidad": "s", "nota": "Si pulsas fuera de lo verde"}
       }
     },
@@ -253,31 +244,31 @@
   "rivales": {
     "parrilla": {"valor": [[-13.5, 0.6, -3], [13.5, -0.4, 6], [0.5, 9.5, 24]], "unidad": "[x u, y u, ventaja u]", "nota": "posicion de salida de cada uno respecto a ti"},
     "velocidad_base": {"valor": "52 * (0.985 + 0.02 * i) * tramo", "unidad": "u/s", "nota": "i es 0, 1 o 2"},
-    "persecucion": {"valor": [0.55, -13, 15], "unidad": "1/s y u/s", "nota": "Velocidad extra hacia su sitio, por (0.35 + 0.65 * dificultad.rivales_persiguen). Tocados corren hasta 4 u/s menos"},
-    "diferencia_maxima_contigo": {"valor": [-34, 26], "unidad": "u/s"},
+    "persecucion": {"valor": [0.55, -13, 15], "unidad": "1/s y u/s", "nota": "Velocidad extra hacia su sitio: 0.55 * distancia que le falta, entre -13 y 15; todo por (0.35 + 0.65 * dificultad.rivales_persiguen). Tocados corren hasta 4 u/s menos"},
+    "diferencia_maxima_contigo": {"valor": [-34, 26], "unidad": "u/s", "nota": "Minimo y maximo"},
     "distancia_maxima": {"valor": [-95, 330], "unidad": "u", "nota": "Por detras y por delante"},
     "papeles": {
-      "cambian_cada": {"valor": [6, 10], "unidad": "s"},
+      "cambian_cada": {"entre": [6, 10], "unidad": "s"},
       "siempre_pegados": {"valor": [2, 1], "unidad": "", "nota": "En el ultimo tramo y en los otros. Con un 35 % se pega otro, sin pasar de 2"},
       "pegado": {
-        "ventaja": {"valor": [-7, 6], "unidad": "u"},
-        "separacion": {"valor": [10.6, 13.0], "unidad": "u", "nota": "Entre centros"},
-        "altura": {"valor": [-1.2, 1.6], "unidad": "u"}
+        "ventaja": {"entre": [-7, 6], "unidad": "u"},
+        "separacion": {"entre": [10.6, 13.0], "unidad": "u", "nota": "Entre centros"},
+        "altura": {"entre": [-1.2, 1.6], "unidad": "u"}
       },
       "delante": {
-        "ventaja": {"valor": [30, 62], "unidad": "u"},
-        "lateral": {"valor": [4, 9], "unidad": "u"},
-        "altura": {"valor": [-2, 5], "unidad": "u"}
+        "ventaja": {"entre": [30, 62], "unidad": "u"},
+        "lateral": {"entre": [4, 9], "unidad": "u"},
+        "altura": {"entre": [-2, 5], "unidad": "u"}
       },
       "detras": {
-        "ventaja": {"valor": [-38, -24], "unidad": "u"},
-        "lateral": {"valor": [6, 11], "unidad": "u"},
-        "altura": {"valor": [2, 7], "unidad": "u"}
+        "ventaja": {"entre": [-38, -24], "unidad": "u"},
+        "lateral": {"entre": [6, 11], "unidad": "u"},
+        "altura": {"entre": [2, 7], "unidad": "u"}
       }
     },
     "cuando_atacan": {
       "primer_ataque": {"valor": [4, 2.2], "unidad": "s", "nota": "4 s, y 2.2 mas por cada rival, desde que arranca el tramo 1. Al salir de un salto, entre 4 y 7 s"},
-      "entre_ataques": {"valor": [2.2, 4.0], "unidad": "s", "nota": "De un mismo rival, entre dificultad.rivales_disparan"},
+      "entre_ataques": {"entre": [2.2, 4.0], "unidad": "s", "nota": "De un mismo rival, entre dificultad.rivales_disparan"},
       "entre_rivales": {"valor": [1.9, 1.1], "unidad": "s", "nota": "En tramo y en salto"},
       "a_la_vez": {"valor": [1, 2], "unidad": "", "nota": "1; 2 en el salto, en el ultimo tramo y en Bestia"},
       "distancia_maxima": {"valor": 66, "unidad": "u"}
@@ -340,14 +331,14 @@
       }
     },
     "entre_ellos": {
-      "cada": {"valor": [2.4, 5], "unidad": "s"},
+      "cada": {"entre": [2.4, 5], "unidad": "s"},
       "daño": {"valor": 0.006, "unidad": "fraccion", "nota": "Cada tiro; nunca se bajan de 0.35"}
     },
     "en_el_salto": {
       "cuantos": {"valor": 2, "unidad": "", "nota": "Los dos mas cercanos, uno a cada lado"},
-      "separacion": {"valor": [10.9, 11.9], "unidad": "u", "nota": "Entre centros"},
+      "separacion": {"entre": [10.9, 11.9], "unidad": "u", "nota": "Entre centros"},
       "escudo_minimo": {"valor": 0.45, "unidad": "fraccion"},
-      "cruce_cada": {"valor": [9, 12], "unidad": "s", "nota": "Se cambian de lado pasando por encima o por debajo"},
+      "cruce_cada": {"entre": [9, 12], "unidad": "s", "nota": "Se cambian de lado pasando por encima o por debajo"},
       "cruce_dura": {"valor": 3.0, "unidad": "s"},
       "cruce_altura": {"valor": 13.0, "unidad": "u"},
       "sin_ataques_al_final": {"valor": 4, "unidad": "s"},
@@ -395,14 +386,14 @@
       "maximo": {"valor": 180, "unidad": "", "nota": "calculado: 6 formas de 30. Se multiplica por la densidad del tramo"},
       "lejanas": {"valor": 0.52, "unidad": "probabilidad", "nota": "Decorado, entre 24 y 144 u de la corriente"},
       "en_tu_camino": {
-        "radio": {"valor": [1.1, 2.2], "unidad": "u"},
+        "radio": {"entre": [1.1, 2.2], "unidad": "u"},
         "a_menos_de": {"valor": 3.4, "unidad": "u", "nota": "Del centro de la corriente"}
       },
       "a_los_lados": {
-        "radio": {"valor": [0.35, 1.6], "unidad": "u"},
-        "distancia": {"valor": [8.8, 10], "unidad": "u", "nota": "Entre 8.8 y 18.8"}
+        "radio": {"entre": [0.35, 1.6], "unidad": "u"},
+        "distancia": {"entre": [8.8, 18.8], "unidad": "u", "nota": "Al centro de la corriente"}
       },
-      "aparecen_a": {"valor": [475, 85], "unidad": "u", "nota": "Entre 475 y 560 por delante"},
+      "aparecen_a": {"entre": [475, 560], "unidad": "u", "nota": "Por delante de ti"},
       "daño": {"valor": [0.05, 0.055], "unidad": "fraccion", "nota": "0.05 + 0.055 * radio (hasta 2). Con el escudo recien pulsado, nada"},
       "frenazo": {"valor": 0.88, "unidad": "x"}
     },
